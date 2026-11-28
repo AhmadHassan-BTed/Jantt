@@ -107,6 +107,10 @@ describe("AgentApiModal", () => {
     expect(document.body.textContent).toContain("payment");
     expect(document.body.textContent).toContain("@bob");
     expect(document.body.textContent).toContain("uid-bob");
+    const payLink = document.querySelector<HTMLAnchorElement>(
+      'a[href="https://ahmadhassan-bted.github.io/Turnitout-Humanizer/support.html"]'
+    );
+    expect(payLink).toBeTruthy();
     const waLink = document.querySelector<HTMLAnchorElement>('a[href^="https://wa.me/"]');
     expect(waLink).toBeTruthy();
     expect(decodeURIComponent(waLink!.href)).toContain("@bob");

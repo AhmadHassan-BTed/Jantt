@@ -3,6 +3,7 @@ import {
   Bot,
   Check,
   Copy,
+  ExternalLink,
   KeyRound,
   Loader2,
   Lock,
@@ -359,11 +360,23 @@ curl -X DELETE \\
               have been shared on. Cloud Agent API &amp; Remote MCP access is <strong>$1/month</strong> — sign in with
               GitHub to activate your account via WhatsApp and generate personal keys.
             </p>
-            {onLogin && (
-              <button type="button" className="btn btn-primary" onClick={onLogin}>
-                Sign in with GitHub
-              </button>
-            )}
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+              {onLogin && (
+                <button type="button" className="btn btn-primary" onClick={onLogin}>
+                  Sign in with GitHub
+                </button>
+              )}
+              <a
+                className="btn btn-secondary"
+                href={APP_DISTRIBUTION_LINKS.PAYMENT_SUPPORT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ textDecoration: "none" }}
+              >
+                <span>Payment Details ($1/mo)</span>
+                <ExternalLink size={13} aria-hidden="true" />
+              </a>
+            </div>
           </div>
         ) : (
           <>
@@ -522,12 +535,31 @@ curl -X DELETE \\
                           </span>
                         </div>
                         <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--jantt-text-muted)", lineHeight: 1.55 }}>
-                          Cloud Agent API &amp; Remote MCP access costs <strong>$1/month</strong>. To activate your
-                          account, send a <strong>screenshot of your payment</strong> along with your Jantt username (
+                          Cloud Agent API &amp; Remote MCP access costs <strong>$1/month</strong>. Complete your payment
+                          using the{" "}
+                          <a
+                            href={APP_DISTRIBUTION_LINKS.PAYMENT_SUPPORT_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ color: "#38BDF8", textDecoration: "underline" }}
+                          >
+                            payment details page
+                          </a>
+                          , then send a <strong>screenshot of your payment</strong> along with your Jantt username (
                           <code>{userHandle}</code>) on WhatsApp. Once confirmed, your personal API key generator and
                           Remote MCP endpoint unlock immediately.
                         </p>
                         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                          <a
+                            className="btn btn-primary"
+                            href={APP_DISTRIBUTION_LINKS.PAYMENT_SUPPORT_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ textDecoration: "none" }}
+                          >
+                            <span>1. Payment Details ($1/mo)</span>
+                            <ExternalLink size={13} aria-hidden="true" />
+                          </a>
                           <a
                             className="btn-nav jantt-promo-wa-btn"
                             href={waRequestHref}
@@ -536,7 +568,7 @@ curl -X DELETE \\
                             style={{ textDecoration: "none" }}
                           >
                             <MessageCircle size={14} aria-hidden="true" />
-                            <span>Send Screenshot &amp; Username on WhatsApp</span>
+                            <span>2. Send Screenshot &amp; Username on WhatsApp</span>
                           </a>
                           {userProfile?.username && (
                             <button

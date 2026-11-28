@@ -100,6 +100,7 @@ export const APP_DISTRIBUTION_LINKS = {
   ANDROID_PLAY_TESTING_URL: "https://play.google.com/apps/testing/org.fractal.jantt",
   ANDROID_PLAY_STORE_URL: "https://play.google.com/store/apps/details?id=org.fractal.jantt",
   WHATSAPP_URL: "https://wa.me/923225522383",
+  PAYMENT_SUPPORT_URL: "https://ahmadhassan-bted.github.io/Turnitout-Humanizer/support.html",
   GITHUB_ISSUES_URL: "https://github.com/AhmadHassan-BTed/Jantt/issues/new/choose",
   GITHUB_REPO_URL: "https://github.com/AhmadHassan-BTed/Jantt"
 } as const;
