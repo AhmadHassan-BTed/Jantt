@@ -2526,21 +2526,99 @@ body.jantt-is-col-resizing * {
   position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .jantt-sidebar-drawer {
+  position: relative;
   background: var(--jantt-surface);
   backdrop-filter: blur(24px) saturate(180%);
   -webkit-backdrop-filter: blur(24px) saturate(180%);
   border-left: 1px solid var(--jantt-border);
-  width: 440px;
-  max-width: 100vw;
+  width: 520px;
+  min-width: 340px;
+  max-width: min(94vw, 860px);
   height: 100%;
   display: flex;
   flex-direction: column;
   box-shadow: -20px 0 45px rgba(0, 0, 0, 0.55);
   animation: jantt-slide-in-right 0.25s cubic-bezier(0.16, 1, 0.3, 1);
   overflow: hidden;
+  box-sizing: border-box;
+}
+
+.jantt-sidebar-drawer *,
+.jantt-sidebar-drawer *::before,
+.jantt-sidebar-drawer *::after {
+  box-sizing: border-box;
+}
+
+.jantt-sidebar-embedded-wrap .jantt-sidebar-drawer {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.jantt-sidebar-drawer .jantt-badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.jantt-sidebar-drawer.is-resizing {
+  animation: none !important;
+  transition: none !important;
+  user-select: none;
+}
+
+.jantt-sidebar-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 10px;
+  z-index: 30;
+  cursor: col-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  outline: none;
+}
+
+.jantt-sidebar-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.jantt-sidebar-resizer-grip {
+  width: 4px;
+  height: 36px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--jantt-text-muted) 45%, transparent);
+  opacity: 0;
+  transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+  pointer-events: none;
+}
+
+.jantt-sidebar-resizer:hover::before,
+.jantt-sidebar-resizer:focus-visible::before,
+.jantt-sidebar-drawer.is-resizing .jantt-sidebar-resizer::before {
+  background: var(--jantt-accent);
+}
+
+.jantt-sidebar-resizer:hover .jantt-sidebar-resizer-grip,
+.jantt-sidebar-resizer:focus-visible .jantt-sidebar-resizer-grip,
+.jantt-sidebar-drawer.is-resizing .jantt-sidebar-resizer-grip {
+  opacity: 1;
+  background: var(--jantt-accent);
+  transform: scaleY(1.1);
 }
 
 .jantt-sidebar-drawer.is-closing {
@@ -2555,13 +2633,17 @@ body.jantt-is-col-resizing * {
   border-bottom: 1px solid var(--jantt-border);
   background: var(--jantt-surface);
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-sidebar-header-info {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  flex-grow: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-sidebar-tags {
@@ -2569,6 +2651,8 @@ body.jantt-is-col-resizing * {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-sidebar-title {
@@ -2578,6 +2662,10 @@ body.jantt-is-col-resizing * {
   color: var(--jantt-text);
   line-height: 1.3;
   letter-spacing: -0.02em;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .jantt-sidebar-close-btn {
@@ -2588,6 +2676,7 @@ body.jantt-is-col-resizing * {
   cursor: pointer;
   padding: 6px 10px;
   border-radius: 8px;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
@@ -2599,10 +2688,13 @@ body.jantt-is-col-resizing * {
 .jantt-sidebar-body {
   padding: 22px 24px;
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 18px;
   flex-grow: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-sidebar-footer {
@@ -2613,6 +2705,8 @@ body.jantt-is-col-resizing * {
   border-top: 1px solid var(--jantt-border);
   background: var(--jantt-surface);
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-sidebar-card {
@@ -2623,14 +2717,19 @@ body.jantt-is-col-resizing * {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-sidebar-stat-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   padding-top: 10px;
   border-top: 1px solid var(--jantt-border-subtle);
+  min-width: 0;
 }
 
 .jantt-sidebar-fields-container {
@@ -2641,20 +2740,89 @@ body.jantt-is-col-resizing * {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-sidebar-field-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
   font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-sidebar-field-key {
   font-family: var(--jantt-font-mono);
   color: var(--jantt-text-muted);
   font-weight: 600;
-  min-width: 105px;
+  flex: 0 1 116px;
+  min-width: 64px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jantt-sidebar-field-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--jantt-border-subtle);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.jantt-field-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.jantt-field-key-wrap {
+  flex: 1 1 118px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.jantt-field-combo-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.jantt-field-combo-input.has-chevron {
+  padding-right: 24px !important;
+}
+
+.jantt-field-combo-chevron {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--jantt-text-muted);
+  cursor: pointer;
+}
+
+.jantt-field-combo-chevron:hover {
+  color: var(--jantt-text);
+  background: color-mix(in srgb, var(--jantt-text) 8%, transparent);
 }
 
 /* Form Controls - Swiss Modernism 2.0 */
@@ -2662,6 +2830,8 @@ body.jantt-is-col-resizing * {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-form-label {
@@ -2674,25 +2844,36 @@ body.jantt-is-col-resizing * {
 
 .jantt-form-grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  min-width: 0;
+}
+
+.jantt-sidebar-drawer[data-compact="true"] .jantt-form-grid-2 {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .jantt-datetime-stack {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-time-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-time-input {
-  flex: 1;
+  flex: 1 1 92px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-time-clear-btn,
@@ -2731,6 +2912,8 @@ body.jantt-is-col-resizing * {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .jantt-sidebar-notes-head {
@@ -2738,6 +2921,7 @@ body.jantt-is-col-resizing * {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .jantt-sidebar-notes-count {
@@ -2765,6 +2949,8 @@ body.jantt-is-col-resizing * {
 
 .jantt-sidebar-note-row {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2842,6 +3028,8 @@ body.jantt-is-col-resizing * {
 .jantt-select,
 .jantt-textarea {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   box-sizing: border-box;
   background: var(--jantt-bg);
   border: 1px solid var(--jantt-border);
@@ -2852,6 +3040,11 @@ body.jantt-is-col-resizing * {
   font-family: var(--jantt-font-sans);
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.jantt-select {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .jantt-input-sm {
@@ -2882,6 +3075,442 @@ body.jantt-is-col-resizing * {
   width: 100%;
   accent-color: var(--jantt-accent);
   cursor: pointer;
+}
+
+/* Searchable Tags Combobox & Colored Status Dropdown (Sidebar + Hover Card) */
+.jantt-hover-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--jantt-accent) 12%, transparent);
+  color: color-mix(in srgb, var(--jantt-accent) 78%, var(--jantt-text));
+  border: 1px solid color-mix(in srgb, var(--jantt-accent) 28%, transparent);
+}
+
+.jantt-tag-combobox-wrap {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.jantt-tag-combobox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 10px;
+  background: var(--jantt-bg);
+  border: 1px solid var(--jantt-border);
+  border-radius: 10px;
+  cursor: text;
+  transition: border-color 0.15s ease;
+}
+
+.jantt-tag-combobox:focus-within {
+  /* Keep the field's normal frame; the native input focus ring should not
+     introduce a second bright, square border inside the rounded combobox. */
+  border-color: var(--jantt-border-strong);
+  box-shadow: none;
+}
+
+.jantt-tag-combobox.is-readonly {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.jantt-tag-chips {
+  display: contents;
+}
+
+.jantt-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--jantt-accent) 14%, var(--jantt-surface-solid));
+  color: color-mix(in srgb, var(--jantt-accent) 72%, var(--jantt-text));
+  border: 1px solid color-mix(in srgb, var(--jantt-accent) 32%, transparent);
+}
+
+.jantt-tag-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jantt-tag-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+}
+
+.jantt-tag-chip-remove:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--jantt-text) 12%, transparent);
+}
+
+.jantt-tag-input {
+  flex: 1 1 120px;
+  min-width: 90px;
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--jantt-text);
+  font-family: var(--jantt-font-sans);
+  font-size: 13px;
+  padding: 3px 0;
+  outline: none;
+}
+
+.jantt-tag-input:focus,
+.jantt-tag-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.jantt-tag-input::placeholder {
+  color: var(--jantt-text-muted);
+}
+
+.jantt-tag-empty-inline {
+  font-size: 12px;
+  color: var(--jantt-text-muted);
+  font-style: italic;
+}
+
+.jantt-tag-dropdown,
+.jantt-status-menu,
+.jantt-field-dropdown {
+  position: fixed;
+  z-index: 1250;
+  background: var(--jantt-surface-solid);
+  border: 1px solid var(--jantt-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+  padding: 5px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-sizing: border-box;
+}
+
+.jantt-tag-dropdown[hidden],
+.jantt-status-menu[hidden],
+.jantt-field-dropdown[hidden] {
+  display: none;
+}
+
+.jantt-tag-option,
+.jantt-field-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--jantt-text);
+  font-family: var(--jantt-font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jantt-tag-option:hover,
+.jantt-tag-option.is-highlighted,
+.jantt-field-option:hover,
+.jantt-field-option.is-highlighted {
+  background: color-mix(in srgb, var(--jantt-accent) 14%, transparent);
+  color: color-mix(in srgb, var(--jantt-accent) 72%, var(--jantt-text));
+}
+
+.jantt-field-option.is-selected {
+  background: color-mix(in srgb, var(--jantt-accent) 10%, transparent);
+  font-weight: 600;
+}
+
+.jantt-field-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.jantt-field-option-hint {
+  font-family: var(--jantt-font-mono);
+  font-size: 10.5px;
+  color: var(--jantt-text-muted);
+  margin-left: auto;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.jantt-tag-hash {
+  color: var(--jantt-accent);
+  font-weight: 700;
+}
+
+.jantt-tag-create-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--jantt-accent) 16%, transparent);
+  color: color-mix(in srgb, var(--jantt-accent) 72%, var(--jantt-text));
+  flex-shrink: 0;
+}
+
+.jantt-tag-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jantt-tag-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--jantt-text-muted);
+  text-align: center;
+}
+
+.jantt-status-picker {
+  position: relative;
+}
+
+.jantt-status-trigger {
+  --status-accent: #64748B;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-family: var(--jantt-font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+  background: color-mix(in srgb, var(--status-accent) 15%, var(--jantt-surface-solid));
+  border: 1px solid color-mix(in srgb, var(--status-accent) 42%, transparent);
+  color: var(--jantt-text);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.jantt-status-trigger:focus-visible,
+.jantt-status-trigger[aria-expanded="true"] {
+  border-color: var(--status-accent);
+}
+
+.jantt-status-trigger:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  box-shadow: none;
+}
+
+.jantt-status-trigger:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.jantt-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status-accent);
+  flex-shrink: 0;
+}
+
+.jantt-status-text {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jantt-status-chevron {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+.jantt-status-option {
+  --status-accent: #64748B;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--status-accent) 22%, transparent);
+  background: color-mix(in srgb, var(--status-accent) 11%, var(--jantt-surface-solid));
+  color: var(--jantt-text);
+  font-family: var(--jantt-font-sans);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.jantt-status-option:hover,
+.jantt-status-option.is-highlighted {
+  background: color-mix(in srgb, var(--status-accent) 21%, var(--jantt-surface-solid));
+  border-color: color-mix(in srgb, var(--status-accent) 55%, transparent);
+}
+
+.jantt-status-option.is-selected {
+  background: color-mix(in srgb, var(--status-accent) 20%, var(--jantt-surface-solid));
+  border-color: var(--status-accent);
+}
+
+.jantt-status-opt-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jantt-status-check {
+  flex-shrink: 0;
+}
+
+.jantt-color-combobox-wrap {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.jantt-color-combobox {
+  --combo-accent: #64748B;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 6px 0 11px;
+  min-height: 38px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--combo-accent) 13%, var(--jantt-surface-solid));
+  border: 1px solid color-mix(in srgb, var(--combo-accent) 40%, transparent);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.jantt-color-combobox.is-neutral {
+  background: var(--jantt-bg);
+  border-color: var(--jantt-border);
+}
+
+.jantt-color-combobox:focus-within {
+  /* The shared app focus ring is applied to the input as well as this frame;
+     keep the combobox from rendering a second bright, square inner border. */
+  border-color: color-mix(in srgb, var(--combo-accent) 40%, transparent);
+  box-shadow: none;
+}
+
+.jantt-color-combobox.is-neutral:focus-within {
+  border-color: var(--jantt-border);
+  box-shadow: none;
+}
+
+.jantt-color-combobox.is-disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.jantt-color-combobox-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--combo-accent);
+  flex-shrink: 0;
+}
+
+.jantt-color-combobox-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: color-mix(in srgb, var(--combo-accent) 68%, var(--jantt-text));
+  font-family: var(--jantt-font-sans);
+  font-size: 13px;
+  font-weight: 650;
+  padding: 7px 0;
+  outline: none;
+}
+
+.jantt-color-combobox-input:focus,
+.jantt-color-combobox-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.jantt-color-combobox-chevron:focus,
+.jantt-color-combobox-chevron:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.jantt-color-combobox.is-neutral .jantt-color-combobox-input {
+  color: var(--jantt-text);
+  font-weight: 500;
+}
+
+.jantt-color-combobox-input::placeholder {
+  color: var(--jantt-text-muted);
+  font-weight: 400;
+}
+
+.jantt-color-combobox-input:disabled {
+  cursor: not-allowed;
+}
+
+.jantt-color-combobox-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--jantt-text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.jantt-color-combobox-chevron:hover {
+  color: var(--jantt-text);
+  background: color-mix(in srgb, var(--jantt-text) 8%, transparent);
 }
 
 .jantt-btn {
@@ -3092,6 +3721,7 @@ body.jantt-is-col-resizing * {
 
   .jantt-sidebar-drawer {
     width: 100% !important;
+    min-width: 0 !important;
     max-width: 100vw !important;
     max-height: calc(var(--jantt-vvh, 100dvh) - 16px) !important;
     height: auto !important;
@@ -3108,6 +3738,14 @@ body.jantt-is-col-resizing * {
     padding-bottom: env(safe-area-inset-bottom, 16px);
   }
 
+  .jantt-sidebar-resizer {
+    display: none !important;
+  }
+
+  .jantt-form-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .jantt-sidebar-header,
   .jantt-sidebar-footer {
     flex-shrink: 0;
@@ -3121,6 +3759,37 @@ body.jantt-is-col-resizing * {
 
   .jantt-sidebar-drawer.is-closing {
     animation: jantt-slide-out-down 0.2s ease-in forwards !important;
+  }
+
+  .jantt-status-trigger,
+  .jantt-status-option,
+  .jantt-tag-option,
+  .jantt-field-option,
+  .jantt-color-combobox {
+    min-height: 44px;
+  }
+
+  .jantt-color-combobox-input {
+    font-size: 16px;
+  }
+
+  .jantt-sidebar-field-add-row {
+    flex-wrap: wrap;
+  }
+
+  .jantt-field-key-wrap {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .jantt-tag-input {
+    font-size: 16px;
+    min-height: 32px;
+  }
+
+  .jantt-tag-chip-remove {
+    min-width: 24px;
+    min-height: 24px;
   }
 
   /* Compact Gantt Toolbar on Mobile.
@@ -3208,6 +3877,7 @@ body.jantt-is-col-resizing * {
 
   .jantt-sidebar-drawer {
     width: 100% !important;
+    min-width: 0 !important;
     max-width: 100vw !important;
     max-height: calc(var(--jantt-vvh, 100dvh) - 16px) !important;
     height: auto !important;
@@ -3217,6 +3887,10 @@ body.jantt-is-col-resizing * {
     border-left: none !important;
     border-radius: 20px 20px 0 0 !important;
     overflow: hidden !important;
+  }
+
+  .jantt-sidebar-resizer {
+    display: none !important;
   }
 
   .jantt-sidebar-header,
@@ -3277,4 +3951,297 @@ body.jantt-is-col-resizing * {
 .jantt-container.is-zooming .jantt-dep-path,
 .jantt-container.is-zooming .jantt-milestone {
   transition: none !important;
+}
+
+/* ── Task Color Picker (Sidebar & Shared Modals) ── */
+.jantt-sidebar-color-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.jantt-sidebar-optional {
+  font-weight: 500;
+  color: var(--jantt-text-dim);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.jantt-sidebar-color-readout {
+  font-family: var(--jantt-font-mono);
+  font-size: 10.5px;
+  color: var(--jantt-text-muted);
+}
+
+.jantt-color-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--jantt-bg);
+  border: 1px solid var(--jantt-border-strong);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.jantt-color-reset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--jantt-border);
+  background: var(--jantt-surface);
+  color: var(--jantt-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.jantt-color-reset-chip:hover:not(:disabled) {
+  color: var(--jantt-text);
+  border-color: var(--jantt-border-strong);
+}
+
+.jantt-color-reset-chip.is-active {
+  color: var(--jantt-text);
+  border-color: var(--jantt-accent);
+  background: color-mix(in srgb, var(--jantt-accent) 14%, var(--jantt-surface));
+}
+
+.jantt-color-swatch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.jantt-color-swatches {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.jantt-color-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background: var(--swatch, #38BDF8);
+  padding: 0;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.jantt-color-swatch:hover:not(:disabled) {
+  transform: scale(1.14);
+}
+
+.jantt-color-swatch.is-active {
+  border-color: var(--jantt-text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--swatch, #38BDF8) 45%, transparent);
+  transform: scale(1.08);
+}
+
+.jantt-color-custom-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px dashed var(--jantt-border-strong);
+  background: var(--jantt-surface);
+  color: var(--jantt-text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.jantt-color-custom-btn input[type="color"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  padding: 0;
+  border: none;
+}
+
+.jantt-color-hex-input {
+  width: 82px;
+  flex: 0 1 88px;
+  min-width: 68px;
+  max-width: 100%;
+  margin-left: auto;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--jantt-border);
+  background: var(--jantt-surface);
+  color: var(--jantt-text);
+  font-family: var(--jantt-font-mono);
+  font-size: 11px;
+  height: auto !important;
+  min-height: 24px !important;
+}
+
+.jantt-sidebar-autocolor-note {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--jantt-accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--jantt-accent) 26%, transparent);
+  color: var(--jantt-text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* ── Auto-Color Settings Selector & Interactive Legend ── */
+.jantt-autocolor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--jantt-bg);
+  border: 1px solid var(--jantt-border);
+}
+
+.jantt-autocolor-grid .jantt-scale-btn {
+  text-align: center;
+  padding: 4px 6px;
+  font-size: 10.5px;
+}
+
+.jantt-autocolor-desc {
+  font-size: 10.5px;
+  color: var(--jantt-text-muted);
+  line-height: 1.35;
+}
+
+.jantt-autocolor-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--jantt-border);
+  background: color-mix(in srgb, var(--jantt-surface) 88%, var(--jantt-bg));
+  font-size: 11.5px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+
+.jantt-autocolor-legend-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--jantt-accent);
+  white-space: nowrap;
+}
+
+.jantt-autocolor-legend-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.jantt-autocolor-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--jantt-text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.jantt-autocolor-legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+.jantt-autocolor-legend-count {
+  font-family: var(--jantt-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--jantt-text-muted);
+}
+
+.jantt-autocolor-legend-more {
+  font-size: 10.5px;
+  color: var(--jantt-text-muted);
+}
+
+.jantt-autocolor-legend-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.jantt-autocolor-legend-off {
+  border: 1px solid var(--jantt-border-strong);
+  background: var(--jantt-surface-solid, var(--jantt-bg));
+  color: var(--jantt-text-muted);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.jantt-autocolor-legend-off:hover {
+  color: var(--jantt-text);
+  border-color: var(--jantt-accent);
+}
+
+.jantt-autocolor-legend-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--jantt-text-muted);
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.jantt-autocolor-legend-dismiss:hover {
+  color: var(--jantt-text);
+  background: var(--jantt-surface-hover);
+}
+
+.jantt-hover-saved-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--jantt-surface);
+  border: 1px solid var(--jantt-border);
+  font-size: 10px;
+  color: var(--jantt-text-muted);
 }

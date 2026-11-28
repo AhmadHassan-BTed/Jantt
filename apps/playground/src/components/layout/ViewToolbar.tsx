@@ -29,11 +29,15 @@ import {
   PanelLeftClose
 } from "lucide-react";
 import {
+  AUTO_COLOR_STRATEGIES,
   getTodayISODate,
+  isAutoColorActive,
+  normalizeAutoColorConfig,
   calculateCriticalPath,
   dayWidthToSlider,
   sliderToDayWidth,
   formatZoomReadout,
+  type AutoColorStrategy,
   type CriticalPathOptions,
   type TimeScale,
   DAY_WIDTH_MIN,
@@ -44,14 +48,17 @@ import {
 } from "@jantt/core";
 import type { ActiveView } from "../../types";
 import type { useGanttViewport } from "../../hooks/useGanttViewport";
+import type { WorksheetAutoColorControls } from "../../hooks/useWorksheetAutoColor";
 import type { useDateFilter } from "../../hooks/useDateFilter";
 import type { usePeopleTeams } from "../../hooks/usePeopleTeams";
+
+export type ViewportWithAutoColor = ReturnType<typeof useGanttViewport> & Partial<WorksheetAutoColorControls>;
 
 export interface ViewNavBarProps {
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
   notesCount?: number;
-  viewport?: ReturnType<typeof useGanttViewport>;
+  viewport?: ViewportWithAutoColor;
   onJumpToToday?: () => void;
 }
 
@@ -154,7 +161,7 @@ export interface ViewToolbarProps {
   people: ReturnType<typeof usePeopleTeams>;
   tasks?: Task[];
   cpmOptions?: CriticalPathOptions;
-  viewport?: ReturnType<typeof useGanttViewport>;
+  viewport?: ViewportWithAutoColor;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   onOpenAutoSave?: () => void;
@@ -929,10 +936,13 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
               onClick={() => setIsSettingsPopoverOpen((prev) => !prev)}
               aria-expanded={isSettingsPopoverOpen}
               aria-haspopup="dialog"
-              title="Chart Settings (Zoom, Row height, Link routing, Auto-cascade)"
+              title="Chart Settings (Task coloring, Zoom, Row height, Link routing, Auto-cascade)"
             >
               <SettingsIcon size={13} />
               <span>Settings</span>
+              {isAutoColorActive(viewport.autoColor) && (
+                <span className="toolbar-filter-dot" aria-label="Auto-Color active" />
+              )}
             </button>
             )}
 
@@ -983,6 +993,57 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {viewport.setAutoColorStrategy && (() => {
+                  const ac = normalizeAutoColorConfig(viewport.autoColor);
+                  const activeMeta = AUTO_COLOR_STRATEGIES.find((s) => s.id === ac.strategy);
+                  return (
+                    <>
+                      <div className="toolbar-popover-divider" />
+                      <div className="toolbar-popover-section">
+                        <div className="toolbar-popover-label">
+                          <span>Task Coloring (This Worksheet)</span>
+                        </div>
+                        <div className="toolbar-autocolor-grid" role="group" aria-label="Auto-Color Mode">
+                          {AUTO_COLOR_STRATEGIES.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`toolbar-segmented-btn ${ac.strategy === opt.id ? "is-active" : ""}`}
+                              aria-pressed={ac.strategy === opt.id}
+                              title={opt.description}
+                              onClick={() => viewport.setAutoColorStrategy?.(opt.id as AutoColorStrategy)}
+                            >
+                              {opt.shortLabel}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="toolbar-autocolor-caption">
+                          {activeMeta?.description}{" "}
+                          {ac.strategy !== "off" && "Saved custom & category colors are preserved."}
+                        </p>
+                        {ac.strategy !== "off" && viewport.setAutoColorMuteCompleted && (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={ac.muteCompleted}
+                            aria-label="Keep Done tasks muted"
+                            className="toolbar-switch-row"
+                            onClick={() => viewport.setAutoColorMuteCompleted?.(!ac.muteCompleted)}
+                          >
+                            <span className="toolbar-switch-info">
+                              <span className="toolbar-switch-title">Keep Done Tasks Muted</span>
+                              <span className="toolbar-switch-desc">Completed tasks stay slate instead of lens color</span>
+                            </span>
+                            <span className={`toolbar-toggle-switch ${ac.muteCompleted ? "is-active" : ""}`} aria-hidden="true">
+                              <span className="toolbar-toggle-thumb" />
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
 
                 {activeView === "gantt" && (
                   <>

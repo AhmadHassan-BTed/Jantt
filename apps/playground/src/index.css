@@ -2222,16 +2222,57 @@ select option,
   border-top: 1px solid var(--jantt-border-subtle, #F1F5F9);
 }
 
-.kanban-status-select {
+.kanban-status-select,
+.kanban-status-select.is-colored-status {
   width: 100%;
-  font-size: 11px;
-  background: var(--jantt-surface, #F8FAFC);
+  font-size: 11.5px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--status-accent, #64748B) 15%, var(--jantt-surface-solid, #FFFFFF));
   color: var(--jantt-text, #0F172A);
-  border: 1px solid var(--jantt-border, #E2E8F0);
-  border-radius: 4px;
-  padding: 4px 6px;
+  border: 1px solid color-mix(in srgb, var(--status-accent, #64748B) 42%, transparent);
+  border-radius: 7px;
+  padding: 5px 8px;
   outline: none;
   cursor: pointer;
+}
+
+.tasks-todo-right .kanban-status-select.is-colored-status,
+.today-card-actions .kanban-status-select.is-colored-status {
+  width: auto;
+  min-width: 124px;
+}
+
+.task-tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.task-tags-row.is-inline {
+  gap: 4px;
+}
+
+.task-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--jantt-accent, #0284C7) 12%, var(--jantt-surface-solid, #FFFFFF));
+  color: color-mix(in srgb, var(--jantt-accent, #0284C7) 72%, var(--jantt-text, #0F172A));
+  border: 1px solid color-mix(in srgb, var(--jantt-accent, #0284C7) 28%, transparent);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-tag-pill.is-overflow {
+  background: var(--jantt-surface-hover, rgba(148, 163, 184, 0.14));
+  color: var(--jantt-text-muted, #64748B);
+  border-color: var(--jantt-border, rgba(148, 163, 184, 0.3));
 }
 
 /* ==========================================================================
@@ -2921,6 +2962,23 @@ select option,
 
 .toolbar-segmented-btn.is-active.is-danger {
   color: #EF4444;
+}
+
+.toolbar-autocolor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  background: var(--jantt-surface, #F1F5F9);
+  border: 1px solid var(--jantt-border, #E2E8F0);
+  border-radius: 8px;
+}
+
+.toolbar-autocolor-caption {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--jantt-text-muted, #64748B);
 }
 
 .toolbar-popover-footer {
@@ -5042,6 +5100,34 @@ path.jantt-dep-path.jantt-task-dimmed {
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;
+}
+
+.note-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.note-item-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--jantt-accent, #38BDF8) 13%, transparent);
+  color: color-mix(in srgb, var(--jantt-accent, #38BDF8) 72%, var(--jantt-text, #F8FAFC));
+  border: 1px solid color-mix(in srgb, var(--jantt-accent, #38BDF8) 28%, transparent);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-item-tag-pill.is-overflow {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--jantt-text-muted, #94A3B8);
+  border-color: var(--jantt-border, rgba(148, 163, 184, 0.25));
 }
 
 .note-item-footer {
@@ -7692,6 +7778,13 @@ path.jantt-dep-path.jantt-task-dimmed {
   outline-offset: 1px;
 }
 
+/* Dropdowns already expose focus through their own border or focus-within wrapper.
+   The shared focus ring creates a second, square outline around rounded selects. */
+:where(select):focus-visible {
+  outline: none;
+  outline-offset: 0;
+}
+
 /* Text surfaces that already show focus through their caret/frame. */
 .notes-search-input:focus,
 .notes-search-input:focus-visible,
@@ -10265,7 +10358,7 @@ html[data-keyboard-open="true"] .jantt-copilot-drawer.is-mobile-sheet {
   .kanban-mobile-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--jantt-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .kanban-mobile-row-bottom { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--jantt-text-muted); }
   .kanban-mobile-date { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 10.5px; }
-  .kanban-mobile-status-wrap .kanban-status-select { width: auto !important; max-width: 108px; padding: 2px 6px !important; font-size: 10.5px !important; height: 24px !important; border-radius: 6px !important; }
+  .kanban-mobile-status-wrap .kanban-status-select { width: auto !important; max-width: 128px; padding: 3px 8px !important; font-size: 11px !important; height: auto !important; min-height: 26px !important; border-radius: 6px !important; }
   .is-mobile-selected { border-color: var(--jantt-accent) !important; box-shadow: 0 0 0 1px var(--jantt-accent-glow, rgba(56, 189, 248, 0.35)); }
 
   .tasks-cards-grid { gap: 8px !important; }
@@ -10273,7 +10366,7 @@ html[data-keyboard-open="true"] .jantt-copilot-drawer.is-mobile-sheet {
   .tasks-mobile-card-top { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
   .tasks-mobile-card-title { margin: 0; flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--jantt-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .tasks-mobile-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 5px; border-top: 1px solid var(--jantt-border-subtle); font-size: 11px; color: var(--jantt-text-muted); }
-  .tasks-mobile-card-bottom .kanban-status-select { width: auto !important; max-width: 108px; padding: 2px 6px !important; font-size: 10.5px !important; height: 24px !important; border-radius: 6px !important; }
+  .tasks-mobile-card-bottom .kanban-status-select { width: auto !important; max-width: 128px; padding: 3px 8px !important; font-size: 11px !important; height: auto !important; min-height: 26px !important; border-radius: 6px !important; }
   .tasks-mobile-prog-chip { font-family: var(--jantt-font-mono); font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: var(--jantt-surface-hover); color: var(--jantt-text-muted); }
   .tasks-todo-row { padding: 8px 10px !important; gap: 8px !important; border-radius: 10px !important; }
 
@@ -10353,7 +10446,10 @@ html[data-keyboard-open="true"] .jantt-copilot-drawer.is-mobile-sheet {
 .mobile-scale-picker { height: 44px; padding: 0 6px; font-size: 13px; }
 .quick-capture-form { display: grid; gap: 16px; padding: 16px; overflow: auto; }
 .quick-capture-form label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
-.quick-capture-form input { width: 100%; height: 46px; padding: 0 12px; font-size: 16px; }
+.quick-capture-field { display: grid; gap: 6px; }
+.quick-capture-label { font-size: 13px; font-weight: 600; }
+.quick-capture-form input:not(.jantt-color-hex-input):not([type="color"]) { width: 100%; height: 46px; padding: 0 12px; font-size: 16px; }
+.quick-capture-form .quick-capture-field label.jantt-color-custom-btn { display: inline-flex; gap: 0; }
 .quick-capture-form button { min-height: 44px; justify-content: center; }
 .capture-scrim { position: fixed; inset: 0; border: 0; background: color-mix(in srgb, var(--jantt-scrim) 40%, transparent); z-index: var(--z-sheet); }
 .capture-actions { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: calc(var(--mobile-nav-h) + 66px);

@@ -1,4 +1,6 @@
 import {
+  AutoColorConfig,
+  AutoColorStrategy,
   JanttData,
   JanttOptions,
   Task,
@@ -11,11 +13,18 @@ import {
   CriticalPathResult,
   JanttLayoutResult
 } from "../types";
+import {
+  AUTO_COLOR_STRATEGIES,
+  AutoColorPlanContext,
+  buildAutoColorPlanContext,
+  normalizeAutoColorConfig
+} from "../auto-color";
+import { escapeHtml, clampDayWidth, isTaskDone, sanitizeCssColor } from "../utils";
 import { layout, buildSubTicks, getSubDayTickStepMinutes, computeChartBounds, computeDependencyPath, getScaleFromDayWidth, SCALE_DAY_WIDTHS } from "../layout";
 import { InteractionController } from "../controller";
+import { ensureCategoryInMap } from "../field-options";
 import { createTaskSidebar } from "../sidebar";
 import { resolveSchedule, calculateCriticalPath } from "../resolver";
-import { clampDayWidth, isTaskDone } from "../utils";
 import { diffDays, getTodayISODate, getTodayProgressFraction } from "../date-math";
 import {
   DEFAULT_GAP_DAYS,
@@ -78,6 +87,8 @@ export class JanttRendererEngine {
 
   private state: ViewportCoordinationState;
   private isSettingsOpen = false;
+  private legendDismissedStrategy: AutoColorStrategy | null = null;
+  private hasControlledAutoColor = false;
 
   private tooltip: ReturnType<typeof createTooltipController>;
   private controller!: InteractionController;
@@ -152,6 +163,10 @@ export class JanttRendererEngine {
       this.currentOptions.viewport?.showCriticalPath ?? (this.currentData.meta?.showCriticalPath ?? false);
     const initialShowBaselines =
       this.currentOptions.viewport?.showBaselines ?? (this.currentData.meta?.showBaselines ?? false);
+    this.hasControlledAutoColor = this.currentOptions.viewport?.autoColor !== undefined;
+    const initialAutoColor = normalizeAutoColorConfig(
+      this.currentOptions.viewport?.autoColor ?? this.currentData.meta?.autoColor
+    );
     const initialLabelWidth = this.currentOptions.viewport?.labelWidth || DEFAULT_LABEL_WIDTH;
     const initialFilterQuery = this.currentOptions.searchQuery || "";
     const initialSelectedDate: string | null =
@@ -166,6 +181,7 @@ export class JanttRendererEngine {
       customRowHeight: initialCustomRowHeight,
       showCritical: initialShowCritical,
       showBaselines: initialShowBaselines,
+      autoColor: initialAutoColor,
       labelWidth: initialLabelWidth,
       filterQuery: initialFilterQuery,
       selectedDateFilter: initialSelectedDate,
@@ -463,6 +479,7 @@ export class JanttRendererEngine {
       themeClassName: this.currentOptions.themeClassName,
       readOnly: this.currentOptions.readOnly,
       timeFormat: this.state.timeFormat,
+      autoColor: this.state.autoColor,
       // Same gap and working calendars as the cascade, so conflict hints match the drawn schedule
       scheduleOptions: TaskScheduleCoordinator.scheduleOptions(this.currentData),
       customRenderer: this.currentOptions.renderDetail,
@@ -477,7 +494,15 @@ export class JanttRendererEngine {
       onSave: (updatedTask) => {
         if (this.currentOptions.readOnly) return;
         const run = this.editRun();
-        if (this.applyEdit(TaskScheduleCoordinator.updateTask(this.currentData, updatedTask, run), run)) {
+        const nextCategories =
+          typeof updatedTask.category === "string" && updatedTask.category.trim()
+            ? ensureCategoryInMap(this.currentData.categories, updatedTask.category, this.currentData.tasks)
+            : this.currentData.categories;
+        const baseData =
+          nextCategories !== this.currentData.categories
+            ? { ...this.currentData, categories: nextCategories }
+            : this.currentData;
+        if (this.applyEdit(TaskScheduleCoordinator.updateTask(baseData, updatedTask, run), run)) {
           this.emitCommit();
         }
       },
@@ -584,6 +609,7 @@ export class JanttRendererEngine {
       rowHeight,
       showCritical: this.state.showCritical,
       showBaselines: this.state.showBaselines,
+      autoColor: this.state.autoColor,
       criticalCount,
       searchQuery: this.state.filterQuery,
       autoCascade: this.isAutoCascade(),
@@ -640,6 +666,30 @@ export class JanttRendererEngine {
         this.broadcastViewport();
         this.render();
       },
+      onAutoColorChange: (nextConfig: AutoColorConfig) => {
+        const normalized = normalizeAutoColorConfig(nextConfig);
+        if (this.legendDismissedStrategy && this.legendDismissedStrategy !== normalized.strategy) {
+          this.legendDismissedStrategy = null;
+        }
+        this.state.autoColor = normalized;
+        // Sheet property: persist onto plan meta.autoColor on editable charts when not host-controlled
+        if (!this.currentOptions.readOnly && !this.hasControlledAutoColor) {
+          const prevMeta = this.currentData.meta || {};
+          const nextMeta = { ...prevMeta };
+          if (normalized.strategy === "off") {
+            delete nextMeta.autoColor;
+          } else {
+            nextMeta.autoColor = normalized;
+          }
+          this.currentData = { ...this.currentData, meta: nextMeta };
+          this.lastInputData = this.currentData;
+          this.lastInputSnapshot = JSON.stringify(this.currentData);
+          this.lastResolvedSnapshot = this.lastInputSnapshot;
+          this.emitCommit();
+        }
+        this.broadcastViewport();
+        this.render();
+      },
       selectedDate: this.state.selectedDateFilter,
       showDateFilterBadge:
         this.currentOptions.showDateFilterBadge !== false &&
@@ -669,6 +719,74 @@ export class JanttRendererEngine {
       onExportJson: this.currentOptions.onExportJson,
       onExportCsv: this.currentOptions.onExportCsv
     };
+  }
+
+  private syncAutoColorLegend(context: AutoColorPlanContext, toolbar: HTMLElement | null): void {
+    const existing = this.root.querySelector<HTMLElement>(".jantt-autocolor-legend");
+    const showLegend = this.currentOptions.showAutoColorLegend ?? this.currentOptions.showToolbar !== false;
+    if (!showLegend || !context.active || context.legend.length === 0 || this.legendDismissedStrategy === context.config.strategy) {
+      existing?.remove();
+      return;
+    }
+
+    const meta = AUTO_COLOR_STRATEGIES.find((s) => s.id === context.config.strategy);
+    const legend = existing ?? document.createElement("div");
+    legend.className = "jantt-autocolor-legend";
+    legend.setAttribute("role", "region");
+    legend.setAttribute("aria-label", "Active sheet color key");
+    legend.setAttribute("data-autocolor-strategy", context.config.strategy);
+
+    const visible = context.legend.slice(0, 8);
+    const hiddenCount = context.legend.length - visible.length;
+    legend.innerHTML = `
+      <div class="jantt-autocolor-legend-title">
+        <span>${escapeHtml(meta?.shortLabel || context.config.strategy)}:</span>
+      </div>
+      <div class="jantt-autocolor-legend-items">
+        ${visible
+          .map(
+            (entry, idx) => `
+          <span class="jantt-autocolor-legend-item" data-legend-idx="${idx}" title="${escapeHtml(entry.label)} (${entry.count})">
+            <span class="jantt-autocolor-legend-dot"></span>
+            <span class="jantt-autocolor-legend-label">${escapeHtml(entry.label)}</span>
+            <span class="jantt-autocolor-legend-count">${entry.count}</span>
+          </span>`
+          )
+          .join("")}
+        ${hiddenCount > 0 ? `<span class="jantt-autocolor-legend-more">+${hiddenCount} more</span>` : ""}
+      </div>
+      <div class="jantt-autocolor-legend-actions">
+        <button type="button" class="jantt-autocolor-legend-off" title="Switch back to saved custom/category colors (preserves custom colors)">Turn off</button>
+        <button type="button" class="jantt-autocolor-legend-dismiss" aria-label="Hide color key" title="Hide color key">&times;</button>
+      </div>
+    `;
+
+    visible.forEach((entry, idx) => {
+      const dot = legend.querySelector<HTMLElement>(`[data-legend-idx="${idx}"] .jantt-autocolor-legend-dot`);
+      if (dot) dot.style.background = sanitizeCssColor(entry.color, "#38BDF8");
+    });
+
+    legend.querySelector<HTMLButtonElement>(".jantt-autocolor-legend-off")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.buildToolbarProps(0, 0, this.lastRowHeight).onAutoColorChange?.({
+        ...this.state.autoColor,
+        strategy: "off"
+      });
+    });
+
+    legend.querySelector<HTMLButtonElement>(".jantt-autocolor-legend-dismiss")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.legendDismissedStrategy = context.config.strategy;
+      legend.remove();
+    });
+
+    if (!existing) {
+      if (toolbar && toolbar.parentElement === this.root) {
+        toolbar.insertAdjacentElement("afterend", legend);
+      } else {
+        this.root.prepend(legend);
+      }
+    }
   }
 
   /**
@@ -877,6 +995,13 @@ export class JanttRendererEngine {
       if (existingToolbar) existingToolbar.remove();
     }
 
+    // 3b. Worksheet Auto-Color context & built-in interactive legend strip
+    const autoColorContext = buildAutoColorPlanContext(this.currentData, this.state.autoColor, {
+      criticalResult: masterCriticalResult,
+      currentTime: this.currentOptions.viewport?.currentTime
+    });
+    this.syncAutoColorLegend(autoColorContext, toolbar);
+
     // 4. Dynamic Row Height Calculation & Coordinate Layout
     const layoutData: JanttData = { ...this.currentData, tasks: displayTasks };
     const layoutOptions: ViewportOptions = {
@@ -975,7 +1100,8 @@ export class JanttRendererEngine {
       this.state.showCritical, this.currentOptions.hideLabelColumn, this.currentOptions.readOnly,
       this.currentData.people, this.currentData.teams, this.state.timeFormat, this.currentData.categories,
       masterCriticalResult, this.currentOptions.theme, this.currentOptions.themeClassName,
-      this.currentOptions.className, getTodayISODate(viewport.currentTime)];
+      this.currentOptions.className, getTodayISODate(viewport.currentTime),
+      autoColorContext.config.strategy, autoColorContext.config.muteCompleted, autoColorContext.config.soonDays];
     const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
     const reuseLabel = Boolean(this.labelColumnEl?.parentElement === this.bodyWrap && same(labelSignature, this.labelSignature));
     const structureSignature = [...labelSignature, this.state.showBaselines, this.state.currentRouting];
@@ -1027,6 +1153,7 @@ export class JanttRendererEngine {
             getGridContainer: () => this.gridContainerEl,
             controller: this.controller,
             showCritical: this.state.showCritical,
+            autoColorContext,
             people: this.currentData.people,
             teams: this.currentData.teams,
             onTaskClick: (task: Task) => {
@@ -1095,6 +1222,7 @@ export class JanttRendererEngine {
           readOnly: this.currentOptions.readOnly,
           timeFormat: this.state.timeFormat,
           showOutsideLabels: hideLabelColumn,
+          autoColorContext,
           people: this.currentData.people,
           teams: this.currentData.teams,
           controller: this.controller,
@@ -1235,6 +1363,14 @@ export class JanttRendererEngine {
           if (newOpts.viewport?.rowHeightMode !== undefined) this.state.rowHeightMode = newOpts.viewport.rowHeightMode;
           if (newOpts.viewport?.showCriticalPath !== undefined) this.state.showCritical = newOpts.viewport.showCriticalPath;
           if (newOpts.viewport?.showBaselines !== undefined) this.state.showBaselines = newOpts.viewport.showBaselines;
+          if (newOpts.viewport && "autoColor" in newOpts.viewport) {
+            this.hasControlledAutoColor = newOpts.viewport.autoColor !== undefined;
+            this.state.autoColor = normalizeAutoColorConfig(
+              newOpts.viewport.autoColor ?? this.currentData.meta?.autoColor
+            );
+          } else if (!this.hasControlledAutoColor) {
+            this.state.autoColor = normalizeAutoColorConfig(this.currentData.meta?.autoColor);
+          }
           if (newOpts.viewport?.autoCascade !== undefined) {
             this.controller.setAutoCascade(newOpts.viewport.autoCascade);
           } else if (newOpts.autoCascade !== undefined) {
@@ -1252,6 +1388,8 @@ export class JanttRendererEngine {
             this.state.selectedDateFilter = newOpts.viewport.selectedDate;
           }
           this.tooltip.updateTheme(this.resolveThemeVars(), this.currentOptions.themeClassName, this.state.timeFormat);
+        } else if (!this.hasControlledAutoColor) {
+          this.state.autoColor = normalizeAutoColorConfig(this.currentData.meta?.autoColor);
         }
         this.render();
       },

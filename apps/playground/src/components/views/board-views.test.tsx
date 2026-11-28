@@ -119,8 +119,38 @@ describe("KanbanView", () => {
     act(() => root.render(kanban({ handleChartCommit: commit, isViewer: true })));
     const card = container.querySelector<HTMLElement>(".kanban-card")!;
     expect(card.getAttribute("draggable")).toBe("false");
-    container.querySelectorAll("select.kanban-status-select").forEach((s) => expect((s as HTMLSelectElement).disabled).toBe(true));
+    container.querySelectorAll("button.kanban-status-select").forEach((s) => expect((s as HTMLButtonElement).disabled).toBe(true));
     expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("renders colored status triggers and colored dropdown options on cards, plus task tags", () => {
+    const commit = vi.fn();
+    const data = plan();
+    data.tasks[0] = { ...data.tasks[0], status: "in-progress", tags: ["Frontend", "UrgentFix"] };
+    act(() => root.render(kanban({ parsedData: data, handleChartCommit: commit })));
+
+    const alphaCard = container.querySelector<HTMLElement>("#kanban-col-in-progress .kanban-card")!;
+    expect(Array.from(alphaCard.querySelectorAll(".task-tag-pill")).map((el) => el.textContent)).toEqual([
+      "#Frontend",
+      "#UrgentFix"
+    ]);
+
+    const statusBtn = alphaCard.querySelector<HTMLButtonElement>("button.kanban-status-select")!;
+    expect(statusBtn.dataset.status).toBe("in-progress");
+    expect(statusBtn.style.getPropertyValue("--status-accent")).toBe("#0EA5E9");
+
+    act(() => statusBtn.click());
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('.playground-status-menu [role="option"]'));
+    expect(options).toHaveLength(5);
+    expect(options.every((opt) => /^#[0-9A-Fa-f]{6}$/.test(opt.style.getPropertyValue("--status-accent")))).toBe(true);
+
+    const completedOpt = options.find((opt) => opt.textContent?.includes("Completed"))!;
+    expect(completedOpt.style.getPropertyValue("--status-accent")).toBe("#10B981");
+    act(() => completedOpt.click());
+
+    expect(commit).toHaveBeenCalledTimes(1);
+    const updated = (commit.mock.calls[0][0] as JanttData).tasks.find((t) => t.id === "A")!;
+    expect(updated.status).toBe("completed");
   });
 });
 
@@ -147,10 +177,11 @@ const tasksView = (props: Partial<React.ComponentProps<typeof TasksView>> = {}) 
 );
 
 describe("TasksView", () => {
-  it("offers the blocked status instead of showing blocked tasks as To Do", () => {
+  it("offers the blocked status with colored triggers instead of showing blocked tasks as To Do", () => {
     act(() => root.render(tasksView()));
-    const selects = Array.from(container.querySelectorAll<HTMLSelectElement>("select.kanban-status-select"));
-    expect(selects.map((s) => s.value)).toEqual(["not-started", "blocked", "completed"]);
+    const triggers = Array.from(container.querySelectorAll<HTMLButtonElement>("button.kanban-status-select"));
+    expect(triggers.map((s) => s.dataset.status)).toEqual(["not-started", "blocked", "completed"]);
+    expect(triggers.map((s) => s.style.getPropertyValue("--status-accent"))).toEqual(["#64748B", "#F43F5E", "#10B981"]);
   });
 
   it("soft-deletes after confirmation and only prunes links to the deleted task", () => {
@@ -192,7 +223,14 @@ describe("TasksView", () => {
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     change(container.querySelector<HTMLSelectElement>('[aria-label="Bulk action"]')!, "status");
-    change(container.querySelector<HTMLSelectElement>('[role="dialog"] select')!, "completed");
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[role="dialog"] button.task-action-status-select')!.click();
+    });
+    const completedOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.playground-status-menu [role="option"]')).find(
+      (opt) => opt.textContent?.includes("Completed")
+    )!;
+    expect(completedOption.style.getPropertyValue("--status-accent")).toBe("#10B981");
+    act(() => completedOption.click());
     act(() => button("Apply changes").click());
     expect(commit).toHaveBeenCalledTimes(1);
     const result: JanttData = commit.mock.calls[0][0];
@@ -216,7 +254,73 @@ describe("TasksView", () => {
   it("hides mutating controls for viewers", () => {
     act(() => root.render(tasksView({ isViewer: true })));
     expect(container.querySelector('button[aria-label^="Delete task"]')).toBeNull();
-    container.querySelectorAll("select.kanban-status-select").forEach((s) => expect((s as HTMLSelectElement).disabled).toBe(true));
+    container.querySelectorAll("button.kanban-status-select").forEach((s) => expect((s as HTMLButtonElement).disabled).toBe(true));
     container.querySelectorAll<HTMLButtonElement>(".tasks-checkbox-btn").forEach((b) => expect(b.disabled).toBe(true));
+  });
+
+  it("supports searchable colored Category and Assignee creation in bulk actions", () => {
+    const commit = vi.fn();
+    const data: JanttData = {
+      ...plan(),
+      categories: { x: { label: "Engineering", color: "#3B82F6" } }
+    };
+    act(() => root.render(tasksView({ parsedData: data, handleChartCommit: commit })));
+    const button = (text: string) => Array.from(container.querySelectorAll("button")).find(el => el.textContent === text)!;
+    const change = (select: HTMLSelectElement, value: string) => act(() => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    act(() => button("Select tasks").click());
+    act(() => container.querySelector<HTMLInputElement>('input[aria-label="Select Alpha"]')!.click());
+    change(container.querySelector<HTMLSelectElement>('[aria-label="Bulk action"]')!, "category");
+
+    const catInput = document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Bulk task category"]')!;
+    act(() => {
+      catInput.focus();
+      catInput.click();
+    });
+    const catOption = document.querySelector<HTMLButtonElement>('.playground-combo-menu [role="option"]')!;
+    expect(catOption.style.getPropertyValue("--status-accent")).toBe("#3B82F6");
+
+    // Type a brand-new category and keep it in the field without clicking "+ New"
+    const setReactInputValue = (el: HTMLInputElement, val: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(el, val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    act(() => setReactInputValue(catInput, "Security"));
+    act(() => button("Apply changes").click());
+
+    expect(commit).toHaveBeenCalledTimes(1);
+    const updated: JanttData = commit.mock.calls[0][0];
+    expect(updated.tasks.find((t) => t.id === "A")?.category).toBe("Security");
+    expect(updated.categories?.Security?.label).toBe("Security");
+    expect(updated.categories?.Security?.color).toMatch(/^#/);
+
+    // Also test bulk Assignee combobox (lists members + accepts typing a new assignee)
+    act(() => {
+      root.render(
+        tasksView({
+          parsedData: updated,
+          effectivePeople: [{ id: "p1", name: "Alice", color: "#10B981" }],
+          handleChartCommit: commit
+        })
+      );
+    });
+    change(container.querySelector<HTMLSelectElement>('[aria-label="Bulk action"]')!, "assignee");
+    const assigneeInput = document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Bulk task assignee"]')!;
+    act(() => {
+      assigneeInput.focus();
+      assigneeInput.click();
+    });
+    expect(Array.from(document.querySelectorAll('.playground-combo-menu [role="option"]')).map((o) => o.textContent)).toContain(
+      "Alice"
+    );
+    act(() => setReactInputValue(assigneeInput, "Priya Nair"));
+    act(() => button("Apply changes").click());
+    expect(commit).toHaveBeenCalledTimes(2);
+    const withAssignee: JanttData = commit.mock.calls[1][0];
+    expect(withAssignee.tasks.find((t) => t.id === "A")?.assignee).toBe("Priya Nair");
   });
 });

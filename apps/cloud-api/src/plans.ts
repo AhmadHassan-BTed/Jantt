@@ -950,6 +950,7 @@ const PATCHABLE_TASK_FIELDS = [
   "color",
   "notes",
   "description",
+  "tags",
   "baseline",
   "fields"
 ] as const;

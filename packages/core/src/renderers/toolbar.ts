@@ -1,4 +1,5 @@
-import { JanttMeta, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode } from "../types";
+import { JanttMeta, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, AutoColorConfig, AutoColorStrategy } from "../types";
+import { AUTO_COLOR_STRATEGIES, normalizeAutoColorConfig } from "../auto-color";
 import { dayWidthToSlider, escapeHtml, formatZoomReadout, sliderToDayWidth } from "../utils";
 import {
   DAY_WIDTH_MIN,
@@ -20,6 +21,7 @@ export interface ToolbarProps {
   criticalCount: number;
   searchQuery: string;
   autoCascade: boolean;
+  autoColor?: AutoColorConfig;
   /** View-only charts show the Auto-Cascade rule but cannot change it. */
   readOnly?: boolean;
   selectedDate?: string | null;
@@ -34,6 +36,7 @@ export interface ToolbarProps {
   onCriticalToggle: () => void;
   onBaselinesToggle?: () => void;
   onAutoCascadeToggle: () => void;
+  onAutoColorChange?: (config: AutoColorConfig) => void;
   onAddTask?: () => void;
   onSearchChange: (query: string) => void;
   onClearDateFilter?: () => void;
@@ -62,6 +65,34 @@ function syncCascadeSwitch(scope: ParentNode, props: ToolbarProps): void {
   row.title = locked
     ? "View only: the scheduling rule cannot be changed"
     : "Click to toggle auto-cascading dependencies";
+}
+
+function syncAutoColorControls(scope: ParentNode, props: ToolbarProps): void {
+  const cfg = normalizeAutoColorConfig(props.autoColor);
+  const meta = AUTO_COLOR_STRATEGIES.find((s) => s.id === cfg.strategy);
+  scope.querySelectorAll<HTMLButtonElement>("[data-autocolor-strategy]").forEach((btn) => {
+    const active = btn.dataset.autocolorStrategy === cfg.strategy;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  const desc = scope.querySelector<HTMLElement>(".jantt-autocolor-desc");
+  if (desc && meta) {
+    desc.textContent =
+      cfg.strategy === "off"
+        ? meta.description
+        : `${meta.description} Sheet property — saved custom colors stay intact.`;
+  }
+  const muteRow = scope.querySelector<HTMLElement>('[data-action="toggle-autocolor-mute-done"]');
+  const muteBtn = scope.querySelector<HTMLButtonElement>('[data-switch="autocolor-mute-done"]');
+  const isActive = cfg.strategy !== "off";
+  if (muteRow) {
+    muteRow.hidden = !isActive;
+  }
+  if (muteBtn) {
+    muteBtn.classList.toggle("is-active", cfg.muteCompleted);
+    muteBtn.setAttribute("aria-checked", String(cfg.muteCompleted));
+    muteBtn.disabled = !isActive;
+  }
 }
 
 /** Identifies which Data & Persistence actions are available, to rebuild that section on change. */
@@ -483,6 +514,8 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
     baselinesBtn.setAttribute("aria-checked", String(Boolean(nextProps.showBaselines)));
   }
 
+  syncAutoColorControls(toolbar, nextProps);
+
   const popover = toolbar.querySelector<HTMLElement>(".jantt-settings-popover");
   const settingsBtn = toolbar.querySelector<HTMLButtonElement>(".jantt-settings-btn");
   if (popover && settingsBtn && nextProps.isSettingsOpen !== undefined) {
@@ -693,6 +726,32 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
       </div>
     </div>
 
+    <div class="jantt-settings-divider"></div>
+
+    <!-- Section 3: Task Coloring (Non-Destructive Worksheet Lens) -->
+    <div class="jantt-settings-section">
+      <div class="jantt-settings-section-title">Task Coloring (Auto-Color)</div>
+      <div class="jantt-settings-row">
+        <div class="jantt-autocolor-grid" role="group" aria-label="Auto-Color Mode">
+          ${AUTO_COLOR_STRATEGIES.map((s) => {
+            const active = normalizeAutoColorConfig(props.autoColor).strategy === s.id;
+            return `<button type="button" class="jantt-scale-btn ${active ? "is-active" : ""}" data-autocolor-strategy="${s.id}" aria-pressed="${active}" title="${escapeHtml(s.description)}">${escapeHtml(s.shortLabel)}</button>`;
+          }).join("")}
+        </div>
+        <div class="jantt-autocolor-desc"></div>
+      </div>
+
+      <div class="jantt-settings-switch-row" data-action="toggle-autocolor-mute-done" title="Keep completed tasks muted grey/slate while Auto-Color is active">
+        <div class="jantt-settings-switch-info">
+          <span class="jantt-settings-switch-label">Keep Done Tasks Muted</span>
+          <span class="jantt-settings-switch-sub">Completed tasks keep muted look instead of lens color</span>
+        </div>
+        <button type="button" class="jantt-toggle-switch ${normalizeAutoColorConfig(props.autoColor).muteCompleted ? "is-active" : ""}" role="switch" aria-checked="${normalizeAutoColorConfig(props.autoColor).muteCompleted}" data-switch="autocolor-mute-done" aria-label="Keep Done Tasks Muted">
+          <span class="jantt-toggle-thumb"></span>
+        </button>
+      </div>
+    </div>
+
   `;
 
   const dataSection = renderDataSection(propsRef, onClose);
@@ -778,6 +837,29 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
   baselinesRow?.addEventListener("click", (e) => {
     e.stopPropagation();
     propsRef.current.onBaselinesToggle?.();
+  });
+
+  // Auto-Color strategy selector & Mute Completed toggle
+  syncAutoColorControls(panel, props);
+  panel.querySelectorAll<HTMLButtonElement>("[data-autocolor-strategy]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const strategy = (btn.dataset.autocolorStrategy || "off") as AutoColorStrategy;
+      const cur = normalizeAutoColorConfig(propsRef.current.autoColor);
+      const next = { ...cur, strategy };
+      syncAutoColorControls(panel, { ...propsRef.current, autoColor: next });
+      propsRef.current.onAutoColorChange?.(next);
+    });
+  });
+
+  const muteDoneRow = panel.querySelector<HTMLElement>('[data-action="toggle-autocolor-mute-done"]');
+  muteDoneRow?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const cur = normalizeAutoColorConfig(propsRef.current.autoColor);
+    if (cur.strategy === "off") return;
+    const next = { ...cur, muteCompleted: !cur.muteCompleted };
+    syncAutoColorControls(panel, { ...propsRef.current, autoColor: next });
+    propsRef.current.onAutoColorChange?.(next);
   });
 
   return panel;

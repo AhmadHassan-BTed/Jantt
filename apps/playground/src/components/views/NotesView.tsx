@@ -1,5 +1,14 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
-import type { JanttData, NoteItem, Task, Team, TimeFormat } from "@jantt/core";
+import {
+  areTagListsEqual,
+  collectPlanTags,
+  normalizeTagsList,
+  type JanttData,
+  type NoteItem,
+  type Task,
+  type Team,
+  type TimeFormat
+} from "@jantt/core";
 import type { EffectivePerson, NotesNavigationIntent } from "../../types";
 import { commandBus } from "../../services/bus";
 import { storageService } from "../../services/storage";
@@ -18,7 +27,7 @@ import {
 /** Idle time before typed changes are committed to the plan (and synced). */
 const NOTE_SAVE_DEBOUNCE_MS = 350;
 
-type NoteDraftField = "title" | "content" | "color" | "pinned" | "task_ids" | "timestamp";
+type NoteDraftField = "title" | "content" | "color" | "pinned" | "task_ids" | "timestamp" | "tags";
 type NotePatch = Partial<Pick<NoteItem, NoteDraftField>>;
 
 interface NotesViewProps {
@@ -114,6 +123,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [editColor, setEditColor] = useState(DEFAULT_NOTE_COLOR);
   const [editPinned, setEditPinned] = useState(false);
   const [editTimestamp, setEditTimestamp] = useState("");
+  const [editTags, setEditTags] = useState<string[]>([]);
+  const existingTags = useMemo(() => collectPlanTags(parsedData), [parsedData]);
   const [isPreviewMode, setIsPreviewMode] = useState<boolean>(() => {
     const saved = storageService.getItem<{ isPreviewMode?: boolean }>(STORAGE_KEYS.NOTES_VIEW_STATE);
     return Boolean(saved?.isPreviewMode);
@@ -150,8 +161,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   commitRef.current = handleChartCommit;
   const viewerRef = useRef({ isViewer, onPromptFork });
   viewerRef.current = { isViewer, onPromptFork };
-  const latestEditRef = useRef({ editTitle, editContent, editColor, editPinned, editTimestamp, isPreviewMode });
-  latestEditRef.current = { editTitle, editContent, editColor, editPinned, editTimestamp, isPreviewMode };
+  const latestEditRef = useRef({ editTitle, editContent, editColor, editPinned, editTimestamp, editTags, isPreviewMode });
+  latestEditRef.current = { editTitle, editContent, editColor, editPinned, editTimestamp, editTags, isPreviewMode };
   const mentionSourcesRef = useRef({ effectivePeople, allTasks });
   mentionSourcesRef.current = { effectivePeople, allTasks };
 
@@ -190,6 +201,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
       const next: NoteItem = { ...n, ...updates, updatedAt: now };
       if ("timestamp" in updates && !updates.timestamp) {
         delete next.timestamp;
+      }
+      if ("tags" in updates && (!Array.isArray(updates.tags) || updates.tags.length === 0)) {
+        delete next.tags;
       }
       return next;
     });
@@ -245,6 +259,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
     if (!("pinned" in pending) && remotePinned !== local.editPinned) setEditPinned(remotePinned);
     const remoteTimestamp = toText(activeNote.timestamp);
     if (!("timestamp" in pending) && remoteTimestamp !== local.editTimestamp) setEditTimestamp(remoteTimestamp);
+    const remoteTags = normalizeTagsList(activeNote.tags);
+    if (!("tags" in pending) && !areTagListsEqual(remoteTags, local.editTags)) setEditTags(remoteTags);
 
     const remoteContent = toText(activeNote.content);
     if (!("content" in pending) && remoteContent !== local.editContent) {
@@ -268,6 +284,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setEditColor(toText(activeNote.color) || DEFAULT_NOTE_COLOR);
     setEditPinned(Boolean(activeNote.pinned));
     setEditTimestamp(toText(activeNote.timestamp));
+    setEditTags(normalizeTagsList(activeNote.tags));
     setSaveStatus(pendingRef.current ? "saving" : "saved");
     // Keep latestEditRef coherent for effects running before the next render.
     latestEditRef.current = { ...latestEditRef.current, editContent: content };
@@ -464,6 +481,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
     commitNoteChanges(activeNoteId, { timestamp: newTimestamp });
   };
 
+  const handleTagsChange = useCallback(
+    (noteId: string, nextTags: string[]) => {
+      const normalized = normalizeTagsList(nextTags);
+      const targetNote = (latestDataRef.current.notes || []).find((n) => n && n.id === noteId);
+      if (targetNote && areTagListsEqual(normalized, targetNote.tags)) return;
+      if (noteId === activeNoteId) setEditTags(normalized);
+      commitNoteChanges(noteId, { tags: normalized });
+    },
+    [activeNoteId, commitNoteChanges]
+  );
+
   return (
     <div className={`notes-view-container ${activeNote ? "has-active-note" : ""}`}>
       {/* 1. Left Sidebar with notes list & search */}
@@ -497,6 +525,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
           setEditPinned={handlePinnedToggle}
           editTimestamp={editTimestamp}
           setEditTimestamp={handleTimestampChange}
+          editTags={editTags}
+          existingTags={existingTags}
+          onTagsChange={handleTagsChange}
           timeFormat={timeFormat}
           editContent={editContent}
           saveStatus={saveStatus}

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import {
+  buildAutoColorPlanContext,
   calculateCriticalPath,
   DAY_WIDTH_MAX,
   DAY_WIDTH_MIN,
@@ -8,6 +9,7 @@ import {
   formatZoomReadout,
   getTodayISODate,
   getTodayProgressFraction,
+  type AutoColorConfig,
   type JanttData,
   type Task,
   type ThemeDefinition,
@@ -62,6 +64,7 @@ export interface CanvasViewProps {
   onTaskClick?: (task: Task) => void;
   activeTheme?: ThemeDefinition;
   timeFormat?: TimeFormat;
+  autoColor?: AutoColorConfig;
   /** Read-only room viewers get no mutating controls. */
   isViewer?: boolean;
   /**
@@ -142,6 +145,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onTaskClick,
   activeTheme,
   timeFormat = "12h",
+  autoColor,
   isViewer = false,
   onOpenScratchPlan,
   scrollToTodayTrigger
@@ -350,6 +354,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         headerHeight: HEADER_HEIGHT,
         showCriticalPath: showCritical,
         timeFormat,
+        autoColor,
         colors
       });
     } else {
@@ -361,9 +366,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   // Visual option changes
   useEffect(() => {
-    rendererRef.current?.updateOptions({ showCriticalPath: showCritical, timeFormat, colors });
+    rendererRef.current?.updateOptions({ showCriticalPath: showCritical, timeFormat, colors, autoColor });
     scheduleRender();
-  }, [showCritical, colors, scheduleRender]);
+  }, [showCritical, timeFormat, colors, autoColor, scheduleRender]);
 
   useEffect(() => {
     if (showMinimap) scheduleRender();
@@ -947,6 +952,26 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 Category: {hoveredTask.task.category}
               </div>
             )}
+            {(() => {
+              const vc = buildAutoColorPlanContext(renderPlan, autoColor).resolve(hoveredTask.task);
+              if (vc.isAutoColored) {
+                return (
+                  <div style={{ display: "flex", alignItems: "center", gap: "5px", marginTop: "2px", color: "var(--jantt-text, #F8FAFC)" }}>
+                    <span style={{ width: 8, height: 8, borderRadius: "999px", background: vc.fillColor, flexShrink: 0 }} />
+                    <span>{vc.reason}</span>
+                  </div>
+                );
+              }
+              if (vc.savedManualColor) {
+                return (
+                  <div style={{ display: "flex", alignItems: "center", gap: "5px", marginTop: "2px", color: "var(--jantt-text-muted, #94A3B8)" }}>
+                    <span style={{ width: 8, height: 8, borderRadius: "999px", background: vc.savedManualColor, flexShrink: 0 }} />
+                    <span>Custom color: {vc.savedManualColor}</span>
+                  </div>
+                );
+              }
+              return null;
+            })()}
             <div style={{ fontSize: "10px", color: "var(--jantt-text-dim, #64748B)", marginTop: "4px" }}>
               Click to open activity details
             </div>

@@ -178,7 +178,7 @@ export function useTaskActions({
     [kanbanSortRules, effectivePeople, teams]
   );
 
-  const createTask = useCallback((draft?: { title: string; start: string; milestone: boolean; status?: string }) => {
+  const createTask = useCallback((draft?: { title: string; start: string; milestone: boolean; status?: string; color?: string }) => {
     if (!parsedData) return;
     const allTasks = parsedData.tasks || [];
     const activeTasks = allTasks.filter((t) => !t._deleted);
@@ -190,6 +190,7 @@ export function useTaskActions({
     const catKeys = Object.keys(parsedData.categories || {});
     const defaultCat = catKeys.length > 0 ? catKeys[0] : "general";
     const nextIdx = activeTasks.length + 1;
+    const safeColor = typeof draft?.color === "string" ? draft.color.trim() : "";
     // Placed after the last task but not linked to it: dependencies are always explicit.
     // Field stamps are applied by the commit pipeline.
     const newTask: Task = {
@@ -200,6 +201,7 @@ export function useTaskActions({
       start: draft?.start || lastEnd,
       end: draft?.milestone ? draft.start : addDays(draft?.start || lastEnd, 7),
       ...(draft?.milestone ? { milestone: true } : {}),
+      ...(safeColor ? { color: safeColor } : {}),
       progress: 0,
       status: "not-started",
       gapDays: parsedData.meta?.defaultGapDays ?? 2

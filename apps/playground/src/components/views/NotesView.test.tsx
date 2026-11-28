@@ -200,4 +200,97 @@ describe("NotesView", () => {
     });
     expect(container.querySelectorAll(".note-list-item")).toHaveLength(2);
   });
+
+  it("allows selecting existing tags from tasks/notes, filtering while typing, and creating a new tag by keeping it in the field", () => {
+    const commit = vi.fn();
+    const plan = basePlan({
+      tasks: [
+        { id: "T1", label: "Design", category: "x", start: "2026-01-01", end: "2026-01-05", tags: ["Architecture", "Core"] }
+      ],
+      notes: [
+        { id: "n1", title: "Kickoff", content: "Line one", tags: ["Kickoff"], task_ids: [] },
+        { id: "n2", title: "Second", content: "Line two", tags: ["Ops"], task_ids: [] }
+      ]
+    });
+
+    render(<NotesView parsedData={plan} handleChartCommit={commit} />);
+
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Note tags"]')!;
+    act(() => {
+      input.focus();
+    });
+
+    const listOptions = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.jantt-tag-dropdown [role="option"]')).map(
+        (el) => el.textContent
+      );
+
+    // Clicking shows all existing tags across tasks & notes (excluding "Kickoff" already on n1)
+    expect(listOptions()).toEqual(["#Architecture", "#Core", "#Ops"]);
+
+    // Typing filters matching existing tags while keeping them visible
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "ar");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(listOptions()).toEqual(["#Architecture", "+ New tagar"]);
+
+    // Selecting "Architecture" commits it to n1
+    const archBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.jantt-tag-dropdown [role="option"]')).find(
+      (btn) => btn.textContent?.includes("Architecture")
+    )!;
+    act(() => {
+      archBtn.click();
+    });
+    expect(commit).toHaveBeenCalledTimes(1);
+    const updatedAfterPick = (commit.mock.calls[0][0] as JanttData).notes!.find((n) => n.id === "n1")!;
+    expect(updatedAfterPick.tags).toEqual(["Kickoff", "Architecture"]);
+
+    // Re-render with updated plan so editTags matches
+    render(<NotesView parsedData={commit.mock.calls[0][0] as JanttData} handleChartCommit={commit} />);
+
+    // Typing a new tag that matches no existing options and blurring commits it as a new tag
+    const input2 = container.querySelector<HTMLInputElement>('input[aria-label="Note tags"]')!;
+    act(() => {
+      input2.focus();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input2, "Security");
+      input2.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(listOptions()).toEqual(["+ New tagSecurity"]);
+
+    act(() => {
+      input2.blur();
+    });
+    expect(commit).toHaveBeenCalledTimes(2);
+    const updatedAfterNew = (commit.mock.calls[1][0] as JanttData).notes!.find((n) => n.id === "n1")!;
+    expect(updatedAfterNew.tags).toEqual(["Kickoff", "Architecture", "Security"]);
+
+    // NotesSidebar renders tag pills on the note card
+    render(<NotesView parsedData={commit.mock.calls[1][0] as JanttData} handleChartCommit={commit} />);
+    const sidebarTags = Array.from(container.querySelectorAll(".note-list-item.is-active .note-item-tag-pill")).map(
+      (el) => el.textContent
+    );
+    expect(sidebarTags).toEqual(["#Kickoff", "#Architecture", "#Security"]);
+
+    // Keeping typed text in the field and clicking a different note commits the new tag to n1 before switching
+    const input3 = container.querySelector<HTMLInputElement>('input[aria-label="Note tags"]')!;
+    act(() => {
+      input3.focus();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input3, "Release");
+      input3.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const secondNoteBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".note-open-button")).find(
+      (btn) => btn.textContent === "Second"
+    )!;
+    act(() => {
+      secondNoteBtn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      secondNoteBtn.click();
+    });
+    expect(commit).toHaveBeenCalledTimes(3);
+    const updatedOnSwitch = (commit.mock.calls[2][0] as JanttData).notes!.find((n) => n.id === "n1")!;
+    expect(updatedOnSwitch.tags).toEqual(["Kickoff", "Architecture", "Security", "Release"]);
+  });
 });

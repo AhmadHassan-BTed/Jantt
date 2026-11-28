@@ -11,8 +11,10 @@ import {
   User,
   CheckSquare,
   Clock,
-  CalendarClock
+  CalendarClock,
+  Tag
 } from "lucide-react";
+import { TagCombobox } from "../../common/TagCombobox";
 import {
   sanitizeCssColor,
   formatTimestampWithFormat,
@@ -48,6 +50,9 @@ export interface NoteEditorProps {
   setEditPinned: (p: boolean) => void;
   editTimestamp?: string;
   setEditTimestamp?: (ts: string) => void;
+  editTags?: string[];
+  existingTags?: string[];
+  onTagsChange?: (noteId: string, nextTags: string[]) => void;
   timeFormat?: TimeFormat;
   editContent: string;
   saveStatus: "saved" | "saving";
@@ -148,6 +153,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   setEditPinned,
   editTimestamp = "",
   setEditTimestamp,
+  editTags = [],
+  existingTags = [],
+  onTagsChange,
   timeFormat = "12h",
   editContent,
   saveStatus,
@@ -498,6 +506,27 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               <span className="note-ts-meta">Updated {updatedTimestampLabel}</span>
             )}
           </div>
+
+          {onTagsChange && (
+            <div className="note-tags-bar">
+              <span className="note-tags-label">
+                <Tag size={12} aria-hidden="true" />
+                <span>Tags</span>
+              </span>
+              <div className="note-tags-field">
+                <TagCombobox
+                  key={activeNote.id}
+                  tags={editTags}
+                  existingTags={existingTags}
+                  onChange={(nextTags) => onTagsChange(activeNote.id, nextTags)}
+                  disabled={isViewer}
+                  placeholder={isViewer ? "No tags" : "Select or type a tag..."}
+                  ariaLabel="Note tags"
+                  compact
+                />
+              </div>
+            </div>
+          )}
 
           {!isViewer && setEditTimestamp && showTimestampEditor && (
             <div className="note-ts-editor" role="group" aria-label="Edit note timestamp">

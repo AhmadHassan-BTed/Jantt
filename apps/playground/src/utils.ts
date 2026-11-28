@@ -601,17 +601,35 @@ function coerceTextFields<T extends Record<string, unknown>>(
   return fixed as T | null;
 }
 
+function coerceTagsField<T extends Record<string, unknown>>(
+  record: T,
+  fixed: Record<string, unknown> | null
+): Record<string, unknown> | null {
+  const tags: unknown = record.tags;
+  if (tags === undefined || (Array.isArray(tags) && tags.every((tag) => typeof tag === "string"))) {
+    return fixed;
+  }
+  const out = fixed || { ...record };
+  const cleaned = Array.isArray(tags)
+    ? tags.filter((tag) => ["string", "number"].includes(typeof tag)).map((tag) => String(tag))
+    : [];
+  if (cleaned.length > 0) out.tags = cleaned;
+  else delete out.tags;
+  return out;
+}
+
 /**
  * Normalizes the fields views treat as text where untrusted plans enter the app (JSON editor,
  * file import, share link): task label/name/assignee and note title/content become strings,
- * note tags a string array. O(n), and returns `data` itself when nothing needed fixing, so a
- * well-formed plan keeps its identity (and commits stay cheap).
+ * task and note tags become string arrays. O(n), and returns `data` itself when nothing needed
+ * fixing, so a well-formed plan keeps its identity (and commits stay cheap).
  */
 export function normalizePlanFields(data: JanttData): JanttData {
   let tasksChanged = false;
   const tasks = (data.tasks || []).map((task) => {
     if (!task || typeof task !== "object") return task;
-    const fixed = coerceTextFields(task, TASK_TEXT_FIELDS, undefined);
+    let fixed = coerceTextFields(task, TASK_TEXT_FIELDS, undefined);
+    fixed = coerceTagsField(task, fixed) as typeof fixed;
     if (!fixed) return task;
     tasksChanged = true;
     return fixed;
@@ -622,15 +640,7 @@ export function normalizePlanFields(data: JanttData): JanttData {
     ? data.notes.map((note) => {
         if (!note || typeof note !== "object") return note;
         let fixed = coerceTextFields(note, NOTE_TEXT_FIELDS, "");
-        const tags: unknown = note.tags;
-        if (tags !== undefined && (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string"))) {
-          fixed = fixed || { ...note };
-          const cleaned = Array.isArray(tags)
-            ? tags.filter((tag) => ["string", "number"].includes(typeof tag)).map((tag) => String(tag))
-            : [];
-          if (cleaned.length > 0) fixed.tags = cleaned;
-          else delete fixed.tags;
-        }
+        fixed = coerceTagsField(note, fixed) as typeof fixed;
         if (!fixed) return note;
         notesChanged = true;
         return fixed;

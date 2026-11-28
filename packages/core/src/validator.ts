@@ -276,6 +276,17 @@ export function validate(json: unknown): ValidationResult {
           });
         }
         checkCalendarRef(meta.calendar, "meta.calendar");
+        if (meta.autoColor !== undefined && meta.autoColor !== null) {
+          const validModes = new Set(["off", "category", "dependency", "time", "importance", "status", "assignee"]);
+          if (!isPlainObject(meta.autoColor) || typeof meta.autoColor.strategy !== "string" || !validModes.has(meta.autoColor.strategy)) {
+            warnings.push({
+              path: "meta.autoColor",
+              code: "SCHEMA_MISMATCH",
+              message: `meta.autoColor must be an object with a supported strategy (off, category, dependency, time, importance, status, assignee); it is ignored.`,
+              suggestion: "Use { \"strategy\": \"time\", \"muteCompleted\": true } or remove meta.autoColor."
+            });
+          }
+        }
       }
     }
 
@@ -538,6 +549,15 @@ export function validate(json: unknown): ValidationResult {
       }
     }
     checkColor(task.color, `${path}.color`, taskId);
+    if (task.tags !== undefined && task.tags !== null && (!Array.isArray(task.tags) || !task.tags.every((tag) => typeof tag === "string"))) {
+      warnings.push({
+        path: `${path}.tags`,
+        taskId,
+        code: "SCHEMA_MISMATCH",
+        message: `Task '${taskId || `index ${index}`}' field 'tags' must be an array of strings.`,
+        suggestion: "Provide tags like [\"Frontend\", \"Critical\"]."
+      });
+    }
     for (const key of ["milestone", "locked"] as const) {
       if (task[key] !== undefined && typeof task[key] !== "boolean") {
         warnings.push({

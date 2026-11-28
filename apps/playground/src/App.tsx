@@ -24,6 +24,7 @@ import { removeRoomSecret } from "./room-storage";
 import { useToast } from "./hooks/useToast";
 import { useSidebarResize } from "./hooks/useSidebarResize";
 import { useGanttViewport } from "./hooks/useGanttViewport";
+import { useWorksheetAutoColor } from "./hooks/useWorksheetAutoColor";
 import { useEditorState } from "./hooks/useEditorState";
 import { usePeopleTeams } from "./hooks/usePeopleTeams";
 import { useProjectState } from "./hooks/useProjectState";
@@ -450,6 +451,18 @@ export function App() {
   // read-only and routes edit attempts to the sign-in prompt (handlePromptRestrictedAction).
   const isReadOnly = isViewer || isPendingLoginEditor;
   readOnlyRef.current = { isViewer, isPendingLoginEditor };
+
+  // Per-worksheet non-destructive Auto-Color sheet property (stored in data.meta.autoColor, or per-project viewer override)
+  const worksheetAutoColor = useWorksheetAutoColor(
+    project.activeProjectId,
+    editor.parsedData,
+    commitPlan,
+    isReadOnly
+  );
+  const viewportWithAutoColor = useMemo(
+    () => ({ ...viewport, ...worksheetAutoColor }),
+    [viewport, worksheetAutoColor]
+  );
   const isRoomOwner = Boolean(roomSync.activeRoomId && ownedRooms.some((r) => r.roomId === roomSync.activeRoomId));
   const activeRoomTitle =
     ownedRooms.find((r) => r.roomId === roomSync.activeRoomId)?.title ||
@@ -814,7 +827,10 @@ export function App() {
     readOnly: isReadOnly,
     onPromptFork: handlePromptRestrictedAction,
     autoCascade: viewport.autoCascade,
+    autoColor: worksheetAutoColor.autoColor,
     timeFormat: viewport.timeFormat,
+    people: people.effectivePeople,
+    teams: people.teams,
     onAddTaskNote: handleAddTaskNote,
     onOpenTaskNotes: handleOpenTaskNotes
   });
@@ -1494,7 +1510,7 @@ export function App() {
                 parsedData={editor.parsedData}
                 ganttDisplayData={ganttDisplayData}
                 handleGanttCommit={handleGanttCommit}
-                viewport={viewport}
+                viewport={viewportWithAutoColor}
                 dateFilter={dateFilter}
                 tasks={tasks}
                 people={people}
@@ -1534,8 +1550,16 @@ export function App() {
           onCapture={milestone => { setCaptureExpanded(false); setCapture({ milestone }); }} />
       )}
 
-      {capture && !isReadOnly && <QuickCapture milestone={capture.milestone} onClose={() => setCapture(null)}
-        onCreate={draft => tasks.createTask({ ...draft, status: capture.status })} />}
+      {capture && !isReadOnly && <QuickCapture
+        milestone={capture.milestone}
+        defaultColor={(() => {
+          const cats = editor.parsedData?.categories;
+          const firstKey = cats ? Object.keys(cats)[0] : undefined;
+          return firstKey ? cats?.[firstKey]?.color : undefined;
+        })()}
+        onClose={() => setCapture(null)}
+        onCreate={draft => tasks.createTask({ ...draft, status: capture.status })}
+      />}
       {/* Modals & Popups */}
       <ModalHost
         showPromptModal={showPromptModal}

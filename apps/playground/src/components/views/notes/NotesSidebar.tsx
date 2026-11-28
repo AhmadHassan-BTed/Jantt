@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { StickyNote, Plus, Search, Trash2, Pin, Clock, Paperclip, CheckSquare, X } from "lucide-react";
 import {
+  normalizeTagsList,
   sanitizeCssColor,
   formatTimestampWithFormat,
   type NoteItem,
@@ -258,6 +259,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             const attachedCount = countAttached(note);
             const title = toText(note.title) || "Untitled Note";
             const preview = (plainTextById.get(note.id) ?? "").slice(0, 90);
+            const noteTags = normalizeTagsList(note.tags);
             return (
               <div
                 key={note.id}
@@ -284,6 +286,17 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                 </div>
 
                 <p className="note-item-preview">{preview || "Empty note..."}</p>
+
+                {noteTags.length > 0 && (
+                  <div className="note-item-tags">
+                    {noteTags.slice(0, 3).map((tag) => (
+                      <span key={tag} className="note-item-tag-pill">#{tag}</span>
+                    ))}
+                    {noteTags.length > 3 && (
+                      <span className="note-item-tag-pill is-overflow">+{noteTags.length - 3}</span>
+                    )}
+                  </div>
+                )}
 
                 <div className="note-item-footer">
                   {(() => {

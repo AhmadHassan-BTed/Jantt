@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { JanttData, Task, ViewportOptions, JanttOptions, renderJantt, JanttInstance } from "@jantt/core";
+import { JanttData, Task, ViewportOptions, JanttOptions, renderJantt, JanttInstance, normalizeAutoColorConfig } from "@jantt/core";
 
 export interface JanttProps {
   /** Access the mounted renderer for input devices with their own gesture lifecycle. */
@@ -74,6 +74,7 @@ const STATEFUL_VIEWPORT_KEYS: (keyof ViewportOptions)[] = [
   "showCriticalPath",
   "showBaselines",
   "autoCascade",
+  "autoColor",
   "selectedDate"
 ];
 
@@ -91,6 +92,14 @@ const WATCHED_VIEWPORT_KEYS: (keyof ViewportOptions)[] = [
   "filterTasksByDate"
 ];
 
+function sameAutoColor(a: ViewportOptions["autoColor"], b: ViewportOptions["autoColor"]): boolean {
+  if (a === b) return true;
+  if (!a && !b) return true;
+  const na = normalizeAutoColorConfig(a);
+  const nb = normalizeAutoColorConfig(b);
+  return na.strategy === nb.strategy && na.muteCompleted === nb.muteCompleted && na.soonDays === nb.soonDays;
+}
+
 /**
  * Returns the viewport to forward on update, or null when no viewport prop changed. Stateful keys
  * whose prop did not change since the last forward are sent as undefined, which the engine reads
@@ -102,7 +111,11 @@ function viewportUpdate(
   engineDayWidth: number,
   emittedDayWidths: Set<number>
 ): ViewportOptions | null {
-  const changed = new Set(WATCHED_VIEWPORT_KEYS.filter((key) => prev?.[key] !== next?.[key]));
+  const changed = new Set(
+    WATCHED_VIEWPORT_KEYS.filter((key) =>
+      key === "autoColor" ? !sameAutoColor(prev?.autoColor, next?.autoColor) : prev?.[key] !== next?.[key]
+    )
+  );
   // The engine already applied this zoom (reported through onDayWidthChange/onViewportChange).
   // Ignoring stale echoes (e.g. async React commit during rapid wheel zoom) prevents rubber-banding.
   if (

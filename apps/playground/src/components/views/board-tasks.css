@@ -31,6 +31,11 @@
 .task-action-form { display: grid; gap: 16px; padding: 18px; overflow-y: auto; min-height: 0; }
 .task-action-form p { margin: 0; color: var(--jantt-text-muted); font-size: 14px; }
 .task-action-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.task-action-field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.task-action-status-select { min-height: 44px; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.task-action-combobox { min-height: 44px; border-radius: 8px; padding-inline: 10px 6px; }
+.task-action-form .task-action-combobox .jantt-color-combobox-input { border: none; background: transparent; padding: 8px 0; min-height: 42px; width: auto; flex: 1 1 auto; }
+.task-action-form .task-action-combobox .jantt-color-combobox-input:focus { outline: none; box-shadow: none; }
 .task-action-form label small { color: var(--jantt-text-muted); font-weight: 400; }
 .task-action-form input, .task-action-form select { box-sizing: border-box; width: 100%; min-height: 44px; border: 1px solid var(--jantt-border-strong); background: var(--jantt-bg); color: var(--jantt-text); border-radius: 8px; padding: 8px; font-size: 16px; }
 .task-action-form button[type=submit] { justify-self: end; min-height: 44px; }
@@ -82,7 +87,7 @@
 .phone-task-line.is-completed .phone-task-title { color: var(--jantt-text-muted); text-decoration: line-through; }
 .phone-task-controls { grid-column: 2 / -1; display: flex; align-items: center; justify-content: space-between; gap: 3px; min-width: 0; }
 .phone-task-controls .checklist-row-action { border: 0; padding: 0 2px; background: transparent; white-space: nowrap; font-size: 12px; }
-.phone-task-controls .kanban-status-select { min-height: 44px; width: auto; max-width: 110px; background: transparent; border: 0; font-size: 12px; }
+.phone-task-controls .kanban-status-select { min-height: 44px; width: auto; max-width: 136px; font-size: 12px; }
 .phone-task-line .task-presence-tag { grid-column: 2 / -1; }
 .task-person-avatar {
   display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px;

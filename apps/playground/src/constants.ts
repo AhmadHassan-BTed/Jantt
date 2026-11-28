@@ -75,7 +75,8 @@ export const AUTO_SAVE_SNAPSHOT_REASON = "Auto-Save";
 /** Per-project storage key prefixes; the project id is appended. Purged when a plan is removed. */
 export const PROJECT_SCOPED_KEY_PREFIXES = {
   SNAPSHOTS: "jantt_snapshots_",
-  ACTIVE_NOTE: "jantt_active_note_id_"
+  ACTIVE_NOTE: "jantt_active_note_id_",
+  AUTO_COLOR: "jantt_auto_color_"
 } as const;
 
 export const AUTOSAVE_OPTIONS: { id: AutoSaveInterval; label: string; desc: string; recommended?: boolean }[] = [

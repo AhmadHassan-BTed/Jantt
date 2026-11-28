@@ -221,7 +221,8 @@ export const CLOUD_MCP_TOOLS = [
             progress: { type: "number", description: "0.0 to 1.0" },
             status: { type: "string" },
             priority: { type: "string" },
-            milestone: { type: "boolean" }
+            milestone: { type: "boolean" },
+            tags: { type: "array", items: { type: "string" } }
           },
           required: ["id", "category", "start", "end"]
         },
@@ -242,7 +243,7 @@ export const CLOUD_MCP_TOOLS = [
         patch: {
           type: "object",
           description:
-            "Fields to update on the task (label, start, end, category, assignee, progress, status, priority, dependsOn, gapDays, milestone, locked, urgent, wbs, phase, pert, estimatedCost, actualCost, color, notes, description, baseline, fields). Pass null to clear optional fields."
+            "Fields to update on the task (label, start, end, category, assignee, progress, status, priority, dependsOn, gapDays, milestone, locked, urgent, wbs, phase, pert, estimatedCost, actualCost, color, notes, description, tags, baseline, fields). Pass null to clear optional fields."
         },
         resolveCascade: { type: "boolean", description: "Resolve downstream dependency cascades when dates/deps change (default true)" }
       },

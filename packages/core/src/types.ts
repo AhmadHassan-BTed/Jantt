@@ -28,6 +28,7 @@ export interface JanttMeta {
   showCriticalPath?: boolean;
   showBaselines?: boolean;
   autoCascade?: boolean;
+  autoColor?: AutoColorConfig;
   timeFormat?: TimeFormat;
   calendar?: WorkingCalendar | CalendarPreset;
   useWorkingDays?: boolean;
@@ -186,6 +187,7 @@ export interface Task {
   actualCost?: number;
   notes?: string;
   description?: string;
+  tags?: string[];
   fields?: Record<string, unknown>;
   fieldTimestamps?: Record<string, string>;
   updatedAt?: string;
@@ -252,6 +254,23 @@ export interface ValidationResult {
 export type TimeScale = "minute" | "hour" | "day" | "week" | "month" | "quarter" | "year";
 export type TimeFormat = "12h" | "24h";
 
+export type AutoColorStrategy =
+  | "off"
+  | "category"
+  | "dependency"
+  | "time"
+  | "importance"
+  | "status"
+  | "assignee";
+
+export interface AutoColorConfig {
+  strategy: AutoColorStrategy;
+  /** Keep completed tasks muted slate/grey when Auto-Color is active (default: true). */
+  muteCompleted?: boolean;
+  /** Day horizon treated as "Due / Starting Soon" in `time` mode (default: 7). */
+  soonDays?: number;
+}
+
 export interface GridColumn {
   id: string;
   label: string;
@@ -280,6 +299,7 @@ export interface ViewportOptions {
   showCriticalPath?: boolean;
   showBaselines?: boolean;
   autoCascade?: boolean;
+  autoColor?: AutoColorConfig;
   currentTime?: Date;
   selectedDate?: string | null;
   showDateFilterBadge?: boolean;
@@ -531,7 +551,7 @@ export interface JanttLayoutResult {
   tasks: TaskLayout[];
   dependencies: DependencyLine[];
   header: GridHeader;
-  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange">> & {
+  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor">> & {
     columns?: GridColumn[];
     currentTime?: Date;
     selectedDate?: string | null;
@@ -539,6 +559,7 @@ export interface JanttLayoutResult {
     filterTasksByDate?: boolean;
     visibleXRange?: { startX: number; endX: number };
     criticalResult?: CriticalPathResult;
+    autoColor?: AutoColorConfig;
   };
   canvasWidth: number;
   canvasHeight: number;
@@ -557,6 +578,8 @@ export interface JanttOptions {
   mobileDoubleTapToOpen?: boolean;
   /** Hides the left Task & Category column so the timeline expands full-width with inline bar and milestone labels. Default: false. */
   hideLabelColumn?: boolean;
+  /** Controls whether the built-in Auto-Color legend banner renders inside standalone @jantt/core charts. Defaults to `showToolbar !== false`. */
+  showAutoColorLegend?: boolean;
   searchQuery?: string;
   selectedDate?: string | null;
   showDateFilterBadge?: boolean;

@@ -1,9 +1,10 @@
 import React from "react";
 import { PhoneTimeline as Jantt } from "./PhoneTimeline";
 import type { RoomPresence } from "../../firebase/types";
-import { getTodayISODate, type JanttData } from "@jantt/core";
+import { buildAutoColorPlanContext, getTodayISODate, type JanttData } from "@jantt/core";
 import type { ActiveView, NotesNavigationIntent } from "../../types";
-import type { useGanttViewport } from "../../hooks/useGanttViewport";
+import type { ViewportWithAutoColor } from "../layout/ViewToolbar";
+import { AutoColorLegendBar } from "../common/AutoColorLegendBar";
 import type { useDateFilter } from "../../hooks/useDateFilter";
 import type { useTaskActions } from "../../hooks/useTaskActions";
 import type { usePeopleTeams } from "../../hooks/usePeopleTeams";
@@ -60,7 +61,7 @@ export interface ViewRouterProps {
   commitPlan?: (updated: JanttData) => void;
   /** Opens the shell-hosted Monte Carlo dialog; without it the dashboard hosts its own. */
   onOpenMonteCarlo?: () => void;
-  viewport: ReturnType<typeof useGanttViewport>;
+  viewport: ViewportWithAutoColor;
   dateFilter: ReturnType<typeof useDateFilter>;
   tasks: ReturnType<typeof useTaskActions>;
   people: ReturnType<typeof usePeopleTeams>;
@@ -165,6 +166,15 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
 
   const inspectingUsers = React.useMemo(() => remotePresence.flatMap(user =>
     user.inspectedTaskId ? [{ taskId: user.inspectedTaskId, name: user.displayName }] : []), [remotePresence]);
+  const [dismissedLegendStrategy, setDismissedLegendStrategy] = React.useState<string | null>(null);
+  const autoColorStrategy = viewport.autoColor?.strategy || "off";
+  React.useEffect(() => {
+    setDismissedLegendStrategy(null);
+  }, [autoColorStrategy, project.activeProjectId]);
+  const autoColorCtx = React.useMemo(
+    () => (parsedData ? buildAutoColorPlanContext(parsedData, viewport.autoColor) : null),
+    [parsedData, viewport.autoColor]
+  );
 
   if (!parsedData) {
     return <EmptyChartState />;
@@ -217,6 +227,14 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           onToggleTaskSidebar={isMobile ? handleToggleMobileTaskList : undefined}
         />
       )}
+      {activeView !== "notes" && autoColorCtx && (
+        <AutoColorLegendBar
+          context={autoColorCtx}
+          dismissed={dismissedLegendStrategy === autoColorCtx.config.strategy}
+          onDismiss={() => setDismissedLegendStrategy(autoColorCtx.config.strategy)}
+          onTurnOff={() => viewport.setAutoColorStrategy?.("off")}
+        />
+      )}
 
       <ViewErrorBoundary resetKey={activeView}>
         <React.Suspense fallback={viewLoadingFallback}>
@@ -264,6 +282,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
                 if (vp.showCriticalPath !== undefined) viewport.setShowCriticalPath(vp.showCriticalPath);
                 if (vp.showBaselines !== undefined) viewport.setShowBaselines(vp.showBaselines);
                 if (vp.autoCascade !== undefined) viewport.setAutoCascade(vp.autoCascade);
+                if (vp.autoColor !== undefined) viewport.setAutoColor?.(vp.autoColor);
                 if (vp.selectedDate !== undefined) {
                   if (vp.selectedDate === null) {
                     dateFilter.setDateFilterMode("all");
@@ -285,6 +304,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
                 showCriticalPath: viewport.showCriticalPath,
                 showBaselines: viewport.showBaselines,
                 autoCascade: viewport.autoCascade,
+                autoColor: viewport.autoColor,
                 selectedDate: dateFilter.dateFilterActiveDate,
                 showDateFilterBadge: false,
                 filterTasksByDate: false
@@ -310,6 +330,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               onTaskClick={taskDetail.openTaskDetailSidebar}
               activeTheme={viewport.activeTheme}
               timeFormat={viewport.timeFormat}
+              autoColor={viewport.autoColor}
               isViewer={isViewer}
               onOpenScratchPlan={project.handleCreateLocalCopyFromData}
               scrollToTodayTrigger={jumpToTodayCount}
@@ -334,6 +355,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               selectedPersonFilter={people.selectedPersonFilter}
               openTaskDetailSidebar={taskDetail.openTaskDetailSidebar}
               timeFormat={viewport.timeFormat}
+              autoColor={viewport.autoColor}
               remotePresence={remotePresence}
               handleChartCommit={commitFullPlan}
               isViewer={isViewer}
@@ -362,6 +384,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               setCompletedFilterMode={dateFilter.setCompletedFilterMode}
               openTaskDetailSidebar={taskDetail.openTaskDetailSidebar}
               timeFormat={viewport.timeFormat}
+              autoColor={viewport.autoColor}
               remotePresence={remotePresence}
               handleChartCommit={commitFullPlan}
               isViewer={isViewer}

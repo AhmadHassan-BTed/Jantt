@@ -6,6 +6,7 @@ import { triggerHaptic } from "../../services/platform";
 import { TaskPresenceTag } from "../cloud/RoomPresenceStack";
 import type { RoomPresence } from "../../firebase/types";
 import { Modal, ModalHeader, useMediaQuery } from "../modals/ModalHost";
+import { StatusSelect } from "../common/StatusSelect";
 import "./board-tasks.css";
 import {
   SortAsc,
@@ -17,9 +18,13 @@ import {
   Check
 } from "lucide-react";
 import {
+  buildAutoColorPlanContext,
+  type AutoColorConfig,
   type JanttData,
   type Task,
   type Team,
+  WORKFLOW_STATUS_OPTIONS,
+  normalizeTagsList,
   resolveTaskAssignee,
   syncTaskProgressAndStatus,
   sanitizeCssColor,
@@ -42,13 +47,7 @@ import { STORAGE_KEYS } from "../../constants";
 import { storageService } from "../../services/storage";
 
 /** Workflow statuses offered by every status control (Kanban and Tasks views). */
-export const TASK_STATUS_OPTIONS = [
-  { id: "not-started", label: "To Do" },
-  { id: "in-progress", label: "In Progress" },
-  { id: "blocked", label: "Blocked" },
-  { id: "submitted", label: "In Review" },
-  { id: "completed", label: "Completed" }
-] as const;
+export const TASK_STATUS_OPTIONS = WORKFLOW_STATUS_OPTIONS;
 
 export type WorkflowStatus = (typeof TASK_STATUS_OPTIONS)[number]["id"];
 
@@ -139,31 +138,14 @@ export const TaskStatusSelect: React.FC<TaskStatusSelectProps> = ({
   optionPrefix = "",
   onStatusChange
 }) => (
-  <select
-    className="kanban-status-select"
+  <StatusSelect
     value={value}
     disabled={disabled}
-    aria-label={`Status of ${task.label || task.name || task.id}`}
+    optionPrefix={optionPrefix}
+    ariaLabel={`Status of ${task.label || task.name || task.id}`}
     title={disabled ? "Read-only: make a local copy to change status" : undefined}
-    onClick={(e) => e.stopPropagation()}
-    onKeyDown={(e) => e.stopPropagation()}
-    onChange={(e) => {
-      e.stopPropagation();
-      if (e.target.value !== value) onStatusChange(e.target.value);
-    }}
-  >
-    {!KNOWN_STATUSES.has(value) && (
-      <option value={value} disabled>
-        {value}
-      </option>
-    )}
-    {TASK_STATUS_OPTIONS.map((opt) => (
-      <option key={opt.id} value={opt.id}>
-        {optionPrefix}
-        {opt.label}
-      </option>
-    ))}
-  </select>
+    onChange={onStatusChange}
+  />
 );
 
 /** Keyboard activation (Enter / Space) for clickable, non-button containers. */
@@ -196,6 +178,7 @@ interface KanbanViewProps {
   openTaskDetailSidebar: (task: Task) => void;
   selectedMobileTaskId?: string | null;
   timeFormat?: "12h" | "24h";
+  autoColor?: AutoColorConfig;
   /** Must be the guarded plan commit (viewer / pending-login checks + undo snapshot). */
   handleChartCommit: (data: JanttData) => void;
   isViewer?: boolean;
@@ -229,10 +212,12 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   openTaskDetailSidebar,
   selectedMobileTaskId = null,
   timeFormat = "12h",
+  autoColor,
   handleChartCommit,
   isViewer = false,
   onPromptFork
 }) => {
+  const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
@@ -488,7 +473,11 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
               {(visibleTasks.length > page.limit ? visibleTasks.slice(0, page.limit) : visibleTasks).map((t, index) => {
                 const cat = parsedData.categories?.[t.category];
                 // Plan colors are untrusted (rooms, share links): never let url() beacons reach a style.
-                const catColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+                const baseCatColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+                const visualColor = autoColorCtx.resolve(t, baseCatColor);
+                const catColor = visualColor.isAutoColored
+                  ? visualColor.fillColor
+                  : visualColor.savedManualColor || baseCatColor;
                 const isCompleted = isTaskDone(t);
                 const isPersonMatch = isTaskMatchingPerson(t);
                 const isDateMatch = isTaskMatchingDateFilter(t);
@@ -500,6 +489,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                 const title = t.label || t.name || t.id;
                 const teamColor = sanitizeCssColor(assigneeInfo.team?.color, "var(--jantt-accent)");
                 const shortRange = formatShortRange(t.start, t.end, timeFormat);
+                const taskTags = normalizeTagsList(t.tags);
                 const editableTitle = <EditableBoardTitle title={title} readOnly={isViewer} mobile={isMobile}
                   onSave={label => {
                     if (isViewer) return;
@@ -512,7 +502,12 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                   <BoardCard title={title} mobile={isMobile} readOnly={isViewer}
                     onSwipe={status => moveTask(t.id, status)} onOpen={() => openTaskDetailSidebar(t)}
                     className={`kanban-card ${isFoldable && focusedTask === t.id ? "is-board-focus" : ""} ${dragTaskId === t.id ? "is-dragging" : ""} ${isMobile ? "is-mobile-card" : ""} ${isMobile && selectedMobileTaskId === t.id ? "is-mobile-selected" : ""} ${isCompleted ? "is-completed" : ""} ${isDimmed ? "kanban-card-dimmed" : ""}`}
-                    style={{ ...(dragTaskId === t.id ? { opacity: 0.5 } : {}), ...(isMobile ? { borderLeftColor: catColor } : {}) }}
+                    style={{
+                      ...(dragTaskId === t.id ? { opacity: 0.5 } : {}),
+                      ...(isMobile || visualColor.isAutoColored || visualColor.savedManualColor
+                        ? { borderLeftColor: catColor }
+                        : {})
+                    }}
                     draggable={!isViewer && !isMobile}
                     onDragStart={(e) => {
                       e.dataTransfer.setData("text/plain", t.id);
@@ -610,6 +605,16 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                         />
                       </div>
                     ) : null}
+                    {taskTags.length > 0 && (
+                      <div className="task-tags-row">
+                        {taskTags.slice(0, 4).map((tag) => (
+                          <span key={tag} className="task-tag-pill">#{tag}</span>
+                        ))}
+                        {taskTags.length > 4 && (
+                          <span className="task-tag-pill is-overflow">+{taskTags.length - 4}</span>
+                        )}
+                      </div>
+                    )}
                     <div className="kanban-card-footer">
                       <TaskStatusSelect
                         task={t}

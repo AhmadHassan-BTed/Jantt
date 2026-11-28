@@ -1,6 +1,7 @@
 import { TaskLayout, Task, Person, Team } from "../types";
 import { InteractionController } from "../controller";
 import { isTaskDone, sanitizeCssColor } from "../utils";
+import type { AutoColorPlanContext } from "../auto-color";
 import { resolveTaskAssignee } from "../team-resolver";
 import { MIN_LABEL_WIDTH, MAX_LABEL_WIDTH } from "../constants";
 
@@ -13,6 +14,7 @@ export interface GridTableProps {
   getGridContainer?: () => HTMLElement | null;
   controller: InteractionController;
   showCritical?: boolean;
+  autoColorContext?: AutoColorPlanContext;
   people?: Person[];
   teams?: Team[];
   onTaskClick: (task: Task) => void;
@@ -49,9 +51,14 @@ function buildNameCell(item: TaskLayout, isDone: boolean, props: GridTableProps)
   cell.className = "jantt-col-name";
 
   const dot = span("jantt-label-dot");
-  dot.style.background = isDone
+  const resolved = props.autoColorContext?.resolve(item.task, item.category.color);
+  const useMuted = resolved ? resolved.isMutedCompleted : isDone;
+  dot.style.background = useMuted
     ? "var(--jantt-bar-done, #64748B)"
-    : sanitizeCssColor(item.category.color, FALLBACK_DOT_COLOR);
+    : resolved
+    ? resolved.fillColor
+    : sanitizeCssColor(item.task.color, sanitizeCssColor(item.category.color, FALLBACK_DOT_COLOR));
+  if (resolved?.isAutoColored) dot.title = resolved.reason;
   cell.appendChild(dot);
 
   if (item.task.wbs) {

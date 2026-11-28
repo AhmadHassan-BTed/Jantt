@@ -7,8 +7,18 @@
  * Drawing happens in CSS pixels and is scaled to the backing store (`devicePixelRatio`).
  */
 
-import type { JanttData, Task, DependencyType, HorizontalVirtualWindow, VerticalVirtualWindow, TimeFormat } from "@jantt/core";
+import type {
+  AutoColorConfig,
+  AutoColorPlanContext,
+  JanttData,
+  Task,
+  DependencyType,
+  HorizontalVirtualWindow,
+  VerticalVirtualWindow,
+  TimeFormat
+} from "@jantt/core";
 import {
+  buildAutoColorPlanContext,
   calculateCriticalPath,
   computeVerticalVirtualWindow,
   computeHorizontalVirtualWindow,
@@ -18,6 +28,7 @@ import {
   hasTimeComponent,
   isValidISODate,
   MINUTES_PER_DAY,
+  normalizeAutoColorConfig,
   toEpochDay,
   toEpochMinutes,
   toTaskEndEpochMinutes
@@ -41,6 +52,7 @@ export interface CanvasRendererOptions {
   headerHeight?: number;
   showCriticalPath?: boolean;
   timeFormat?: TimeFormat;
+  autoColor?: AutoColorConfig;
   /** Base color preset; `colors` overrides individual entries ("custom" uses the dark preset as base). */
   theme?: "swiss-dark" | "swiss-light" | "custom";
   colors?: Partial<CanvasColorConfig>;
@@ -106,6 +118,9 @@ export class CanvasTimelineRenderer {
   private headerHeight: number;
   private showCriticalPath: boolean;
   private timeFormat: TimeFormat;
+  private autoColor: Required<AutoColorConfig>;
+  private autoColorContext: AutoColorPlanContext | null = null;
+  private autoColorCacheKey = "";
   private theme: string;
   private colorOverrides: Partial<CanvasColorConfig>;
   private colors: CanvasColorConfig;
@@ -139,6 +154,7 @@ export class CanvasTimelineRenderer {
     this.headerHeight = options.headerHeight || 48;
     this.showCriticalPath = options.showCriticalPath ?? true;
     this.timeFormat = options.timeFormat === "24h" ? "24h" : "12h";
+    this.autoColor = normalizeAutoColorConfig(options.autoColor ?? plan.meta?.autoColor);
     this.theme = options.theme || "swiss-dark";
     this.colorOverrides = { ...(options.colors || {}) };
     this.colors = this.resolveColors();
@@ -156,6 +172,7 @@ export class CanvasTimelineRenderer {
       return;
     }
     this.plan = plan;
+    this.autoColorContext = null;
     this.indexPlan();
     this.spatialGrid.update(this.rows, this.timelineStart, this.rowHeight, this.dayWidth);
   }
@@ -166,13 +183,29 @@ export class CanvasTimelineRenderer {
     if (options.headerHeight !== undefined && options.headerHeight >= 0) this.headerHeight = options.headerHeight;
     if (options.showCriticalPath !== undefined) this.showCriticalPath = options.showCriticalPath;
     if (options.timeFormat !== undefined) this.timeFormat = options.timeFormat === "24h" ? "24h" : "12h";
+    if ("autoColor" in options) {
+      this.autoColor = normalizeAutoColorConfig(options.autoColor ?? this.plan.meta?.autoColor);
+      this.autoColorContext = null;
+    }
     if (options.theme !== undefined) this.theme = options.theme;
     if (options.colors) this.colorOverrides = { ...this.colorOverrides, ...options.colors };
     if (options.theme !== undefined || options.colors) {
       this.colors = this.resolveColors();
+      this.autoColorContext = null;
       this.labelColorCache.clear(); // unparseable bar colors fall back to the theme text color
     }
     this.spatialGrid.update(this.rows, this.timelineStart, this.rowHeight, this.dayWidth);
+  }
+
+  private getAutoColorContext(): AutoColorPlanContext {
+    const key = `${this.planVersion}|${this.autoColor.strategy}|${this.autoColor.muteCompleted}|${this.autoColor.soonDays}|${this.colors.primary}`;
+    if (!this.autoColorContext || this.autoColorCacheKey !== key) {
+      this.autoColorContext = buildAutoColorPlanContext(this.plan, this.autoColor, {
+        fallbackColor: this.colors.primary
+      });
+      this.autoColorCacheKey = key;
+    }
+    return this.autoColorContext;
   }
 
   private resolveColors(): CanvasColorConfig {
@@ -436,7 +469,7 @@ export class CanvasTimelineRenderer {
     highlighted?: ReadonlySet<string>
   ) {
     const { rows, startDays, spanDays, milestones, rowHeight, dayWidth, colors } = this;
-    const categories = this.plan.categories || {};
+    const autoColorContext = this.getAutoColorContext();
 
     const BAR_HEIGHT = Math.max(16, rowHeight - 12);
     const BAR_Y_OFFSET = (rowHeight - BAR_HEIGHT) / 2;
@@ -464,8 +497,9 @@ export class CanvasTimelineRenderer {
       const isSelected = highlighted?.has(t.id);
       const isCritical = critical !== null && critical.has(t.id);
 
-      // Task color, then category color, then the theme primary (matches the DOM renderer)
-      const barColor = (typeof t.color === "string" && t.color) || categories[t.category]?.color || colors.primary;
+      // Resolved visual color: Auto-Color lens (non-destructive) or manual custom color / category color
+      const resolvedVisual = autoColorContext.resolve(t, colors.primary);
+      const barColor = resolvedVisual.fillColor;
 
       if (milestones[i]) {
         // Draw Milestone Diamond
@@ -533,7 +567,7 @@ export class CanvasTimelineRenderer {
 
         // Label: inside wide bars (truncated with an ellipsis, contrast-aware), otherwise after the bar
         if (barW > 60) {
-          ctx.fillStyle = this.labelColorOn(barColor);
+          ctx.fillStyle = resolvedVisual.textColor || this.labelColorOn(barColor);
           ctx.fillText(this.fitLabel(ctx, label, barW - 16), barX + 8, textY);
         } else {
           ctx.fillStyle = colors.text;
@@ -943,7 +977,19 @@ export class CanvasTimelineRenderer {
       return;
     }
 
-    const key = [this.planVersion, width, height, pixelRatio, this.rowHeight, this.colors.primary, this.colors.critical, critical ? 1 : 0].join("|");
+    const key = [
+      this.planVersion,
+      width,
+      height,
+      pixelRatio,
+      this.rowHeight,
+      this.colors.primary,
+      this.colors.critical,
+      critical ? 1 : 0,
+      this.autoColor.strategy,
+      this.autoColor.muteCompleted ? 1 : 0,
+      this.autoColor.soonDays
+    ].join("|");
     if (!this.minimapLayer || this.minimapLayer.key !== key) {
       const canvas = new OffscreenCanvas(Math.max(1, Math.round(width * pixelRatio)), Math.max(1, Math.round(height * pixelRatio)));
       const layerCtx = canvas.getContext("2d");
@@ -968,6 +1014,16 @@ export class CanvasTimelineRenderer {
     const xPerDay = width / this.totalDays;
     const yPerRow = height / rows.length;
     const barHeight = Math.max(1.5, (yPerRow * (rowHeight - 8)) / rowHeight);
+
+    if (this.autoColor.strategy !== "off" && rows.length <= 2000) {
+      const ctxColors = this.getAutoColorContext();
+      for (let i = 0; i < rows.length; i++) {
+        if (Number.isNaN(startDays[i])) continue;
+        ctx.fillStyle = ctxColors.resolve(rows[i], this.colors.primary).fillColor;
+        ctx.fillRect(startDays[i] * xPerDay, i * yPerRow, Math.max(2, spanDays[i] * xPerDay), barHeight);
+      }
+      return;
+    }
 
     // One pass per color keeps fillStyle changes to two per paint.
     for (const pass of critical ? [false, true] : [false]) {

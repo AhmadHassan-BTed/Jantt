@@ -4,6 +4,8 @@ import { TooltipController } from "./tooltip";
 import { formatHumanDate, addDays, getDatePart, getTodayISODate, MINUTES_PER_DAY } from "../date-math";
 import { resolveTaskAssignee } from "../team-resolver";
 import { isTaskDone, sanitizeCssColor } from "../utils";
+import type { AutoColorPlanContext } from "../auto-color";
+import { getReadableTextOnColor } from "../auto-color";
 
 export interface TaskBarsProps {
   taskLayouts: TaskLayout[];
@@ -15,6 +17,7 @@ export interface TaskBarsProps {
   timeFormat?: TimeFormat;
   /** When true (label column hidden), renders readable labels beside milestones and narrow bars. */
   showOutsideLabels?: boolean;
+  autoColorContext?: AutoColorPlanContext;
   people?: Person[];
   teams?: Team[];
   controller: InteractionController;
@@ -110,11 +113,13 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
   // bars passing under the pointer do not flash cards over the area being edited.
   const showTooltip = (e: MouseEvent, item: TaskLayout) => {
     if (e.buttons) return;
-    props.tooltip.show(item.task, item.category, e, item.scheduleMetrics);
+    const visualColor = props.autoColorContext?.resolve(item.task, item.category.color);
+    props.tooltip.show(item.task, item.category, e, item.scheduleMetrics, visualColor);
   };
 
   props.taskLayouts.forEach((item) => {
-    const fillColor = sanitizeCssColor(item.task.color, item.category.color);
+    const resolvedColor = props.autoColorContext?.resolve(item.task, item.category.color);
+    const fillColor = resolvedColor ? resolvedColor.fillColor : sanitizeCssColor(item.task.color, item.category.color);
 
     let baseline: HTMLElement | undefined;
     // 1. Baseline Ghost Bar
@@ -133,11 +138,12 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
     // 2. Milestone Diamond Pin
     const isSelected = props.controller.isSelected(item.task.id);
     const isDone = isTaskDone(item.task);
+    const useMutedDone = resolvedColor ? resolvedColor.isMutedCompleted : isDone;
     const timeFormat: TimeFormat = props.timeFormat === "24h" ? "24h" : "12h";
 
     if (item.isMilestone) {
       const mStone = document.createElement("div");
-      mStone.className = `jantt-milestone ${isDone ? "is-done" : ""} ${props.showCritical && item.isCritical ? "is-critical" : ""} ${isSelected ? "is-selected" : ""}`;
+      mStone.className = `jantt-milestone ${useMutedDone ? "is-done" : ""} ${props.showCritical && item.isCritical ? "is-critical" : ""} ${isSelected ? "is-selected" : ""}`;
       const endDateOnly = getDatePart(item.task.end);
       if (!isDone && endDateOnly >= today && endDateOnly <= upcoming) mStone.classList.add("is-upcoming");
       mStone.style.left = `${item.x}px`;
@@ -145,7 +151,8 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
       mStone.style.width = `${item.width}px`;
       mStone.style.height = `${item.height}px`;
       mStone.style.transform = "translate(-50%, -50%) rotate(45deg)";
-      mStone.style.background = isDone ? DONE_BACKGROUND : fillColor;
+      mStone.style.background = useMutedDone ? DONE_BACKGROUND : fillColor;
+      if (resolvedColor?.isAutoColored) mStone.dataset.autoColor = resolvedColor.strategy;
       mStone.setAttribute("data-task-id", item.task.id);
       mStone.setAttribute("tabindex", "0");
       mStone.setAttribute("role", "button");
@@ -207,12 +214,16 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
     // 3. Standard Task Bar
     const useOutsideBarLabel = Boolean(props.showOutsideLabels && item.width < NARROW_BAR_LABEL_THRESHOLD_PX);
     const bar = document.createElement("div");
-    bar.className = `jantt-task-bar ${isDone ? "is-done" : ""} ${item.task.locked ? "is-locked" : ""} ${props.showCritical && item.isCritical ? "is-critical" : ""} ${isSelected ? "is-selected" : ""} ${useOutsideBarLabel ? "has-outside-label" : ""}`.trim();
+    bar.className = `jantt-task-bar ${useMutedDone ? "is-done" : ""} ${item.task.locked ? "is-locked" : ""} ${props.showCritical && item.isCritical ? "is-critical" : ""} ${isSelected ? "is-selected" : ""} ${useOutsideBarLabel ? "has-outside-label" : ""}`.trim();
     bar.style.left = `${item.x}px`;
     bar.style.top = `${item.y}px`;
     bar.style.width = `${item.width}px`;
     bar.style.height = `${item.height}px`;
-    bar.style.background = isDone ? DONE_BACKGROUND : fillColor;
+    bar.style.background = useMutedDone ? DONE_BACKGROUND : fillColor;
+    if (!useMutedDone) {
+      bar.style.color = resolvedColor?.textColor ?? getReadableTextOnColor(fillColor);
+    }
+    if (resolvedColor?.isAutoColored) bar.dataset.autoColor = resolvedColor.strategy;
     bar.setAttribute("data-task-id", item.task.id);
     bar.setAttribute("tabindex", "0");
     bar.setAttribute("role", "button");

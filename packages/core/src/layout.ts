@@ -38,6 +38,7 @@ import {
 import { calculateCriticalPath } from "./resolver";
 import { getTaskDependencyRelations } from "./dependencies";
 import { clampDayWidth, getTaskDisplayName, sanitizeCssColor } from "./utils";
+import { createCollisionFreeColorPicker } from "./color-palette";
 import {
   DEFAULT_CATEGORY,
   DEFAULT_GAP_DAYS,
@@ -295,7 +296,7 @@ export function computeChartBounds(data: JanttData, viewportOptions: ViewportOpt
   };
 }
 
-const DEFAULT_VIEWPORT: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange">> = {
+const DEFAULT_VIEWPORT: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor">> = {
   dayWidth: 32,
   rowHeight: DEFAULT_ROW_HEIGHT,
   rowHeightMode: "fit",
@@ -399,16 +400,26 @@ export function layout(
   }
 
   // Resolve each category once: own keys only (no prototype lookups such as "constructor") and a
-  // sanitized color, so every layout consumer receives safe values.
+  // sanitized color, giving every undeclared category its own distinct non-colliding fallback color.
   const categoryCache = new Map<string, Category>();
+  const unsafeCategoryKeys = new Set(["__proto__", "constructor", "prototype"]);
+  const categoryPicker = createCollisionFreeColorPicker();
+  for (const [k, rawCat] of Object.entries(categories)) {
+    if (!k || unsafeCategoryKeys.has(k) || !rawCat || typeof rawCat !== "object") continue;
+    const safe = sanitizeCssColor(rawCat.color);
+    if (safe) categoryPicker.claim(safe);
+  }
   const resolveCategory = (key: unknown): Category => {
-    const id = typeof key === "string" ? key : String(key ?? "");
+    const id = typeof key === "string" ? key.trim() : String(key ?? "").trim();
+    if (!id || unsafeCategoryKeys.has(id)) return DEFAULT_CATEGORY;
     let cat = categoryCache.get(id);
     if (!cat) {
       const raw = Object.prototype.hasOwnProperty.call(categories, id) ? categories[id] : undefined;
-      cat = raw && typeof raw === "object"
-        ? { ...raw, color: sanitizeCssColor(raw.color, DEFAULT_CATEGORY.color) }
-        : DEFAULT_CATEGORY;
+      if (raw && typeof raw === "object") {
+        cat = { ...raw, color: sanitizeCssColor(raw.color, DEFAULT_CATEGORY.color) };
+      } else {
+        cat = { label: id, color: categoryPicker.allocate(id) };
+      }
       categoryCache.set(id, cat);
     }
     return cat;

@@ -149,6 +149,7 @@ interface JanttData {
     calendarId?: string;                 // Must match a key in top-level calendars
     notes?: string;
     description?: string;
+    tags?: string[];
     fields?: Record<string, unknown>;    // Custom metadata (jira, storyPoints, repo, etc.)
   }>;
 }

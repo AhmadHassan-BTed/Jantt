@@ -205,6 +205,19 @@
           "default": true,
           "description": "When false (Strict mode), edits never move dependent tasks; dependency violations are reported as warnings instead."
         },
+        "autoColor": {
+          "type": "object",
+          "description": "Optional default worksheet Auto-Color lens settings (non-destructive overlay that preserves task.color).",
+          "properties": {
+            "strategy": {
+              "type": "string",
+              "enum": ["off", "category", "dependency", "time", "importance", "status", "assignee"]
+            },
+            "muteCompleted": { "type": "boolean", "default": true },
+            "soonDays": { "type": "integer", "minimum": 1, "maximum": 90, "default": 7 }
+          },
+          "additionalProperties": true
+        },
         "calendar": {
           "$ref": "#/definitions/calendarRef",
           "description": "Project-wide working calendar. When set, scheduling uses working days unless useWorkingDays is false."
@@ -500,6 +513,11 @@
           "notes": {
             "type": "string",
             "description": "Detailed notes or task description."
+          },
+          "tags": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional tags or labels for filtering and grouping."
           },
           "description": {
             "type": "string",

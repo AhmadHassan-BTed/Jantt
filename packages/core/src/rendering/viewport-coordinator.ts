@@ -1,4 +1,4 @@
-import { Task, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, JanttData, JanttOptions, ViewportOptions } from "../types";
+import { Task, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, JanttData, JanttOptions, ViewportOptions, AutoColorConfig } from "../types";
 import { diffDays, isTaskOnDate } from "../date-math";
 import { buildViewportSnapshot, getTaskDisplayName } from "../utils";
 import { ChartBounds, computeChartBounds, resolveHeaderHeight } from "../layout";
@@ -18,6 +18,7 @@ export interface ViewportCoordinationState {
   customRowHeight: number;
   showCritical: boolean;
   showBaselines: boolean;
+  autoColor: Required<AutoColorConfig>;
   labelWidth: number;
   filterQuery: string;
   selectedDateFilter: string | null;
@@ -95,13 +96,15 @@ export class ViewportCoordinator {
 
     const toolbar = root.querySelector<HTMLElement>(".jantt-toolbar");
     const toolbarH = toolbar ? toolbar.offsetHeight : TOOLBAR_HEIGHT;
+    const legend = root.querySelector<HTMLElement>(".jantt-autocolor-legend");
+    const legendH = legend ? legend.offsetHeight : 0;
     const body = root.querySelector<HTMLElement>(".jantt-body-wrap");
     const horizontalScrollbarH = body ? Math.max(0, body.offsetHeight - body.clientHeight) : 0;
     const innerH = root.clientHeight || container.clientHeight;
 
     const bounds = precomputedBounds ?? computeChartBounds(layoutData, layoutOptions);
     const headerH = resolveHeaderHeight(bounds.spansMultipleYears, layoutOptions.headerHeight);
-    const availH = innerH - toolbarH - horizontalScrollbarH - headerH;
+    const availH = innerH - toolbarH - legendH - horizontalScrollbarH - headerH;
     const count = Math.max(layoutData.tasks.length, 1);
 
     if (availH < MIN_ROW_HEIGHT) {
@@ -171,6 +174,7 @@ export class ViewportCoordinator {
         showCriticalPath: state.showCritical,
         showBaselines: state.showBaselines,
         autoCascade: isAutoCascade,
+        autoColor: state.autoColor,
         selectedDate: state.selectedDateFilter,
         showDateFilterBadge: options.showDateFilterBadge ?? options.viewport?.showDateFilterBadge,
         filterTasksByDate: options.filterTasksByDate ?? options.viewport?.filterTasksByDate,

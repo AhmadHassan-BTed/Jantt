@@ -17,9 +17,12 @@ import {
   Check
 } from "lucide-react";
 import {
+  buildAutoColorPlanContext,
+  type AutoColorConfig,
   type JanttData,
   type Task,
   type Team,
+  normalizeTagsList,
   resolveTaskAssignee,
   isTaskDone,
   filterDependsOn,
@@ -38,6 +41,7 @@ interface TasksViewProps {
   isMobile?: boolean;
   selectedMobileTaskId?: string | null;
   timeFormat?: "12h" | "24h";
+  autoColor?: AutoColorConfig;
   parsedData: JanttData;
   dateFilterMode: DateFilterMode;
   dateFilterBehavior: "dim" | "hide";
@@ -83,6 +87,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   isMobile = false,
   remotePresence,
   timeFormat = "12h",
+  autoColor,
   parsedData,
   dateFilterMode,
   dateFilterBehavior,
@@ -128,6 +133,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [showResourceLeveling]);
   const activeTasks = (parsedData.tasks || []).filter((t) => !t._deleted);
   const matchingDateFilterTasks = activeTasks.filter(isTaskMatchingDateFilter);
+  const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
 
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
@@ -413,12 +419,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </div>}
               {pageTasks.map((t) => {
                 const cat = parsedData.categories?.[t.category];
-                const catColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+                const baseCatColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+                const visualColor = autoColorCtx.resolve(t, baseCatColor);
+                const catColor = visualColor.isAutoColored
+                  ? visualColor.fillColor
+                  : visualColor.savedManualColor || baseCatColor;
                 const { isCompleted, isDimmed, dimReason } = describeDim(t);
                 const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);
                 const title = t.label || t.name || t.id;
                 const dateLabel = formatShortRange(t.start, t.end, timeFormat);
                 const assigneeLabel = t.assignee ? [assigneeInfo.initials, assigneeInfo.displayName].join(" ") : "Unassigned";
+                const taskTags = normalizeTagsList(t.tags);
                 if (isMobile) return <div key={t.id} role="group" aria-label={title}
                   className={`tasks-todo-row phone-task-line ${isCompleted ? "is-completed" : ""} ${isDimmed ? "is-dimmed" : ""}`}
                   style={{ borderLeftColor: catColor }}>
@@ -502,6 +513,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             {t.assignee ? <span className="task-person-avatar" style={{ borderColor: assigneeInfo.avatarColor }}>{assigneeInfo.initials}</span> : <UserRound size={13} />}
                             {t.assignee ? assigneeInfo.displayName : "Unassigned"}
                           </button>
+                          {taskTags.length > 0 && (
+                            <div className="task-tags-row is-inline">
+                              {taskTags.slice(0, 4).map((tag) => (
+                                <span key={tag} className="task-tag-pill">#{tag}</span>
+                              ))}
+                              {taskTags.length > 4 && (
+                                <span className="task-tag-pill is-overflow">+{taskTags.length - 4}</span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <TaskPresenceTag users={remotePresence} taskId={t.id} />
                       </div>
@@ -529,12 +550,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <div className="today-task-grid">
             {pageTasks.map((t) => {
               const cat = parsedData.categories?.[t.category];
-              const catColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+              const baseCatColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+              const visualColor = autoColorCtx.resolve(t, baseCatColor);
+              const catColor = visualColor.isAutoColored
+                ? visualColor.fillColor
+                : visualColor.savedManualColor || baseCatColor;
               const { isCompleted, isDimmed, dimReason } = describeDim(t);
               const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);
               const title = t.label || t.name || t.id;
               const teamColor = sanitizeCssColor(assigneeInfo.team?.color, "var(--jantt-accent)");
               const progressPct = Math.round(Math.min(1, Math.max(0, Number(t.progress) || 0)) * 100);
+              const taskTags = normalizeTagsList(t.tags);
               return (
                 <div
                   key={t.id}
@@ -638,6 +664,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       <span className="today-prog-pct">{progressPct}%</span>
                     </div>
                   ))}
+                  {!isMobile && taskTags.length > 0 && (
+                    <div className="task-tags-row">
+                      {taskTags.slice(0, 4).map((tag) => (
+                        <span key={tag} className="task-tag-pill">#{tag}</span>
+                      ))}
+                      {taskTags.length > 4 && (
+                        <span className="task-tag-pill is-overflow">+{taskTags.length - 4}</span>
+                      )}
+                    </div>
+                  )}
                   <div className={isMobile ? "task-card-mobile-actions" : "today-card-actions"} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     {isMobile && <button type="button" className={`tasks-card-check-btn ${isCompleted ? "is-checked" : ""}`} disabled={isViewer} aria-pressed={isCompleted} aria-label={isCompleted ? "Mark as in progress" : "Mark as completed"} onClick={(e) => { e.stopPropagation(); handleToggleDone(t); }}>{isCompleted ? <Check size={11} /> : null}</button>}
                     <TaskStatusSelect
