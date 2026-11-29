@@ -219,7 +219,10 @@ export const CLOUD_MCP_TOOLS = [
             dependsOn: { description: "Prerequisite task id, shorthand (e.g. 't1:SS+2d'), or array" },
             assignee: { type: "string" },
             progress: { type: "number", description: "0.0 to 1.0" },
-            status: { type: "string" },
+            status: {
+              type: "string",
+              enum: ["not-started", "in-progress", "waiting", "on-hold", "attention-needed", "blocked", "submitted", "completed", "done", "skipped", "canceled", "cancelled", "aborted"]
+            },
             priority: { type: "string" },
             milestone: { type: "boolean" },
             tags: { type: "array", items: { type: "string" } }

@@ -7,6 +7,7 @@ import {
   clampDayWidth,
   buildViewportSnapshot,
   syncTaskProgressAndStatus,
+  reconcileTaskStatusAndProgress,
   isTaskDone,
   dayWidthToSlider,
   sliderToDayWidth,
@@ -343,7 +344,67 @@ describe("Core Utilities & Robustness", () => {
       expect(isTaskDone({ status: "in-progress", progress: 0.5 })).toBe(false);
       expect(isTaskDone({ status: "not-started", progress: 0 })).toBe(false);
       expect(isTaskDone({ status: "submitted", progress: 0.75 })).toBe(false);
+      expect(isTaskDone({ status: "on-hold", progress: 0.4 })).toBe(false);
+      expect(isTaskDone({ status: "attention-needed", progress: 0.4 })).toBe(false);
       expect(isTaskDone({})).toBe(false);
+    });
+  });
+
+  describe("on-hold, attention-needed, and reconcileTaskStatusAndProgress", () => {
+    it("re-opens 100% completed tasks when moved to on-hold, attention-needed, or blocked", () => {
+      expect(syncTaskProgressAndStatus({ status: "on-hold" }, { status: "completed", progress: 1 })).toEqual({
+        status: "on-hold",
+        progress: 0.75
+      });
+      expect(syncTaskProgressAndStatus({ status: "attention-needed" }, { status: "completed", progress: 1 })).toEqual({
+        status: "attention-needed",
+        progress: 0.75
+      });
+      expect(syncTaskProgressAndStatus({ status: "waiting" }, { status: "completed", progress: 1 })).toEqual({
+        status: "waiting",
+        progress: 0.75
+      });
+      expect(syncTaskProgressAndStatus({ status: "skipped" }, { status: "completed", progress: 1 })).toEqual({
+        status: "skipped",
+        progress: 0
+      });
+      expect(syncTaskProgressAndStatus({ status: "canceled" }, { status: "completed", progress: 1 })).toEqual({
+        status: "canceled",
+        progress: 0
+      });
+      expect(syncTaskProgressAndStatus({ status: "aborted" }, { status: "completed", progress: 1 })).toEqual({
+        status: "aborted",
+        progress: 0.75
+      });
+      expect(syncTaskProgressAndStatus({ status: "on-hold" }, { status: "in-progress", progress: 0.4 })).toEqual({
+        status: "on-hold"
+      });
+      expect(syncTaskProgressAndStatus({ status: "aborted" }, { status: "in-progress", progress: 0.4 })).toEqual({
+        status: "aborted"
+      });
+    });
+
+    it("promotes tasks with 100% progress to completed across stale workflow statuses", () => {
+      expect(reconcileTaskStatusAndProgress({ status: "in-progress", progress: 1 })).toEqual({
+        status: "completed",
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "not-started", progress: 1.0 })).toEqual({
+        status: "completed",
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "on-hold", progress: 1 })).toEqual({
+        status: "completed",
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "attention-needed", progress: 1 })).toEqual({
+        status: "completed",
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "completed", progress: 0.2 })).toEqual({
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "on-hold", progress: 0.4 })).toEqual({});
     });
   });
 });

@@ -202,7 +202,7 @@ Jantt defines a single source of truth for all human assignees and squads, clean
 | `wbs` | `string` | Optional | Work Breakdown Structure hierarchical index (e.g. `"1.0"`, `"2.1"`) |
 | `assignee` | `string` | Optional | Responsible individual (`people[].id` or name) |
 | `priority` | `string` | Optional | `"low"`, `"medium"`, `"high"`, `"urgent"` |
-| `status` | `string` | Optional | `"not-started"`, `"in-progress"`, `"submitted"`, `"completed"` (alias `"done"`), `"blocked"` |
+| `status` | `string` | Optional | `"not-started"`, `"in-progress"`, `"waiting"`, `"on-hold"`, `"attention-needed"`, `"blocked"`, `"submitted"`, `"completed"` (alias `"done"`), `"skipped"`, `"canceled"` (alias `"cancelled"`), `"aborted"` |
 | `estimatedCost` / `actualCost` | `number` | Optional | Planned budget and actual expenditure |
 | `dependsOn` | `string` \| `array` \| `object` \| `null` | Optional | Prerequisite links; see [dependency syntax](#dependency-syntax) |
 | `gapDays` (or `minGapDays`) | `number` | Optional | Days between a predecessor's end and this task's start for finish-to-start links without an explicit lag (overrides `meta.defaultGapDays`; negative values allow overlap) |

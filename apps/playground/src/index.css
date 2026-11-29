@@ -4148,6 +4148,26 @@ path.jantt-dep-path.jantt-task-dimmed {
   color: #0284C7;
 }
 
+.kanban-prio-badge.is-status-waiting {
+  background: rgba(99, 102, 241, 0.12);
+  color: #4F46E5;
+}
+
+.kanban-prio-badge.is-status-onhold {
+  background: rgba(139, 92, 246, 0.12);
+  color: #7C3AED;
+}
+
+.kanban-prio-badge.is-status-attentionneeded {
+  background: rgba(249, 115, 22, 0.14);
+  color: #EA580C;
+}
+
+.kanban-prio-badge.is-status-blocked {
+  background: rgba(225, 29, 72, 0.12);
+  color: #E11D48;
+}
+
 .kanban-prio-badge.is-status-submitted {
   background: rgba(217, 119, 6, 0.12);
   color: #D97706;
@@ -4158,9 +4178,19 @@ path.jantt-dep-path.jantt-task-dimmed {
   color: #10B981;
 }
 
-.kanban-prio-badge.is-status-blocked {
-  background: rgba(225, 29, 72, 0.12);
-  color: #E11D48;
+.kanban-prio-badge.is-status-skipped {
+  background: rgba(8, 145, 178, 0.12);
+  color: #0E7490;
+}
+
+.kanban-prio-badge.is-status-canceled {
+  background: rgba(120, 113, 108, 0.14);
+  color: #57534E;
+}
+
+.kanban-prio-badge.is-status-aborted {
+  background: rgba(220, 38, 38, 0.12);
+  color: #B91C1C;
 }
 
 /* ==========================================================================
@@ -7772,17 +7802,35 @@ path.jantt-dep-path.jantt-task-dimmed {
   border: 0;
 }
 
-/* A single thin focus ring, including text fields that match :focus-visible on click. */
-:where(button, [href], input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 1px solid var(--jantt-accent, #38BDF8);
-  outline-offset: 1px;
+/* Mouse focus should not expose the browser's square native outline. The following
+   :focus-visible rules restore an intentional accent treatment for keyboard users. */
+:where(button, [href], input, select, textarea, summary, [tabindex], [role="option"], [role="combobox"]):focus {
+  outline: none;
 }
 
-/* Dropdowns already expose focus through their own border or focus-within wrapper.
-   The shared focus ring creates a second, square outline around rounded selects. */
+/* Generic keyboard ring for controls without a component-specific focus frame. */
+:where(button, [href], input, select, textarea, summary, [tabindex]):focus-visible:not(.jantt-status-trigger):not(.jantt-status-option):not(.jantt-tag-option):not(.jantt-field-option):not(.jantt-color-combobox-input):not(.jantt-color-combobox-chevron):not(.jantt-tag-input):not(.jantt-field-combo-chevron):not(.jantt-select):not(.jantt-input):not(.jantt-textarea) {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--jantt-accent, #38BDF8) 42%, transparent);
+  border-radius: inherit;
+}
+
+/* Native selects use a tokenized ring that follows their rounded control frame. */
+:where(select):focus {
+  outline: none;
+  outline-offset: 0;
+}
+
 :where(select):focus-visible {
   outline: none;
   outline-offset: 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--jantt-accent, #38BDF8) 42%, transparent);
+}
+
+/* Other listbox implementations use an inset ring, matching the Jantt options. */
+:where([role="option"]:not(.jantt-status-option):not(.jantt-tag-option):not(.jantt-field-option)):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--jantt-accent, #38BDF8);
 }
 
 /* Text surfaces that already show focus through their caret/frame. */
@@ -7794,6 +7842,25 @@ path.jantt-dep-path.jantt-task-dimmed {
 .nav-popover-panel:focus-visible,
 .mobile-sheet-card:focus-visible {
   outline: none;
+}
+
+/* Chevrons are icon buttons inside an already-focused rounded combobox frame. */
+.jantt-status-option:focus,
+.jantt-status-option:focus-visible,
+.jantt-tag-option:focus,
+.jantt-tag-option:focus-visible,
+.jantt-field-option:focus,
+.jantt-field-option:focus-visible,
+.jantt-color-combobox-chevron:focus,
+.jantt-color-combobox-chevron:focus-visible,
+.jantt-field-combo-chevron:focus,
+.jantt-field-combo-chevron:focus-visible {
+  outline: none;
+}
+
+.jantt-color-combobox-chevron:focus-visible,
+.jantt-field-combo-chevron:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--jantt-accent, #38BDF8) 42%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

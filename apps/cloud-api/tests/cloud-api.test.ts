@@ -821,4 +821,73 @@ describe("Jantt Cloud API Worker", () => {
     expect(validateTool.json.result.isError).toBeUndefined();
     expect(JSON.parse(validateTool.json.result.content[0].text).strictValid).toBe(true);
   });
+
+  it("supports on-hold / attention-needed statuses and auto-adjusts status to completed at 100% progress", async () => {
+    const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Status Sync Agent" } });
+    const apiKey: string = keyRes.json.apiKey;
+
+    const room = await call("POST", "/v1/plans", { token: apiKey, body: { title: "Status Sync Room" } });
+    expect(room.status).toBe(201);
+    const roomId: string = room.json.roomId;
+
+    // 1. Adding a task with progress: 1 and stale status auto-adjusts to completed
+    const created100 = await call("POST", `/v1/plans/${roomId}/tasks`, {
+      token: apiKey,
+      body: {
+        id: "t-done",
+        label: "Already Done",
+        category: "general",
+        start: "2026-12-01",
+        end: "2026-12-03",
+        status: "in-progress",
+        progress: 1
+      }
+    });
+    expect(created100.status).toBe(201);
+    expect(created100.json.task.status).toBe("completed");
+    expect(created100.json.task.progress).toBe(1);
+
+    // 2. Adding an attention-needed task preserves its status
+    const createdAttn = await call("POST", `/v1/plans/${roomId}/tasks`, {
+      token: apiKey,
+      body: {
+        id: "t-attn",
+        label: "Needs Attention",
+        category: "general",
+        start: "2026-12-01",
+        end: "2026-12-04",
+        status: "attention-needed",
+        progress: 0.4
+      }
+    });
+    expect(createdAttn.status).toBe(201);
+    expect(createdAttn.json.task.status).toBe("attention-needed");
+    expect(createdAttn.json.task.progress).toBe(0.4);
+
+    // 3. Updating progress to 1.0 auto-adjusts status to completed
+    const promoted = await call("PATCH", `/v1/plans/${roomId}/tasks/t-attn`, {
+      token: apiKey,
+      body: { progress: 1 }
+    });
+    expect(promoted.status).toBe(200);
+    expect(promoted.json.task.status).toBe("completed");
+    expect(promoted.json.task.progress).toBe(1);
+
+    // 4. Moving a 100% completed task to on-hold re-opens progress below 100%
+    const held = await call("PATCH", `/v1/plans/${roomId}/tasks/t-attn`, {
+      token: apiKey,
+      body: { status: "on-hold" }
+    });
+    expect(held.status).toBe(200);
+    expect(held.json.task.status).toBe("on-hold");
+    expect(held.json.task.progress).toBe(0.75);
+
+    const cheatsheet = await call("GET", "/v1/cheatsheet?format=json");
+    expect(cheatsheet.json.content).toContain("attention-needed");
+    expect(cheatsheet.json.content).toContain("on-hold");
+    expect(cheatsheet.json.content).toContain("waiting");
+    expect(cheatsheet.json.content).toContain("skipped");
+    expect(cheatsheet.json.content).toContain("canceled");
+    expect(cheatsheet.json.content).toContain("aborted");
+  });
 });

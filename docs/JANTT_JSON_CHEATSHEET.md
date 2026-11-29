@@ -227,7 +227,7 @@ Output ONLY raw, valid JSON conforming strictly to the Jantt JSON Schema (https:
       "locked": false,
       "progress": 0.75,
       "milestone": false,
-      "status": "not-started" | "in-progress" | "submitted" | "completed" | "blocked",
+      "status": "not-started" | "in-progress" | "waiting" | "on-hold" | "attention-needed" | "blocked" | "submitted" | "completed" | "skipped" | "canceled" | "aborted",
       "urgent": false,
       "color": "#EC4899",
       "baseline": {
@@ -915,7 +915,7 @@ Each task represents a planned work package, deliverable, or milestone gate:
 | `phase` | `string` | No | Project phase or milestone cycle | `"Phase 2: Execution"` |
 | `priority` | `string` | No | `"low"`, `"medium"`, `"high"`, `"urgent"` | `"urgent"` |
 | `urgent` | `boolean` | No | Triggers high-visibility pulsing red badge | `true` |
-| `status` | `string` | No | `"not-started"`, `"in-progress"`, `"submitted"`, `"completed"`, `"blocked"` | `"in-progress"` |
+| `status` | `string` | No | `"not-started"`, `"in-progress"`, `"waiting"`, `"on-hold"`, `"attention-needed"`, `"blocked"`, `"submitted"`, `"completed"`, `"skipped"`, `"canceled"`, `"aborted"` | `"in-progress"` |
 | `progress` | `number` | No | Float completion ratio (`0.0` to `1.0`) | `0.65` (65%) |
 | `milestone` | `boolean` | No | `true` for zero-duration diamond checkpoints | `true` (with `start === end`) |
 | `dependsOn` | `string` \| `string[]` \| `null` | No | Single prerequisite ID or array of IDs | `"gate-spec-approved"` or `["t1", "t2"]` |

@@ -137,7 +137,7 @@ interface JanttData {
     teamId?: string;
     wbs?: string;                        // e.g. "1.2.1"
     phase?: string;
-    status?: "not-started" | "in-progress" | "submitted" | "completed" | "blocked" | string;
+    status?: "not-started" | "in-progress" | "waiting" | "on-hold" | "attention-needed" | "blocked" | "submitted" | "completed" | "skipped" | "canceled" | "aborted" | string;
     priority?: "low" | "medium" | "high" | "urgent" | string;
     urgent?: boolean;
     color?: CssColor;

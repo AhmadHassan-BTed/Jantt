@@ -9,6 +9,7 @@ import {
   resolveSchedule,
   resolveTaskAssignee,
   validate,
+  reconcileTaskStatusAndProgress,
   syncTaskProgressAndStatus
 } from "@jantt/core";
 import type {
@@ -100,10 +101,10 @@ export function useTaskActions({
         baseTasks = baseTasks.filter(isTaskMatchingDateFilter);
       }
     }
-    // Apply universal status <-> progress auto-sync
+    // Reconcile 100% progress / completed status without downgrading 1.0 -> 0.99
     let tasks = baseTasks.map((t) => {
-      const synced = syncTaskProgressAndStatus({ status: t.status, progress: t.progress }, t);
-      return { ...t, ...synced };
+      const synced = reconcileTaskStatusAndProgress(t);
+      return Object.keys(synced).length > 0 ? { ...t, ...synced } : t;
     });
     if (!summarySortConfig.column || !summarySortConfig.direction) return tasks;
     const { column, direction } = summarySortConfig;

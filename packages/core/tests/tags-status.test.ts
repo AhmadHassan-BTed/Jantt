@@ -64,12 +64,19 @@ describe("Tags & Status Helpers", () => {
   it("provides distinct semantic colors for every workflow status", () => {
     const colors = new Set(WORKFLOW_STATUS_OPTIONS.map((o) => o.color));
     expect(colors.size).toBe(WORKFLOW_STATUS_OPTIONS.length);
-    expect(getTaskStatusMeta("completed").color).toBe("#10B981");
-    expect(getTaskStatusMeta("done").id).toBe("completed");
+    expect(getTaskStatusMeta("not-started").color).toBe("#64748B");
     expect(getTaskStatusMeta("in-progress").color).toBe("#0EA5E9");
+    expect(getTaskStatusMeta("waiting").color).toBe("#6366F1");
+    expect(getTaskStatusMeta("on-hold").color).toBe("#8B5CF6");
+    expect(getTaskStatusMeta("attention-needed").color).toBe("#F97316");
     expect(getTaskStatusMeta("blocked").color).toBe("#F43F5E");
     expect(getTaskStatusMeta("submitted").color).toBe("#F59E0B");
-    expect(getTaskStatusMeta("not-started").color).toBe("#64748B");
+    expect(getTaskStatusMeta("completed").color).toBe("#10B981");
+    expect(getTaskStatusMeta("done").id).toBe("completed");
+    expect(getTaskStatusMeta("skipped").color).toBe("#0891B2");
+    expect(getTaskStatusMeta("canceled").color).toBe("#78716C");
+    expect(getTaskStatusMeta("cancelled").id).toBe("canceled");
+    expect(getTaskStatusMeta("aborted").color).toBe("#DC2626");
   });
 
   it("validates task tags and prunes empty tags arrays during sharing cleanup", () => {
@@ -187,7 +194,7 @@ describe("Task Sidebar Tags Combobox & Colored Status Picker", () => {
     trigger.click();
     expect(menu.hidden).toBe(false);
     const options = Array.from(menu.querySelectorAll<HTMLButtonElement>(".jantt-status-option"));
-    expect(options.length).toBe(5);
+    expect(options.length).toBe(11);
     for (const opt of options) {
       expect(opt.style.getPropertyValue("--status-accent")).toMatch(/^#/);
     }
@@ -491,6 +498,66 @@ describe("Task Sidebar Tags Combobox & Colored Status Picker", () => {
     expect(resolved?.color).toBe(suggestion.draftColor);
     const nextMap = ensureCategoryInMap(collidingMap, "Compliance", tasks)!;
     expect(nextMap.Compliance?.color).toBe(suggestion.draftColor);
+  });
+
+  it("does not report unsaved changes when opening and closing a task without edits", () => {
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+    const task: Task = {
+      id: "t-untouched",
+      label: "  Prepare Visa Packet  ",
+      category: "Eng",
+      start: "2026-12-01",
+      end: "2026-12-05",
+      assignee: "Ahmad Hassan",
+      wbs: 1.2 as unknown as string,
+      status: "in-progress",
+      progress: 1,
+      notes: "\nLine 1\r\nLine 2",
+      tags: ["Backend"],
+      fields: { priorityTier: "P1", points: 8 }
+    };
+
+    const sidebar = createTaskSidebar({
+      task,
+      allTasks: [task],
+      categories: { eng: { label: "eng", color: "#3B82F6" } },
+      people: [{ id: "ahmad", name: "Ahmad Hassan", username: "@ahmad" }],
+      onSave,
+      onClose
+    });
+
+    // Closing an untouched drawer must succeed immediately without showing the unsaved banner.
+    expect(sidebar.requestDismiss()).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const notice = sidebar.element.querySelector<HTMLElement>("#jantt-sidebar-unsaved")!;
+    expect(notice.style.display).toBe("none");
+
+    // Re-opening and making a real edit must show the unsaved notice on dismiss.
+    const onSave2 = vi.fn();
+    const onClose2 = vi.fn();
+    const dirtySidebar = createTaskSidebar({
+      task,
+      allTasks: [task],
+      categories: { eng: { label: "eng", color: "#3B82F6" } },
+      people: [{ id: "ahmad", name: "Ahmad Hassan", username: "@ahmad" }],
+      onSave: onSave2,
+      onClose: onClose2
+    });
+    const notesEl = dirtySidebar.element.querySelector<HTMLTextAreaElement>("#jantt-sidebar-notes")!;
+    notesEl.value = "Actually edited notes";
+    expect(dirtySidebar.requestDismiss()).toBe(false);
+    expect(onClose2).not.toHaveBeenCalled();
+    expect(dirtySidebar.element.querySelector<HTMLElement>("#jantt-sidebar-unsaved")!.style.display).toBe("flex");
+
+    // Saving also reconciles stale 100% progress to completed.
+    dirtySidebar.element.querySelector<HTMLButtonElement>("#jantt-sidebar-save")!.click();
+    expect(onSave2).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notes: "Actually edited notes",
+        status: "completed"
+      })
+    );
   });
 });
 

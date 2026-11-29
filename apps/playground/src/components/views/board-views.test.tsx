@@ -141,7 +141,7 @@ describe("KanbanView", () => {
 
     act(() => statusBtn.click());
     const options = Array.from(document.querySelectorAll<HTMLButtonElement>('.playground-status-menu [role="option"]'));
-    expect(options).toHaveLength(5);
+    expect(options).toHaveLength(11);
     expect(options.every((opt) => /^#[0-9A-Fa-f]{6}$/.test(opt.style.getPropertyValue("--status-accent")))).toBe(true);
 
     const completedOpt = options.find((opt) => opt.textContent?.includes("Completed"))!;

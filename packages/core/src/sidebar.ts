@@ -1207,6 +1207,10 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
   const progInput = q<HTMLInputElement>("#jantt-sidebar-prog-input");
   const progVal = q<HTMLElement>("#jantt-sidebar-prog-val");
   const notesInput = q<HTMLTextAreaElement>("#jantt-sidebar-notes");
+  const initialNotesValue = (typeof task.notes === "string" ? task.notes : "").replace(/\r\n?/g, "\n");
+  if (notesInput && notesInput.value !== initialNotesValue) {
+    notesInput.value = initialNotesValue;
+  }
   const unsavedNotice = q<HTMLElement>("#jantt-sidebar-unsaved");
 
   const currentDependsOn = (): Task["dependsOn"] =>
@@ -1702,6 +1706,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
         .join("");
 
       menu.querySelectorAll<HTMLButtonElement>(`[data-${dataAttr}-opt]`).forEach((btn, idx) => {
+        btn.addEventListener("mousedown", (e) => e.preventDefault());
         btn.addEventListener("mouseenter", () => {
           highlightIndex = idx;
           menu.querySelectorAll(".jantt-status-option").forEach((el, i) => {
@@ -2658,11 +2663,11 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
   const collectChanges = (): Partial<Task> => {
     const patch: Partial<Task> = {};
     const label = labelInput?.value.trim() ?? "";
-    if (label && label !== initial.label) {
+    if (labelInput && labelInput.value !== initial.label && label && label !== initial.label.trim()) {
       patch.label = label;
       if (original.name !== undefined) patch.name = label;
     }
-    if (categoryInput) {
+    if (categoryInput && (selectedCategoryKey !== initial.category || categoryInput.value !== initialCategoryLabel)) {
       const rawCat = categoryInput.value.trim();
       const resolvedCat = resolveCategoryChoice(rawCat, categories, [task, ...allTasks]);
       const nextCat = resolvedCat ? resolvedCat.key : initial.category;
@@ -2691,13 +2696,16 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
           if (textMatch) resolvedAssignee = textMatch.value;
         }
       }
-      if (resolvedAssignee !== trimmedInitialAssignee) {
+      const assigneeUntouched =
+        assigneeValue === trimmedInitialAssignee &&
+        assigneeInput.value === initialAssigneeLabel;
+      if (!assigneeUntouched && resolvedAssignee !== trimmedInitialAssignee) {
         patch.assignee = resolvedAssignee || undefined;
       }
     }
     const priorityValue = priorityPickerCtrl.getValue();
     if (priorityValue !== initial.priority) patch.priority = priorityValue || undefined;
-    if (wbsInput && wbsInput.value !== (task.wbs || "")) patch.wbs = wbsInput.value || undefined;
+    if (wbsInput && wbsInput.value !== String(task.wbs ?? "")) patch.wbs = wbsInput.value || undefined;
     if (costInput && costInput.value !== initial.cost) {
       const cost = parseFloat(costInput.value);
       if (costInput.value.trim() === "") patch.estimatedCost = undefined;
@@ -2713,7 +2721,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
       Object.assign(patch, syncTaskProgressAndStatus(statusPatch, task));
     }
 
-    if (notesInput && notesInput.value !== (task.notes || "")) patch.notes = notesInput.value;
+    if (notesInput && notesInput.value !== initialNotesValue) patch.notes = notesInput.value;
 
     const liveKeyInput = fieldsContainer?.querySelector<HTMLInputElement>("#jantt-new-field-key");
     const liveValInput = fieldsContainer?.querySelector<HTMLInputElement>("#jantt-new-field-val");
@@ -2787,7 +2795,18 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
 
   // Save Task Handler: the task as it was opened plus exactly the user's changes.
   q("#jantt-sidebar-save")?.addEventListener("click", () => {
-    onSave({ ...original, ...collectChanges() });
+    const patch = collectChanges();
+    const nextTask: Task = { ...original, ...patch };
+    if (
+      typeof nextTask.progress === "number" &&
+      nextTask.progress >= 1 &&
+      nextTask.status !== "completed" &&
+      nextTask.status !== "done" &&
+      !("status" in patch)
+    ) {
+      nextTask.status = "completed";
+    }
+    onSave(nextTask);
   });
 
   return {

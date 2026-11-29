@@ -181,7 +181,7 @@ export function syncTaskProgressAndStatus(
 
   // Case 1: Status explicitly provided in patch
   if (patch.status !== undefined) {
-    if (patch.status === "completed") {
+    if (patch.status === "completed" || patch.status === "done") {
       result.progress = 1.0;
     } else if (patch.status === "not-started") {
       result.progress = 0.0;
@@ -195,6 +195,12 @@ export function syncTaskProgressAndStatus(
       }
     } else if (patchProg !== undefined) {
       result.progress = patchProg;
+    } else if (currentProg >= 1.0) {
+      // Skipped / Canceled tasks moved from 100% Completed reset to 0%; paused/blocked states re-open at 75%.
+      result.progress =
+        patch.status === "skipped" || patch.status === "canceled" || patch.status === "cancelled"
+          ? 0.0
+          : 0.75;
     }
   }
   // Case 2: Progress explicitly provided in patch (and status was not explicitly updated)
@@ -208,7 +214,7 @@ export function syncTaskProgressAndStatus(
       result.status = "not-started";
     } else {
       // 0 < p < 1.0
-      if (currentStatus === "completed" || currentStatus === "not-started") {
+      if (currentStatus === "completed" || currentStatus === "done" || currentStatus === "not-started") {
         result.status = "in-progress";
       } else if (currentStatus === "submitted" && p < 0.75) {
         result.status = "in-progress";
@@ -219,6 +225,37 @@ export function syncTaskProgressAndStatus(
   }
 
   return result;
+}
+
+/**
+ * Reconciles a full task snapshot (`{ status, progress }`) so 100% progress always
+ * adjusts `status` to `"completed"` (unless already `"done"`/`"completed"`), and
+ * `"completed"`/`"done"` tasks ensure `progress: 1.0`.
+ */
+export function reconcileTaskStatusAndProgress(task: Partial<Task>): Partial<Task> {
+  const progress = normalizeProgress(task.progress);
+  const rawStatus = typeof task.status === "string" ? task.status.trim() : "";
+
+  if (rawStatus === "completed" || rawStatus === "done") {
+    const next: Partial<Task> = {};
+    if (progress !== 1.0) next.progress = 1.0;
+    if (task.status !== rawStatus) next.status = rawStatus;
+    return next;
+  }
+
+  if (progress !== undefined && progress >= 1.0) {
+    return { status: "completed", progress: 1.0 };
+  }
+
+  if (progress !== undefined && progress > 0 && (!rawStatus || rawStatus === "not-started")) {
+    return { status: "in-progress", progress };
+  }
+
+  if (rawStatus === "not-started" && progress !== undefined && progress !== 0) {
+    return { progress: 0.0 };
+  }
+
+  return {};
 }
 
 /**

@@ -189,7 +189,14 @@ export function buildOpenApiSpec(serverOrigin: string): Record<string, unknown> 
           parameters: [
             { name: "category", in: "query", schema: { type: "string" } },
             { name: "assignee", in: "query", schema: { type: "string" } },
-            { name: "status", in: "query", schema: { type: "string" } }
+            {
+              name: "status",
+              in: "query",
+              schema: {
+                type: "string",
+                enum: ["not-started", "in-progress", "waiting", "on-hold", "attention-needed", "blocked", "submitted", "completed", "done", "skipped", "canceled", "cancelled", "aborted"]
+              }
+            }
           ],
           responses: { "200": { description: "Filtered tasks array" } }
         },
@@ -213,7 +220,10 @@ export function buildOpenApiSpec(serverOrigin: string): Record<string, unknown> 
                     dependsOn: { oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
                     assignee: { type: "string" },
                     progress: { type: "number" },
-                    status: { type: "string" },
+                    status: {
+                      type: "string",
+                      enum: ["not-started", "in-progress", "waiting", "on-hold", "attention-needed", "blocked", "submitted", "completed", "done", "skipped", "canceled", "cancelled", "aborted"]
+                    },
                     priority: { type: "string" },
                     milestone: { type: "boolean" }
                   }
@@ -247,7 +257,10 @@ export function buildOpenApiSpec(serverOrigin: string): Record<string, unknown> 
                     dependsOn: { oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }, { type: "null" }] },
                     assignee: { type: "string" },
                     progress: { type: "number" },
-                    status: { type: "string" },
+                    status: {
+                      type: "string",
+                      enum: ["not-started", "in-progress", "waiting", "on-hold", "attention-needed", "blocked", "submitted", "completed", "done", "skipped", "canceled", "cancelled", "aborted"]
+                    },
                     priority: { type: "string" },
                     milestone: { type: "boolean" },
                     locked: { type: "boolean" },

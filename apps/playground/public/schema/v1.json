@@ -441,8 +441,22 @@
           },
           "status": {
             "type": "string",
-            "enum": ["not-started", "in-progress", "submitted", "completed", "done", "blocked"],
-            "description": "Execution status ('done' is an alias of 'completed')."
+            "enum": [
+              "not-started",
+              "in-progress",
+              "waiting",
+              "on-hold",
+              "attention-needed",
+              "blocked",
+              "submitted",
+              "completed",
+              "done",
+              "skipped",
+              "canceled",
+              "cancelled",
+              "aborted"
+            ],
+            "description": "Execution status ('done' aliases 'completed'; 'cancelled' aliases 'canceled')."
           },
           "priority": {
             "type": "string",

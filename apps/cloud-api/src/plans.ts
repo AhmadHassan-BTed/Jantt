@@ -10,8 +10,10 @@ import {
   generateRoomId,
   hasDependencyCycle,
   isValidISODate,
+  reconcileTaskStatusAndProgress,
   resolveSchedule,
   sanitizePlanForJson,
+  syncTaskProgressAndStatus,
   validate,
   type CalendarPreset,
   type JanttData,
@@ -861,12 +863,20 @@ export async function addPlanTask(
         ...cleanTaskInput
       } = rawTask as Task & { resolveCascade?: unknown };
 
-      const newTask: Task = {
+      const rawNewTask: Task = {
         ...cleanTaskInput,
         id: cleanTaskId,
         updatedAt: now,
         updatedBy: mention
       };
+      const syncedNew =
+        rawNewTask.progress !== undefined
+          ? reconcileTaskStatusAndProgress(rawNewTask)
+          : rawNewTask.status
+            ? syncTaskProgressAndStatus({ status: rawNewTask.status }, rawNewTask)
+            : {};
+      const newTask: Task =
+        Object.keys(syncedNew).length > 0 ? { ...rawNewTask, ...syncedNew } : rawNewTask;
 
       const activeBefore = liveTasksOf(remote);
       const tombstones = tombstonesOf(remote);
@@ -1002,6 +1012,23 @@ export async function updatePlanTask(
             scheduleChanged = true;
           }
         }
+      }
+      const hasStatusPatch = "status" in patch && patch.status !== null;
+      const hasProgressPatch = "progress" in patch && patch.progress !== null;
+      if (hasStatusPatch && hasProgressPatch) {
+        Object.assign(updatedTask, reconcileTaskStatusAndProgress(updatedTask as unknown as Task));
+      } else if (hasStatusPatch || hasProgressPatch) {
+        const statusPatch: Partial<Task> = {};
+        if (hasStatusPatch) statusPatch.status = patch.status as string;
+        if (hasProgressPatch) statusPatch.progress = patch.progress as number;
+        Object.assign(updatedTask, syncTaskProgressAndStatus(statusPatch, target));
+      } else if (
+        typeof updatedTask.progress === "number" &&
+        updatedTask.progress >= 1 &&
+        updatedTask.status !== "completed" &&
+        updatedTask.status !== "done"
+      ) {
+        Object.assign(updatedTask, reconcileTaskStatusAndProgress(updatedTask as unknown as Task));
       }
       updatedTask.updatedAt = now;
       updatedTask.updatedBy = mention;

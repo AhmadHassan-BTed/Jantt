@@ -55,9 +55,10 @@ const KNOWN_STATUSES = new Set<string>(TASK_STATUS_OPTIONS.map((o) => o.id));
 
 /** The status a select should show: aliases normalised, unknown values kept verbatim. */
 export function getStatusValue(task: Task): string {
+  if (isTaskDone(task)) return "completed";
   const raw = typeof task.status === "string" ? task.status.trim() : "";
   if (!raw) return "not-started";
-  if (raw === "done") return "completed";
+  if (raw === "cancelled") return "canceled";
   return raw;
 }
 
@@ -188,9 +189,15 @@ interface KanbanViewProps {
 const KANBAN_COLUMNS: ReadonlyArray<{ id: WorkflowStatus; label: string; shortLabel: string }> = [
   { id: "not-started", label: "To Do / Not Started", shortLabel: "To Do" },
   { id: "in-progress", label: "In Progress", shortLabel: "In Progress" },
+  { id: "waiting", label: "Waiting", shortLabel: "Waiting" },
+  { id: "on-hold", label: "On Hold", shortLabel: "On Hold" },
+  { id: "attention-needed", label: "Attention Needed", shortLabel: "Attention" },
   { id: "blocked", label: "Blocked", shortLabel: "Blocked" },
   { id: "submitted", label: "In Review / Submitted", shortLabel: "Review" },
-  { id: "completed", label: "Completed", shortLabel: "Done" }
+  { id: "completed", label: "Completed", shortLabel: "Done" },
+  { id: "skipped", label: "Skipped", shortLabel: "Skipped" },
+  { id: "canceled", label: "Canceled", shortLabel: "Canceled" },
+  { id: "aborted", label: "Aborted", shortLabel: "Aborted" }
 ];
 
 export const KanbanView: React.FC<KanbanViewProps> = ({

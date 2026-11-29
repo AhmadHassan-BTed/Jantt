@@ -52,7 +52,7 @@ interface JanttData {
     locked?: boolean;
     progress?: number; // float 0.0 to 1.0
     milestone?: boolean; // if true, start must equal end
-    status?: "not-started" | "in-progress" | "submitted" | "completed" | "blocked";
+    status?: "not-started" | "in-progress" | "waiting" | "on-hold" | "attention-needed" | "blocked" | "submitted" | "completed" | "skipped" | "canceled" | "aborted";
     urgent?: boolean;
     baseline?: { start: DateISO; end: DateISO };
     notes?: string;

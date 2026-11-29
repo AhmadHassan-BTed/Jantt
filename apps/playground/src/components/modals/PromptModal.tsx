@@ -109,7 +109,7 @@ Output ONLY raw, valid JSON conforming strictly to the Jantt JSON Schema (https:
       "locked": false,
       "progress": 0.75,
       "milestone": false,
-      "status": "not-started" | "in-progress" | "submitted" | "completed" | "blocked",
+      "status": "not-started" | "in-progress" | "waiting" | "on-hold" | "attention-needed" | "blocked" | "submitted" | "completed" | "skipped" | "canceled" | "aborted",
       "urgent": false,
       "baseline": {
         "start": "YYYY-MM-DD",

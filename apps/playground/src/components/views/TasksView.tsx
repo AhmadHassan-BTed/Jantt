@@ -256,7 +256,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               {" • "}
               {matchingDateFilterTasks.filter((t) => isTaskDone(t)).length} completed
               {" • "}
-              {matchingDateFilterTasks.filter((t) => t.status === "in-progress").length} in progress
+              {matchingDateFilterTasks.filter((t) => !isTaskDone(t) && t.status === "in-progress").length} in progress
             </span>
           </div>
         </div>

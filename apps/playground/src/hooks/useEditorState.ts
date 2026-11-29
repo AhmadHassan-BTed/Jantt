@@ -8,6 +8,7 @@ import {
   validate,
   downloadCsv,
   syncTaskProgressAndStatus,
+  reconcileTaskStatusAndProgress,
   calculatePlanHash,
   compareCompositeTimestamps
 } from "@jantt/core";
@@ -77,14 +78,23 @@ export function stampLocalChanges(
     let current: Task = t;
 
     if (syncStatusProgress) {
-      const statusChanged = !before || before.status !== t.status;
-      const progressChanged = !before || before.progress !== t.progress;
-      let patch: Partial<Task> | null = null;
-      if (!before || (statusChanged && progressChanged)) patch = { status: t.status, progress: t.progress };
-      else if (statusChanged) patch = { status: t.status };
-      else if (progressChanged) patch = { progress: t.progress };
-      if (patch) {
-        const synced = syncTaskProgressAndStatus(patch, t);
+      let synced: Partial<Task> | null = null;
+      if (!before) {
+        synced = reconcileTaskStatusAndProgress(t);
+      } else {
+        const statusChanged = before.status !== t.status;
+        const progressChanged = before.progress !== t.progress;
+        if (statusChanged && !progressChanged) {
+          synced = syncTaskProgressAndStatus({ status: t.status }, t);
+        } else if (!statusChanged && progressChanged) {
+          synced = syncTaskProgressAndStatus({ progress: t.progress }, t);
+        } else if (statusChanged && progressChanged) {
+          synced = reconcileTaskStatusAndProgress(t);
+        } else if (typeof t.progress === "number" && t.progress >= 1 && t.status !== "completed" && t.status !== "done") {
+          synced = reconcileTaskStatusAndProgress(t);
+        }
+      }
+      if (synced) {
         const status = "status" in synced ? synced.status : t.status;
         const progress = "progress" in synced ? synced.progress : t.progress;
         if (status !== t.status || progress !== t.progress) {
@@ -278,7 +288,7 @@ export function useEditorState({
       const data = stampLocalChanges(parsedDataRef.current, parsed, {
         peerId: getPeerId(),
         nowIso: new Date().toISOString(),
-        syncStatusProgress: false
+        syncStatusProgress: true
       });
       parsedDataRef.current = data;
       setParsedDataState(data);

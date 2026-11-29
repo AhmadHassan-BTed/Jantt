@@ -170,7 +170,19 @@ export interface Task {
   progress?: number | null; // 0.0 to 1.0
   milestone?: boolean;
   baseline?: TaskBaseline;
-  status?: "not-started" | "in-progress" | "submitted" | "completed" | "blocked" | string;
+  status?:
+    | "not-started"
+    | "in-progress"
+    | "waiting"
+    | "on-hold"
+    | "attention-needed"
+    | "blocked"
+    | "submitted"
+    | "completed"
+    | "skipped"
+    | "canceled"
+    | "aborted"
+    | string;
   urgent?: boolean;
   priority?: "low" | "medium" | "high" | "urgent" | string;
   assignee?: string; // Person.id or Person.name
