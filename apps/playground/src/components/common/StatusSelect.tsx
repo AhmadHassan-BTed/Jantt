@@ -183,6 +183,7 @@ export const StatusSelect: React.FC<StatusSelectProps> = ({
             tabIndex={-1}
             className={`jantt-status-option ${isSelected ? "is-selected" : ""} ${isHighlighted ? "is-highlighted" : ""}`}
             style={{ "--status-accent": opt.color } as React.CSSProperties}
+            onMouseDown={(e) => e.preventDefault()}
             onMouseEnter={() => setHighlightedIndex(idx)}
             onClick={(e) => {
               e.stopPropagation();
@@ -231,4 +232,3 @@ export const StatusSelect: React.FC<StatusSelectProps> = ({
     </>
   );
 };
-
