@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   Users,
+  Tag,
   CheckCircle2,
   SlidersHorizontal,
   RotateCcw,
@@ -51,6 +52,8 @@ import type { useGanttViewport } from "../../hooks/useGanttViewport";
 import type { WorksheetAutoColorControls } from "../../hooks/useWorksheetAutoColor";
 import type { useDateFilter } from "../../hooks/useDateFilter";
 import type { usePeopleTeams } from "../../hooks/usePeopleTeams";
+import type { WorksheetCategoryFilterControls } from "../../hooks/useWorksheetCategoryFilter";
+import { UNCATEGORIZED_CATEGORY_FILTER } from "../../utils";
 
 export type ViewportWithAutoColor = ReturnType<typeof useGanttViewport> & Partial<WorksheetAutoColorControls>;
 
@@ -159,6 +162,7 @@ export interface ViewToolbarProps {
   onAddTask?: () => void;
   dateFilter: ReturnType<typeof useDateFilter>;
   people: ReturnType<typeof usePeopleTeams>;
+  categoryFilter?: WorksheetCategoryFilterControls;
   tasks?: Task[];
   cpmOptions?: CriticalPathOptions;
   viewport?: ViewportWithAutoColor;
@@ -198,6 +202,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   onAddTask,
   dateFilter,
   people,
+  categoryFilter,
   tasks = [],
   cpmOptions,
   viewport,
@@ -308,6 +313,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   // Active filter state calculations
   const isDateActive = dateFilter.dateFilterMode !== "all" || Boolean(dateFilter.dateFilterActiveSummary);
   const isPersonActive = Boolean(people.selectedPersonFilter && people.selectedPersonFilter !== "all");
+  const isCategoryActive = Boolean(categoryFilter?.isCategoryFiltering);
   const isCompletedActive = Boolean(dateFilter.completedFilterMode && dateFilter.completedFilterMode !== "show");
   const isBehaviorActive = dateFilter.dateFilterBehavior === "hide";
   const isCriticalPathActive = Boolean(activeView === "gantt" && viewport?.showCriticalPath);
@@ -315,6 +321,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   const totalActiveFiltersCount =
     (isDateActive ? 1 : 0) +
     (isPersonActive ? 1 : 0) +
+    (isCategoryActive ? 1 : 0) +
     (isCompletedActive ? 1 : 0) +
     (isBehaviorActive ? 1 : 0) +
     (isCriticalPathActive ? 1 : 0);
@@ -329,6 +336,9 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     dateFilter.setDateFilterBehavior("dim");
     if (people.selectedPersonFilter !== "all") {
       people.setSelectedPersonFilter?.("all");
+    }
+    if (categoryFilter && categoryFilter.selectedCategoryFilter !== "all") {
+      categoryFilter.setSelectedCategoryFilter("all");
     }
     if (viewport?.showCriticalPath) {
       viewport.setShowCriticalPath(false);
@@ -400,6 +410,20 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             type="button"
             onClick={() => people.setSelectedPersonFilter?.("all")}
             aria-label="Remove person filter"
+          >
+            <X size={10} />
+          </button>
+        </div>
+      )}
+
+      {categoryFilter?.activeCategoryMeta && (
+        <div className="toolbar-filter-chip" title="Active worksheet category filter - click to clear">
+          <Tag size={10} style={{ color: categoryFilter.activeCategoryMeta.color }} />
+          <span>Category: {categoryFilter.activeCategoryMeta.label}</span>
+          <button
+            type="button"
+            onClick={() => categoryFilter.setSelectedCategoryFilter("all")}
+            aria-label="Remove category filter"
           >
             <X size={10} />
           </button>
@@ -683,7 +707,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             onClick={() => setIsFilterPopoverOpen((prev) => !prev)}
             aria-expanded={isFilterPopoverOpen}
             aria-haspopup="dialog"
-            title="Configure task filters (Date scope, Assignee, Critical path, Completed visibility)"
+            title="Configure task filters (Date scope, Assignee, Category, Critical path, Completed visibility)"
           >
             <Filter size={12} />
             <span>Filters</span>
@@ -819,6 +843,40 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                             );
                           })}
                         </optgroup>
+                      )}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Group 3: Category (Worksheet-scoped) */}
+              {categoryFilter && (
+                <div className="toolbar-popover-section">
+                  <div className="toolbar-popover-label">
+                    <Tag size={12} style={{ color: categoryFilter.activeCategoryMeta?.color || "#A855F7" }} />
+                    <span>Category</span>
+                  </div>
+                  <div className="toolbar-select-wrap">
+                    <select
+                      className="toolbar-select"
+                      value={categoryFilter.selectedCategoryFilter}
+                      onChange={(e) => categoryFilter.setSelectedCategoryFilter(e.target.value)}
+                      aria-label="Select category filter"
+                    >
+                      <option value="all">All Categories</option>
+                      {categoryFilter.categoryOptions.length > 0 && (
+                        <optgroup label="Worksheet Categories">
+                          {categoryFilter.categoryOptions.map((cat) => (
+                            <option key={cat.key} value={cat.key}>
+                              {cat.label}{cat.count > 0 ? ` (${cat.count === 1 ? "1 task" : `${cat.count} tasks`})` : ""}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {categoryFilter.uncategorizedCount > 0 && (
+                        <option value={UNCATEGORIZED_CATEGORY_FILTER}>
+                          Uncategorized ({categoryFilter.uncategorizedCount === 1 ? "1 task" : `${categoryFilter.uncategorizedCount} tasks`})
+                        </option>
                       )}
                     </select>
                   </div>

@@ -52,14 +52,16 @@ interface UseDateFilterOptions {
   currentScale?: TimeScale;
   currentDayWidth?: number;
   selectedPersonFilter?: string;
+  selectedCategoryFilter?: string;
   effectivePeople?: EffectivePerson[];
   teams?: Team[];
 }
 
-import { DateFilterStage, AssigneeFilterStage } from "../services/query";
+import { DateFilterStage, AssigneeFilterStage, CategoryFilterStage } from "../services/query";
 
 const dateFilterStage = new DateFilterStage();
 const assigneeFilterStage = new AssigneeFilterStage();
+const categoryFilterStage = new CategoryFilterStage();
 
 export function useDateFilter({
   initialMode,
@@ -69,6 +71,7 @@ export function useDateFilter({
   currentScale,
   currentDayWidth,
   selectedPersonFilter = "all",
+  selectedCategoryFilter = "all",
   effectivePeople = [],
   teams = []
 }: UseDateFilterOptions) {
@@ -121,7 +124,9 @@ export function useDateFilter({
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
-  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering;
+  const isCategoryFiltering =
+    Boolean(selectedCategoryFilter && selectedCategoryFilter !== "all");
+  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering;
 
   const isTaskMatchingDateFilter = useCallback(
     (task: Task): boolean => {
@@ -150,11 +155,23 @@ export function useDateFilter({
     [selectedPersonFilter, effectivePeople, teams, dateFilterMode, completedFilterMode]
   );
 
+  const isTaskMatchingCategory = useCallback(
+    (task: Task): boolean => {
+      return categoryFilterStage.matches(task, {
+        dateFilterMode,
+        selectedPersonFilter,
+        selectedCategoryFilter,
+        completedFilterMode
+      });
+    },
+    [selectedCategoryFilter, dateFilterMode, selectedPersonFilter, completedFilterMode]
+  );
+
   const isTaskMatchingActiveFilter = useCallback(
     (task: Task): boolean => {
-      return isTaskMatchingDateFilter(task) && isTaskMatchingPerson(task);
+      return isTaskMatchingDateFilter(task) && isTaskMatchingPerson(task) && isTaskMatchingCategory(task);
     },
-    [isTaskMatchingDateFilter, isTaskMatchingPerson]
+    [isTaskMatchingDateFilter, isTaskMatchingPerson, isTaskMatchingCategory]
   );
 
   const matchingTasksCount = useMemo(() => {
@@ -328,6 +345,7 @@ export function useDateFilter({
     dateFilterActiveDate,
     isTaskMatchingDateFilter,
     isTaskMatchingPerson,
+    isTaskMatchingCategory,
     isTaskMatchingActiveFilter,
     hasActiveFilter,
     matchingTasksCount,

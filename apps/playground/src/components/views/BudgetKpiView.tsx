@@ -33,7 +33,7 @@ import {
   sanitizeCssColor
 } from "@jantt/core";
 import type { SummarySortConfig, CompletedFilterMode, EffectivePerson } from "../../types";
-import { isTaskMatchingPersonFilter } from "../../utils";
+import { isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter } from "../../utils";
 import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
 import "./health.css";
 import { EvmKpiCards, formatMoney, getPlanCurrency } from "./EvmKpiCards";
@@ -56,6 +56,7 @@ interface BudgetKpiViewProps {
   effectivePeople: EffectivePerson[];
   teams: Team[];
   selectedPersonFilter?: string;
+  selectedCategoryFilter?: string;
   dateFilterBehavior?: "dim" | "hide";
   completedFilterMode?: CompletedFilterMode;
   /**
@@ -119,6 +120,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
   effectivePeople,
   teams,
   selectedPersonFilter = "all",
+  selectedCategoryFilter = "all",
   dateFilterBehavior = "dim",
   completedFilterMode = "show",
   onCommit,
@@ -751,10 +753,13 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
               const isCompleted = isTaskDone(t);
               const effectiveProgress = isCompleted ? 1.0 : Math.min(1, Math.max(0, Number(t.progress) || 0));
               const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
+              const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
               const isDateMatch = isTaskMatchingDateFilter(t);
               const isPersonFiltering = selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
+              const isCategoryFiltering = Boolean(selectedCategoryFilter && selectedCategoryFilter !== "all");
               const isFilterDimmed =
-                dateFilterBehavior === "dim" && ((!isDateMatch) || (isPersonFiltering && !isPersonMatch));
+                dateFilterBehavior === "dim" &&
+                ((!isDateMatch) || (isPersonFiltering && !isPersonMatch) || (isCategoryFiltering && !isCategoryMatch));
               const isCompletedDimmed = completedFilterMode === "dim" && isCompleted;
               const isDimmed = isFilterDimmed || isCompletedDimmed;
               const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);

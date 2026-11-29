@@ -42,7 +42,7 @@ import type {
   CompletedFilterMode,
   EffectivePerson
 } from "../../types";
-import { isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
+import { isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
 import { STORAGE_KEYS } from "../../constants";
 import { storageService } from "../../services/storage";
 
@@ -176,6 +176,7 @@ interface KanbanViewProps {
   effectivePeople: EffectivePerson[];
   teams: Team[];
   selectedPersonFilter?: string;
+  selectedCategoryFilter?: string;
   openTaskDetailSidebar: (task: Task) => void;
   selectedMobileTaskId?: string | null;
   timeFormat?: "12h" | "24h";
@@ -216,6 +217,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   effectivePeople,
   teams,
   selectedPersonFilter = "all",
+  selectedCategoryFilter = "all",
   openTaskDetailSidebar,
   selectedMobileTaskId = null,
   timeFormat = "12h",
@@ -228,13 +230,17 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
-  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering;
+  const isCategoryFiltering = Boolean(selectedCategoryFilter && selectedCategoryFilter !== "all");
+  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering;
 
   const isTaskMatchingPerson = (t: Task) =>
     isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
 
+  const isTaskMatchingCategory = (t: Task) =>
+    isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
+
   const isTaskActiveMatch = (t: Task) =>
-    isTaskMatchingDateFilter(t) && isTaskMatchingPerson(t);
+    isTaskMatchingDateFilter(t) && isTaskMatchingPerson(t) && isTaskMatchingCategory(t);
 
   const [mobileActiveCol, setMobileActiveCol] = React.useState<string>(() => {
     const saved = storageService.getItem<{ mobileActiveCol?: string }>(STORAGE_KEYS.KANBAN_VIEW_STATE);
@@ -289,7 +295,15 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   };
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const searchContext = { dateFilterMode, selectedPersonFilter, effectivePeople, teams, completedFilterMode, searchQuery: normalizedQuery };
+  const searchContext = {
+    dateFilterMode,
+    selectedPersonFilter,
+    selectedCategoryFilter,
+    effectivePeople,
+    teams,
+    completedFilterMode,
+    searchQuery: normalizedQuery
+  };
   const isVisible = (task: Task) => {
     if (completedFilterMode === "filter" && isTaskDone(task)) return false;
     if (hasActiveFilter && dateFilterBehavior === "hide" && !isTaskActiveMatch(task)) return false;
@@ -329,7 +343,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   const visibleColumnId = searchQuery.trim() && !selectedColumn?.visibleTasks.length
     ? columns.find(column => column.visibleTasks.length)?.col.id || mobileActiveCol
     : mobileActiveCol;
-  const page = usePhoneListPage(JSON.stringify([visibleColumnId, searchQuery, dateFilterMode, selectedPersonFilter, completedFilterMode]), isMobile && !isFoldable);
+  const page = usePhoneListPage(JSON.stringify([visibleColumnId, searchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, completedFilterMode]), isMobile && !isFoldable);
   const placeholder = <div className="board-drop-slot" aria-hidden="true" />;
   return (
     <div className={`kanban-outer-wrap ${isMobile ? "phone-board" : ""}`}>
@@ -487,9 +501,10 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                   : visualColor.savedManualColor || baseCatColor;
                 const isCompleted = isTaskDone(t);
                 const isPersonMatch = isTaskMatchingPerson(t);
+                const isCategoryMatch = isTaskMatchingCategory(t);
                 const isDateMatch = isTaskMatchingDateFilter(t);
                 const isFilterDimmed =
-                  hasActiveFilter && dateFilterBehavior === "dim" && (!isPersonMatch || !isDateMatch);
+                  hasActiveFilter && dateFilterBehavior === "dim" && (!isPersonMatch || !isCategoryMatch || !isDateMatch);
                 const isCompletedDimmed = completedFilterMode === "dim" && isCompleted;
                 const isDimmed = isFilterDimmed || isCompletedDimmed;
                 const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);

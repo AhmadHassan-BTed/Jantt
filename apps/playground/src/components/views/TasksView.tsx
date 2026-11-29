@@ -33,7 +33,7 @@ import { STORAGE_KEYS } from "../../constants";
 import { storageService } from "../../services/storage";
 import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
 import type { DateFilterMode, CompletedFilterMode, EffectivePerson } from "../../types";
-import { deleteTasks, getPeerId, isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
+import { deleteTasks, getPeerId, isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
 import { TaskStatusSelect, applyTaskStatus, getStatusValue, tintColor, formatShortRange } from "./KanbanView";
 
 interface TasksViewProps {
@@ -53,6 +53,8 @@ interface TasksViewProps {
   setTasksViewMode: (mode: "cards" | "todo") => void;
   selectedPersonFilter: string;
   setSelectedPersonFilter: (filter: string) => void;
+  selectedCategoryFilter?: string;
+  setSelectedCategoryFilter?: (filter: string) => void;
   teams: Team[];
   effectivePeople: EffectivePerson[];
   handleAddNewTask: () => void;
@@ -99,6 +101,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   setTasksViewMode,
   selectedPersonFilter,
   setSelectedPersonFilter,
+  selectedCategoryFilter = "all",
+  setSelectedCategoryFilter,
   teams,
   effectivePeople,
   handleAddNewTask,
@@ -110,7 +114,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   isViewer = false,
   onPromptFork
 }) => {
-  const page = usePhoneListPage(JSON.stringify([tasksViewMode, tasksSearchQuery, dateFilterMode, selectedPersonFilter, completedFilterMode]), isMobile);
+  const page = usePhoneListPage(JSON.stringify([tasksViewMode, tasksSearchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, completedFilterMode]), isMobile);
   const [selecting, setSelecting] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [selection, setSelection] = React.useState<TaskSelection | null>(null);
@@ -138,10 +142,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
+  const isCategoryFiltering = Boolean(selectedCategoryFilter && selectedCategoryFilter !== "all");
   const hasActiveConstraint =
     dateFilterMode !== "all" ||
     completedFilterMode === "filter" ||
     isPersonFiltering ||
+    isCategoryFiltering ||
     tasksSearchQuery.trim() !== "";
 
   const requestEdit = () => {
@@ -182,6 +188,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setDateFilterMode("all");
     setCompletedFilterMode?.("show");
     if (isPersonFiltering) setSelectedPersonFilter("all");
+    if (isCategoryFiltering) setSelectedCategoryFilter?.("all");
     setTasksSearchQuery("");
   };
 
@@ -342,6 +349,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
           );
         }
 
+        if (isCategoryFiltering && dateFilterBehavior === "hide") {
+          tasksToDisplay = tasksToDisplay.filter((t) =>
+            isTaskMatchingCategoryFilter(t, selectedCategoryFilter)
+          );
+        }
+
         if (isPersonSorting) {
           tasksToDisplay = sortTasksByAssignee(tasksToDisplay, effectivePeople, teams);
         }
@@ -371,14 +384,24 @@ export const TasksView: React.FC<TasksViewProps> = ({
         const describeDim = (t: Task) => {
           const isCompleted = isTaskDone(t);
           const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
+          const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
           const isDateMatch = isTaskMatchingDateFilter(t);
           const isFilterDimmed =
-            dateFilterBehavior === "dim" && ((dateFilterMode !== "all" && !isDateMatch) || (isPersonFiltering && !isPersonMatch));
+            dateFilterBehavior === "dim" &&
+            ((dateFilterMode !== "all" && !isDateMatch) ||
+              (isPersonFiltering && !isPersonMatch) ||
+              (isCategoryFiltering && !isCategoryMatch));
           const isCompletedDimmed = completedFilterMode === "dim" && isCompleted;
           return {
             isCompleted,
             isDimmed: isFilterDimmed || isCompletedDimmed,
-            dimReason: isCompletedDimmed ? "Completed" : isPersonFiltering && !isPersonMatch ? "Other Assignee" : "Outside Date"
+            dimReason: isCompletedDimmed
+              ? "Completed"
+              : isCategoryFiltering && !isCategoryMatch
+                ? "Other Category"
+                : isPersonFiltering && !isPersonMatch
+                  ? "Other Assignee"
+                  : "Outside Date"
           };
         };
 

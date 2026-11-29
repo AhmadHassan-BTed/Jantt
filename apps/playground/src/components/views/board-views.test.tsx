@@ -323,4 +323,57 @@ describe("TasksView", () => {
     const withAssignee: JanttData = commit.mock.calls[1][0];
     expect(withAssignee.tasks.find((t) => t.id === "A")?.assignee).toBe("Priya Nair");
   });
+
+  it("filters and dims tasks by category in TasksView and KanbanView", () => {
+    const multiCatData: JanttData = {
+      categories: {
+        eng: { label: "Engineering", color: "#0EA5E9" },
+        des: { label: "Design", color: "#EC4899" }
+      },
+      tasks: [
+        { id: "A", label: "Build API", category: "eng", start: "2026-01-01", end: "2026-01-03", status: "not-started" },
+        { id: "B", label: "Style Card", category: "des", start: "2026-01-04", end: "2026-01-05", status: "not-started" }
+      ]
+    };
+
+    // TasksView: hide non-matching category
+    act(() =>
+      root.render(
+        tasksView({
+          parsedData: multiCatData,
+          dateFilterBehavior: "hide",
+          selectedCategoryFilter: "eng"
+        })
+      )
+    );
+    expect(container.textContent).toContain("Build API");
+    expect(container.textContent).not.toContain("Style Card");
+
+    // TasksView: dim non-matching category
+    act(() =>
+      root.render(
+        tasksView({
+          parsedData: multiCatData,
+          dateFilterBehavior: "dim",
+          selectedCategoryFilter: "eng"
+        })
+      )
+    );
+    const dimmedRows = container.querySelectorAll(".tasks-todo-row.is-dimmed");
+    expect(dimmedRows).toHaveLength(1);
+    expect(dimmedRows[0].textContent).toContain("Style Card");
+
+    // KanbanView: hide non-matching category
+    act(() =>
+      root.render(
+        kanban({
+          parsedData: multiCatData,
+          dateFilterBehavior: "hide",
+          selectedCategoryFilter: "des"
+        })
+      )
+    );
+    expect(container.textContent).toContain("Style Card");
+    expect(container.textContent).not.toContain("Build API");
+  });
 });

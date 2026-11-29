@@ -7,6 +7,7 @@ export interface TaskQueryContext {
   dateFilterRangeStart?: string;
   dateFilterRangeEnd?: string;
   selectedPersonFilter: string;
+  selectedCategoryFilter?: string;
   effectivePeople?: EffectivePerson[];
   teams?: Team[];
   completedFilterMode: CompletedFilterMode;

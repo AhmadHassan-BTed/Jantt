@@ -1041,6 +1041,20 @@ export function getEffectivePeople(data: JanttData | null, registeredPeople: Per
   return result;
 }
 
+export const UNCATEGORIZED_CATEGORY_FILTER = "__uncategorized__";
+
+export function isTaskMatchingCategoryFilter(
+  task: Task,
+  selectedCategoryFilter?: string
+): boolean {
+  if (!selectedCategoryFilter || selectedCategoryFilter === "all") return true;
+  const raw = typeof task.category === "string" ? task.category.trim() : "";
+  if (selectedCategoryFilter === UNCATEGORIZED_CATEGORY_FILTER) {
+    return !raw;
+  }
+  return raw === selectedCategoryFilter;
+}
+
 export function isTaskMatchingPersonFilter(
   task: Task,
   selectedPersonFilter: string,

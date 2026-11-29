@@ -6,6 +6,7 @@ import type { ActiveView, NotesNavigationIntent } from "../../types";
 import type { ViewportWithAutoColor } from "../layout/ViewToolbar";
 import { AutoColorLegendBar } from "../common/AutoColorLegendBar";
 import type { useDateFilter } from "../../hooks/useDateFilter";
+import type { WorksheetCategoryFilterControls } from "../../hooks/useWorksheetCategoryFilter";
 import type { useTaskActions } from "../../hooks/useTaskActions";
 import type { usePeopleTeams } from "../../hooks/usePeopleTeams";
 import type { useTaskDetailSidebar } from "../../hooks/useTaskDetailSidebar";
@@ -63,6 +64,7 @@ export interface ViewRouterProps {
   onOpenMonteCarlo?: () => void;
   viewport: ViewportWithAutoColor;
   dateFilter: ReturnType<typeof useDateFilter>;
+  categoryFilter?: WorksheetCategoryFilterControls;
   tasks: ReturnType<typeof useTaskActions>;
   people: ReturnType<typeof usePeopleTeams>;
   taskDetail: ReturnType<typeof useTaskDetailSidebar>;
@@ -137,6 +139,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
   onOpenMonteCarlo,
   viewport,
   dateFilter,
+  categoryFilter,
   tasks,
   people,
   taskDetail,
@@ -204,6 +207,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           onAddTask={!isViewer ? tasks.handleAddNewTask : undefined}
           dateFilter={dateFilter}
           people={people}
+          categoryFilter={categoryFilter}
           tasks={parsedData.tasks}
           cpmOptions={{
             defaultGapDays: parsedData.meta?.defaultGapDays,
@@ -353,6 +357,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               effectivePeople={people.effectivePeople}
               teams={people.teams}
               selectedPersonFilter={people.selectedPersonFilter}
+              selectedCategoryFilter={categoryFilter?.selectedCategoryFilter}
               openTaskDetailSidebar={taskDetail.openTaskDetailSidebar}
               timeFormat={viewport.timeFormat}
               autoColor={viewport.autoColor}
@@ -377,6 +382,8 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               setTasksViewMode={tasks.setTasksViewMode}
               selectedPersonFilter={people.selectedPersonFilter}
               setSelectedPersonFilter={people.setSelectedPersonFilter}
+              selectedCategoryFilter={categoryFilter?.selectedCategoryFilter}
+              setSelectedCategoryFilter={categoryFilter?.setSelectedCategoryFilter}
               teams={people.teams}
               effectivePeople={people.effectivePeople}
               handleAddNewTask={tasks.handleAddNewTask}
@@ -406,6 +413,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               effectivePeople={people.effectivePeople}
               teams={people.teams}
               selectedPersonFilter={people.selectedPersonFilter}
+              selectedCategoryFilter={categoryFilter?.selectedCategoryFilter}
               dateFilterBehavior={dateFilter.dateFilterBehavior}
               completedFilterMode={dateFilter.completedFilterMode}
               onOpenMonteCarlo={onOpenMonteCarlo}

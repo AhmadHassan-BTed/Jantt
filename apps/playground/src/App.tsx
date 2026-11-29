@@ -25,6 +25,7 @@ import { useToast } from "./hooks/useToast";
 import { useSidebarResize } from "./hooks/useSidebarResize";
 import { useGanttViewport } from "./hooks/useGanttViewport";
 import { useWorksheetAutoColor } from "./hooks/useWorksheetAutoColor";
+import { useWorksheetCategoryFilter } from "./hooks/useWorksheetCategoryFilter";
 import { useEditorState } from "./hooks/useEditorState";
 import { usePeopleTeams } from "./hooks/usePeopleTeams";
 import { useProjectState } from "./hooks/useProjectState";
@@ -309,19 +310,6 @@ export function App() {
     };
   }, [people.setPeople, people.setTeams]);
 
-  // Date & People Filter Engine & Visual Dimming
-  const dateFilter = useDateFilter({
-    initialMode: init.initialDateFilterMode,
-    initialCompletedMode: init.initialCompletedFilterMode,
-    parsedData: editor.parsedData,
-    activeView: viewport.activeView,
-    currentScale: viewport.currentScale,
-    currentDayWidth: viewport.currentDayWidth,
-    selectedPersonFilter: people.selectedPersonFilter,
-    effectivePeople: people.effectivePeople,
-    teams: people.teams
-  });
-
   // Project Management (Local & Template CRUD)
   const project = useProjectState({
     // Loaded once by loadInitialState (including a just-imported share link), never re-parsed.
@@ -463,6 +451,26 @@ export function App() {
     () => ({ ...viewport, ...worksheetAutoColor }),
     [viewport, worksheetAutoColor]
   );
+
+  // Per-worksheet Category Filter dropdown (remembered independently per active worksheet/project)
+  const worksheetCategoryFilter = useWorksheetCategoryFilter(
+    project.activeProjectId,
+    editor.parsedData
+  );
+
+  // Date, People & Category Filter Engine & Visual Dimming
+  const dateFilter = useDateFilter({
+    initialMode: init.initialDateFilterMode,
+    initialCompletedMode: init.initialCompletedFilterMode,
+    parsedData: editor.parsedData,
+    activeView: viewport.activeView,
+    currentScale: viewport.currentScale,
+    currentDayWidth: viewport.currentDayWidth,
+    selectedPersonFilter: people.selectedPersonFilter,
+    selectedCategoryFilter: worksheetCategoryFilter.selectedCategoryFilter,
+    effectivePeople: people.effectivePeople,
+    teams: people.teams
+  });
   const isRoomOwner = Boolean(roomSync.activeRoomId && ownedRooms.some((r) => r.roomId === roomSync.activeRoomId));
   const activeRoomTitle =
     ownedRooms.find((r) => r.roomId === roomSync.activeRoomId)?.title ||
@@ -872,7 +880,7 @@ export function App() {
     people.selectedPersonFilter !== "all" && !people.selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = people.selectedPersonFilter === "sort:assignee";
   const isHideActive =
-    ((dateFilter.dateFilterMode !== "all" || isPersonFiltering) &&
+    ((dateFilter.dateFilterMode !== "all" || isPersonFiltering || worksheetCategoryFilter.isCategoryFiltering) &&
       dateFilter.dateFilterBehavior === "hide") ||
     dateFilter.completedFilterMode === "filter";
 
@@ -1512,6 +1520,7 @@ export function App() {
                 handleGanttCommit={handleGanttCommit}
                 viewport={viewportWithAutoColor}
                 dateFilter={dateFilter}
+                categoryFilter={worksheetCategoryFilter}
                 tasks={tasks}
                 people={people}
                 taskDetail={taskDetail}
