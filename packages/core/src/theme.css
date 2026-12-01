@@ -24,6 +24,8 @@
   --jantt-bar-done: #64748B;
   --jantt-bar-done-subtle: rgba(100, 116, 139, 0.16);
   --jantt-weekend-bg: transparent;
+  --jantt-shaded-day-bg: rgba(15, 23, 42, 0.068);
+  --jantt-shaded-header-bg: rgba(15, 23, 42, 0.11);
   --jantt-grid-line: #E2E8F0;
   --jantt-grid-row-line: #E2E8F0;
   --jantt-dep-line: #94A3B8;
@@ -55,6 +57,8 @@
   --jantt-bar-done: #3F3F46;
   --jantt-bar-done-subtle: rgba(63, 63, 70, 0.35);
   --jantt-weekend-bg: transparent;
+  --jantt-shaded-day-bg: rgba(255, 255, 255, 0.115);
+  --jantt-shaded-header-bg: rgba(255, 255, 255, 0.17);
   --jantt-grid-line: rgba(255, 255, 255, 0.08);
   --jantt-grid-row-line: rgba(255, 255, 255, 0.05);
   --jantt-dep-line: #818187;
@@ -204,6 +208,12 @@
 
 .jantt-zoom-btn:active {
   transform: scale(0.92);
+}
+
+.jantt-zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .jantt-zoom-slider {
@@ -723,6 +733,14 @@
 .jantt-settings-slider-wrap .jantt-rowheight-slider {
   flex: 1 1 auto;
   width: auto;
+  min-width: 0;
+}
+
+.jantt-settings-slider-wrap .jantt-zoom-label,
+.jantt-settings-slider-wrap .jantt-rowheight-label {
+  min-width: 44px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .jantt-settings-slider {
@@ -1556,6 +1574,11 @@ body.jantt-is-col-resizing * {
 
 .jantt-day-cell.is-weekend {
   background: var(--jantt-weekend-bg);
+}
+
+.jantt-day-cell.is-shaded-day:not(.is-date-selected),
+.jantt-subday-upper.is-shaded-day:not(.is-date-selected) {
+  background: var(--jantt-shaded-header-bg, rgba(15, 23, 42, 0.11));
   color: var(--jantt-text-dim);
 }
 
@@ -1627,6 +1650,10 @@ body.jantt-is-col-resizing * {
 
 .jantt-grid-day-col.is-weekend {
   background: transparent;
+}
+
+.jantt-grid-day-col.is-shaded-day {
+  background: var(--jantt-shaded-day-bg, rgba(15, 23, 42, 0.055));
 }
 
 .jantt-grid-day-col.is-selected-date-col {
@@ -3949,7 +3976,41 @@ body.jantt-is-col-resizing * {
 
 
 .jantt-resize-handle.is-start { left: 0; right: auto; border-radius: var(--jantt-bar-radius) 0 0 var(--jantt-bar-radius); }
-.jantt-bar-percent { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.jantt-bar-percent {
+  position: absolute;
+  top: -6px;
+  right: 6px;
+  z-index: 4;
+  padding: 1.5px 4.5px;
+  border-radius: 999px;
+  background: var(--jantt-surface-solid, #FFFFFF);
+  color: var(--jantt-text, #0F172A);
+  border: 1px solid var(--jantt-border-strong, var(--jantt-border, rgba(15, 23, 42, 0.16)));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: none;
+}
+
+.jantt-task-bar.is-compact-bar .jantt-bar-percent {
+  top: -5px;
+  right: 5px;
+  padding: 1px 3.5px;
+  font-size: 8px;
+}
+
+.jantt-task-bar.is-done .jantt-bar-percent {
+  color: var(--jantt-text-muted, #64748B);
+}
+
+.jantt-label-col-hidden .jantt-task-bar.has-outside-label .jantt-bar-percent {
+  display: none;
+}
 
 .jantt-drag-date-hint { position:fixed; z-index:100; pointer-events:none; border-radius:6px; padding:5px 8px;
   background:var(--jantt-surface-solid); color:var(--jantt-text); border:1px solid var(--jantt-border-strong);
@@ -4154,6 +4215,71 @@ body.jantt-is-col-resizing * {
 }
 
 .jantt-autocolor-desc {
+  font-size: 10.5px;
+  color: var(--jantt-text-muted);
+  line-height: 1.35;
+}
+
+/* ── Composable Day Shading Settings Selector ── */
+.jantt-dayshading-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.jantt-dayshading-controls[hidden] {
+  display: none;
+}
+
+.jantt-dayshading-rules {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--jantt-bg);
+  border: 1px solid var(--jantt-border);
+}
+
+.jantt-dayshading-rules .jantt-scale-btn {
+  text-align: center;
+  padding: 4px 6px;
+  font-size: 10.5px;
+}
+
+.jantt-dayshading-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.jantt-weekday-btn {
+  appearance: none;
+  border: 1px solid var(--jantt-border);
+  background: var(--jantt-bg);
+  color: var(--jantt-text-muted);
+  border-radius: 6px;
+  height: 24px;
+  padding: 0;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.jantt-weekday-btn:hover {
+  color: var(--jantt-text);
+  border-color: var(--jantt-border-strong, var(--jantt-border));
+}
+
+.jantt-weekday-btn.is-active {
+  background: var(--jantt-accent);
+  color: var(--jantt-accent-contrast, #FFFFFF);
+  border-color: var(--jantt-accent);
+}
+
+.jantt-dayshading-desc {
   font-size: 10.5px;
   color: var(--jantt-text-muted);
   line-height: 1.35;

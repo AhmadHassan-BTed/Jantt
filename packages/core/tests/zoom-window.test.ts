@@ -10,9 +10,9 @@ import { DependencyLine, JanttData, JanttOptions } from "../src/types";
 
 const plan: JanttData = {
   tasks: [
-    { id: "a", label: "Build", start: "2026-01-05", end: "2026-01-07", progress: 0.5,
+    { id: "a", label: "Build", category: "dev", start: "2026-01-05", end: "2026-01-07", progress: 0.5,
       baseline: { start: "2026-01-04", end: "2026-01-06" } },
-    { id: "b", label: "Ship", start: "2026-01-10", end: "2026-01-10", milestone: true, dependsOn: ["a"] }
+    { id: "b", label: "Ship", category: "dev", start: "2026-01-10", end: "2026-01-10", milestone: true, dependsOn: ["a"] }
   ]
 };
 let chart: JanttInstance | undefined;
@@ -80,14 +80,19 @@ describe("windowed vector rendering", () => {
 });
 
 describe("persistent timeline DOM", () => {
-  it("restores narrow read-only labels without an empty badge gap after zooming out", () => {
+  it("renders percentage as a top-right corner badge outside .jantt-bar-badges so titles keep full space", () => {
     const instance = mount(20, { readOnly: true });
     const bar = node(".jantt-task-bar");
     expect(bar.querySelector(".jantt-bar-badges")).toBeNull();
-    instance.setDayWidth(60);
+    expect(bar.querySelector(".jantt-bar-percent")?.parentElement).toBe(bar);
     expect(bar.querySelector(".jantt-bar-percent")?.textContent).toBe("50%");
-    instance.setDayWidth(20);
+    instance.setDayWidth(8);
     expect(node(".jantt-task-bar")).toBe(bar);
+    expect(bar.querySelector(".jantt-bar-percent")).toBeNull();
+    expect(bar.querySelector(".jantt-bar-badges")).toBeNull();
+    instance.setDayWidth(60);
+    expect(bar.querySelector(".jantt-bar-percent")?.parentElement).toBe(bar);
+    expect(bar.querySelector(".jantt-bar-percent")?.textContent).toBe("50%");
     expect(bar.querySelector(".jantt-bar-badges")).toBeNull();
   });
 
@@ -103,7 +108,7 @@ describe("persistent timeline DOM", () => {
         startDate: "2026-01-01", endDate: "2026-12-31", rowHeight: 40, showBaselines: true });
       expect(parseFloat(bar.style.left)).toBe(expected.tasks[0].x);
       expect(parseFloat(bar.style.width)).toBe(expected.tasks[0].width);
-      expect(Boolean(bar.querySelector(".jantt-bar-percent"))).toBe(expected.tasks[0].width >= 90);
+      expect(Boolean(bar.querySelector(".jantt-bar-percent"))).toBe(expected.tasks[0].width >= 56);
     }
   });
 
@@ -180,7 +185,7 @@ describe("persistent timeline DOM", () => {
     const instance = mount();
     const data = structuredClone(plan);
     instance.update(data);
-    data.tasks.push({ id: "c", label: "Added", start: "2026-01-12", end: "2026-01-13" });
+    data.tasks.push({ id: "c", label: "Added", category: "dev", start: "2026-01-12", end: "2026-01-13" });
     instance.update(data);
     expect(instance.getData().tasks).toHaveLength(3);
     expect(node('[data-task-id="c"]')).toBeTruthy();
@@ -208,7 +213,7 @@ describe("persistent timeline DOM", () => {
     const instance = mount();
     const label = node(".jantt-label-column");
     const bar = node(".jantt-task-bar");
-    instance.update(instance.getData(), { viewport: { startDate: "2026-01-01", endDate: "2026-12-31", currentTime: new Date("2026-01-05T12:00:00"), rowHeightMode: "custom", rowHeight: 40, linkRouting: "straight" } });
+    instance.update(instance.getData(), { viewport: { startDate: "2026-01-01", endDate: "2026-12-31", currentTime: new Date("2026-01-05T12:00:00"), rowHeightMode: "custom", rowHeight: 40, linkRouting: "direct" } });
     expect(node(".jantt-label-column")).toBe(label);
     expect(node(".jantt-task-bar")).not.toBe(bar);
     node('[data-row-id="a"]').dispatchEvent(new MouseEvent("mouseenter"));

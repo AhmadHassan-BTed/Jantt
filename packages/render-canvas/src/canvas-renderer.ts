@@ -10,7 +10,9 @@
 import type {
   AutoColorConfig,
   AutoColorPlanContext,
+  DayShadingConfig,
   JanttData,
+  NormalizedDayShadingConfig,
   Task,
   DependencyType,
   HorizontalVirtualWindow,
@@ -26,9 +28,11 @@ import {
   getSubDayTickStepMinutes,
   getTaskDependencyRelations,
   hasTimeComponent,
+  isEpochDayShaded,
   isValidISODate,
   MINUTES_PER_DAY,
   normalizeAutoColorConfig,
+  normalizeDayShadingConfig,
   toEpochDay,
   toEpochMinutes,
   toTaskEndEpochMinutes
@@ -38,6 +42,7 @@ import { SpatialGanttGrid, type HitTestResult } from "./spatial-grid.js";
 export interface CanvasColorConfig {
   background: string;
   rowAlt: string;
+  shadedDay?: string;
   border: string;
   text: string;
   textMuted: string;
@@ -51,6 +56,8 @@ export interface CanvasRendererOptions {
   dayWidth?: number;
   headerHeight?: number;
   showCriticalPath?: boolean;
+  showWeekends?: boolean;
+  dayShading?: DayShadingConfig;
   timeFormat?: TimeFormat;
   autoColor?: AutoColorConfig;
   /** Base color preset; `colors` overrides individual entries ("custom" uses the dark preset as base). */
@@ -73,6 +80,7 @@ export interface ViewportState {
 const DEFAULT_DARK_COLORS: CanvasColorConfig = {
   background: "#080D18",
   rowAlt: "rgba(255, 255, 255, 0.02)",
+  shadedDay: "rgba(255, 255, 255, 0.115)",
   border: "#1E293B",
   text: "#F8FAFC",
   textMuted: "#64748B",
@@ -84,6 +92,7 @@ const DEFAULT_DARK_COLORS: CanvasColorConfig = {
 const DEFAULT_LIGHT_COLORS: CanvasColorConfig = {
   background: "#FFFFFF",
   rowAlt: "rgba(0, 0, 0, 0.02)",
+  shadedDay: "rgba(15, 23, 42, 0.068)",
   border: "#E2E8F0",
   text: "#0F172A",
   textMuted: "#64748B",
@@ -117,6 +126,7 @@ export class CanvasTimelineRenderer {
   private dayWidth: number;
   private headerHeight: number;
   private showCriticalPath: boolean;
+  private dayShading: NormalizedDayShadingConfig;
   private timeFormat: TimeFormat;
   private autoColor: Required<AutoColorConfig>;
   private autoColorContext: AutoColorPlanContext | null = null;
@@ -153,6 +163,7 @@ export class CanvasTimelineRenderer {
     this.dayWidth = options.dayWidth || 40;
     this.headerHeight = options.headerHeight || 48;
     this.showCriticalPath = options.showCriticalPath ?? true;
+    this.dayShading = normalizeDayShadingConfig(options.dayShading, options.showWeekends);
     this.timeFormat = options.timeFormat === "24h" ? "24h" : "12h";
     this.autoColor = normalizeAutoColorConfig(options.autoColor ?? plan.meta?.autoColor);
     this.theme = options.theme || "swiss-dark";
@@ -182,6 +193,13 @@ export class CanvasTimelineRenderer {
     if (options.dayWidth !== undefined && options.dayWidth > 0) this.dayWidth = options.dayWidth;
     if (options.headerHeight !== undefined && options.headerHeight >= 0) this.headerHeight = options.headerHeight;
     if (options.showCriticalPath !== undefined) this.showCriticalPath = options.showCriticalPath;
+    if ("dayShading" in options || "showWeekends" in options) {
+      if (options.dayShading !== undefined) {
+        this.dayShading = normalizeDayShadingConfig(options.dayShading, options.showWeekends);
+      } else if (options.showWeekends !== undefined) {
+        this.dayShading = { ...this.dayShading, enabled: Boolean(options.showWeekends) };
+      }
+    }
     if (options.timeFormat !== undefined) this.timeFormat = options.timeFormat === "24h" ? "24h" : "12h";
     if ("autoColor" in options) {
       this.autoColor = normalizeAutoColorConfig(options.autoColor ?? this.plan.meta?.autoColor);
@@ -401,17 +419,20 @@ export class CanvasTimelineRenderer {
     const top = vert.startIndex * rowHeight;
     const bottom = vert.endIndex * rowHeight;
 
-    // Alternating row stripes and weekend columns share the subtle stripe tint
+    // Alternating row stripes
     ctx.fillStyle = colors.rowAlt;
     for (let i = vert.startIndex; i < vert.endIndex; i++) {
       if (i % 2 === 1) {
         ctx.fillRect(gridLeft, i * rowHeight, gridRight - gridLeft, rowHeight);
       }
     }
-    if (dayWidth >= 8) {
+    // Composable shaded day columns (weekends, odd/even days, month ends, custom weekdays)
+    if (this.dayShading.enabled && dayWidth >= 8) {
+      ctx.fillStyle = colors.shadedDay || colors.rowAlt;
       for (let d = horiz.startDayOffset; d <= horiz.endDayOffset; d++) {
-        const dow = dayOfWeek(this.timelineStartDay + d);
-        if (dow === 0 || dow === 6) ctx.fillRect(d * dayWidth, top, dayWidth, bottom - top);
+        if (isEpochDayShaded(this.timelineStartDay + d, this.dayShading)) {
+          ctx.fillRect(d * dayWidth, top, dayWidth, bottom - top);
+        }
       }
     }
 
@@ -831,6 +852,14 @@ export class CanvasTimelineRenderer {
 
     // Bottom tier: every day number when there is room, otherwise Mondays only
     const everyDay = dayWidth >= 18;
+    if (this.dayShading.enabled && dayWidth >= 8) {
+      ctx.fillStyle = colors.shadedDay || colors.rowAlt;
+      for (let d = horiz.startDayOffset; d <= horiz.endDayOffset; d++) {
+        if (isEpochDayShaded(this.timelineStartDay + d, this.dayShading)) {
+          ctx.fillRect(d * dayWidth, tierY, dayWidth, headerHeight - tierY);
+        }
+      }
+    }
     if (everyDay || dayWidth * 7 >= 28) {
       ctx.font = DAY_FONT;
       ctx.textAlign = "center";

@@ -1,4 +1,4 @@
-import { Task, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, JanttData, JanttOptions, ViewportOptions, AutoColorConfig } from "../types";
+import { Task, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, JanttData, JanttOptions, ViewportOptions, AutoColorConfig, NormalizedDayShadingConfig } from "../types";
 import { diffDays, isTaskOnDate } from "../date-math";
 import { buildViewportSnapshot, getTaskDisplayName } from "../utils";
 import { ChartBounds, computeChartBounds, resolveHeaderHeight } from "../layout";
@@ -18,6 +18,7 @@ export interface ViewportCoordinationState {
   customRowHeight: number;
   showCritical: boolean;
   showBaselines: boolean;
+  dayShading: NormalizedDayShadingConfig;
   autoColor: Required<AutoColorConfig>;
   labelWidth: number;
   filterQuery: string;
@@ -173,6 +174,8 @@ export class ViewportCoordinator {
         rowHeightMode: state.rowHeightMode,
         showCriticalPath: state.showCritical,
         showBaselines: state.showBaselines,
+        showWeekends: state.dayShading.enabled,
+        dayShading: state.dayShading,
         autoCascade: isAutoCascade,
         autoColor: state.autoColor,
         selectedDate: state.selectedDateFilter,

@@ -407,4 +407,26 @@ describe("CanvasTimelineRenderer", () => {
     expect(ctx.clearRect).toHaveBeenCalledWith(0, 0, 220, 110);
     expect(result.scaleX).toBe(1);
   });
+
+  it("shades columns according to composable dayShading rules and clears them when disabled", () => {
+    const shadedColor = "#ABCDEF";
+    const renderer = new CanvasTimelineRenderer(plan, {
+      rowHeight: 36,
+      dayWidth: 40,
+      colors: { shadedDay: shadedColor },
+      dayShading: { enabled: false, weekdays: [0, 6] }
+    });
+
+    const offCtx = createMockContext();
+    renderer.render(offCtx, viewport);
+    expect(offCtx.filled.filter((c: string) => c === shadedColor)).toHaveLength(0);
+
+    // Enable monthEnds + oddDays and verify shaded fills are emitted
+    renderer.updateOptions({
+      dayShading: { enabled: true, weekdays: [], oddDays: true, monthEnds: true }
+    });
+    const onCtx = createMockContext();
+    renderer.render(onCtx, viewport);
+    expect(onCtx.filled.filter((c: string) => c === shadedColor).length).toBeGreaterThan(0);
+  });
 });

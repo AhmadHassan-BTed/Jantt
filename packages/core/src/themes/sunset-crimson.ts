@@ -25,6 +25,8 @@ export const sunsetCrimsonTheme: ThemeDefinition = {
     "--jantt-critical": "#E11D48",
     "--jantt-critical-glow": "rgba(225, 29, 72, 0.4)",
     "--jantt-weekend-bg": "transparent",
+    "--jantt-shaded-day-bg": "rgba(254, 215, 170, 0.13)",
+    "--jantt-shaded-header-bg": "rgba(254, 215, 170, 0.20)",
     "--jantt-grid-line": "rgba(249, 115, 22, 0.15)",
     "--jantt-grid-row-line": "rgba(249, 115, 22, 0.10)",
     "--jantt-dep-line": "#C2410C",

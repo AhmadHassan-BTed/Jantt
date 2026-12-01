@@ -1,4 +1,4 @@
-import { Task, ViewportOptions, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, AutoColorConfig } from "./types";
+import { Task, ViewportOptions, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, AutoColorConfig, DayShadingConfig } from "./types";
 import { DAY_WIDTH_MIN, DAY_WIDTH_MAX, DEFAULT_GAP_DAYS, SCALE_DAY_WIDTHS } from "./constants";
 import { MINUTES_PER_DAY } from "./date-math";
 
@@ -116,6 +116,8 @@ export interface ViewportSnapshotState {
   rowHeightMode: RowHeightMode;
   showCriticalPath: boolean;
   showBaselines: boolean;
+  showWeekends?: boolean;
+  dayShading?: DayShadingConfig;
   autoCascade?: boolean;
   autoColor?: AutoColorConfig;
   selectedDate: string | null;
@@ -138,6 +140,8 @@ export function buildViewportSnapshot(state: ViewportSnapshotState): ViewportOpt
     rowHeightMode: state.rowHeightMode,
     showCriticalPath: state.showCriticalPath,
     showBaselines: state.showBaselines,
+    ...(state.showWeekends !== undefined ? { showWeekends: state.showWeekends } : {}),
+    ...(state.dayShading !== undefined ? { dayShading: state.dayShading } : {}),
     autoCascade: state.autoCascade,
     ...(state.autoColor !== undefined ? { autoColor: state.autoColor } : {}),
     selectedDate: state.selectedDate,

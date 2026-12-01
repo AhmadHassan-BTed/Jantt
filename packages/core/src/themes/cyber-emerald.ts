@@ -25,6 +25,8 @@ export const cyberEmeraldTheme: ThemeDefinition = {
     "--jantt-critical": "#FBBF24",
     "--jantt-critical-glow": "rgba(251, 191, 36, 0.4)",
     "--jantt-weekend-bg": "transparent",
+    "--jantt-shaded-day-bg": "rgba(167, 243, 208, 0.13)",
+    "--jantt-shaded-header-bg": "rgba(167, 243, 208, 0.20)",
     "--jantt-grid-line": "rgba(16, 185, 129, 0.15)",
     "--jantt-grid-row-line": "rgba(16, 185, 129, 0.10)",
     "--jantt-dep-line": "#059669",

@@ -7,6 +7,9 @@ import {
   type TimeFormat,
   type LinkRoutingStyle,
   type RowHeightMode,
+  type DayShadingConfig,
+  type NormalizedDayShadingConfig,
+  normalizeDayShadingConfig,
   validate,
   themeManager,
   getTodayISODate,
@@ -768,6 +771,14 @@ export function loadInitialState(compact = false) {
     initialAutoCascade = readBooleanPreference(STORAGE_KEYS.AUTO_CASCADE, true);
   } catch {}
 
+  let initialDayShading: NormalizedDayShadingConfig = normalizeDayShadingConfig();
+  try {
+    const savedDayShading = storageService.getItem<DayShadingConfig>(STORAGE_KEYS.DAY_SHADING);
+    if (savedDayShading && typeof savedDayShading === "object") {
+      initialDayShading = normalizeDayShadingConfig(savedDayShading);
+    }
+  } catch {}
+
   let initialView: ActiveView = "gantt";
   try {
     const savedView = storageService.getItem<any>(STORAGE_KEYS.VIEW);
@@ -920,6 +931,7 @@ export function loadInitialState(compact = false) {
     initialCritical,
     initialBaselines,
     initialAutoCascade,
+    initialDayShading,
     initialView,
     initialCollapsed,
     initialWidth,

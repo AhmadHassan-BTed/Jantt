@@ -5,6 +5,9 @@ import {
   type LinkRoutingStyle,
   type RowHeightMode,
   type ThemeDefinition,
+  type DayShadingConfig,
+  type NormalizedDayShadingConfig,
+  normalizeDayShadingConfig,
   themeManager
 } from "@jantt/core";
 import type { ActiveView } from "../types";
@@ -27,6 +30,7 @@ interface UseGanttViewportOptions {
   initialCritical: boolean;
   initialBaselines: boolean;
   initialAutoCascade: boolean;
+  initialDayShading?: DayShadingConfig;
   initialView: ActiveView;
 }
 
@@ -72,6 +76,15 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
   const [showCriticalPath, setShowCriticalPath] = useState(options.initialCritical);
   const [showBaselines, setShowBaselines] = useState(options.initialBaselines);
   const [autoCascade, setAutoCascade] = useState<boolean>(options.initialAutoCascade);
+  const [dayShading, setDayShadingState] = useState<NormalizedDayShadingConfig>(() =>
+    normalizeDayShadingConfig(options.initialDayShading)
+  );
+  const setDayShading = useCallback(
+    (next: DayShadingConfig | ((prev: NormalizedDayShadingConfig) => DayShadingConfig)) => {
+      setDayShadingState((prev) => normalizeDayShadingConfig(typeof next === "function" ? next(prev) : next));
+    },
+    []
+  );
   const [activeView, setActiveViewState] = useState<ActiveView>(options.initialView);
 
   /** Explicit user choice: becomes the personal theme and drops any plan override. Unknown ids are ignored. */
@@ -128,6 +141,7 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
       storageService.setItem(STORAGE_KEYS.CRITICAL, String(showCriticalPath));
       storageService.setItem(STORAGE_KEYS.BASELINES, String(showBaselines));
       storageService.setItem(STORAGE_KEYS.AUTO_CASCADE, String(autoCascade));
+      storageService.setItem(STORAGE_KEYS.DAY_SHADING, dayShading);
       storageService.setItem(STORAGE_KEYS.VIEW, activeView);
     };
     const timer = setTimeout(() => {
@@ -145,6 +159,7 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
     showCriticalPath,
     showBaselines,
     autoCascade,
+    dayShading,
     activeView
   ]);
 
@@ -174,6 +189,8 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
       setShowBaselines,
       autoCascade,
       setAutoCascade,
+      dayShading,
+      setDayShading,
       activeView,
       setActiveView
     }),
@@ -193,6 +210,8 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
       showCriticalPath,
       showBaselines,
       autoCascade,
+      dayShading,
+      setDayShading,
       activeView,
       setActiveView
     ]

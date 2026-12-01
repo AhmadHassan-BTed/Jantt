@@ -6,10 +6,12 @@
 import type { DependencyType, DependencyItem, DependencyObject } from "./dependencies";
 import type { WorkingCalendar, CalendarPreset } from "./calendar";
 import type { ProjectBaselineSnapshot } from "./baselines";
+import type { DayShadingConfig, NormalizedDayShadingConfig } from "./day-shading";
 
 export type { DependencyType, DependencyRelation, DependencyItem, DependencyObject, DependsOnValue } from "./dependencies";
 export type { DayOfWeek, CalendarPreset, RegionCode, HolidayDefinition, WorkingCalendar } from "./calendar";
 export type { ProjectBaselineSnapshot, TaskBaselineEntry, TaskVarianceMetric, BaselineVarianceSummary } from "./baselines";
+export type { DayShadingConfig, NormalizedDayShadingConfig } from "./day-shading";
 
 export interface JanttMeta {
   title?: string;
@@ -308,6 +310,7 @@ export interface ViewportOptions {
   showToday?: boolean;
   showTodayTag?: boolean;
   showWeekends?: boolean;
+  dayShading?: DayShadingConfig;
   showCriticalPath?: boolean;
   showBaselines?: boolean;
   autoCascade?: boolean;
@@ -528,6 +531,7 @@ export interface HeaderDay {
   x: number;
   width: number;
   isWeekend: boolean;
+  isShaded?: boolean;
   isToday: boolean;
   isTaskBoundary?: boolean;
 }
@@ -563,7 +567,7 @@ export interface JanttLayoutResult {
   tasks: TaskLayout[];
   dependencies: DependencyLine[];
   header: GridHeader;
-  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor">> & {
+  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor" | "dayShading">> & {
     columns?: GridColumn[];
     currentTime?: Date;
     selectedDate?: string | null;
@@ -572,6 +576,7 @@ export interface JanttLayoutResult {
     visibleXRange?: { startX: number; endX: number };
     criticalResult?: CriticalPathResult;
     autoColor?: AutoColorConfig;
+    dayShading: NormalizedDayShadingConfig;
   };
   canvasWidth: number;
   canvasHeight: number;

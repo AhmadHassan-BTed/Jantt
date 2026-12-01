@@ -25,6 +25,8 @@ export const swissDarkTheme: ThemeDefinition = {
     "--jantt-critical": "#F43F5E",
     "--jantt-critical-glow": "rgba(244, 63, 94, 0.40)",
     "--jantt-weekend-bg": "transparent",
+    "--jantt-shaded-day-bg": "rgba(255, 255, 255, 0.115)",
+    "--jantt-shaded-header-bg": "rgba(255, 255, 255, 0.17)",
     "--jantt-grid-line": "rgba(255, 255, 255, 0.08)",
     "--jantt-grid-row-line": "rgba(255, 255, 255, 0.05)",
     "--jantt-dep-line": "#818187",

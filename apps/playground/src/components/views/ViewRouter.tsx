@@ -286,6 +286,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
                 if (vp.showCriticalPath !== undefined) viewport.setShowCriticalPath(vp.showCriticalPath);
                 if (vp.showBaselines !== undefined) viewport.setShowBaselines(vp.showBaselines);
                 if (vp.autoCascade !== undefined) viewport.setAutoCascade(vp.autoCascade);
+                if (vp.dayShading !== undefined) viewport.setDayShading(vp.dayShading);
                 if (vp.autoColor !== undefined) viewport.setAutoColor?.(vp.autoColor);
                 if (vp.selectedDate !== undefined) {
                   if (vp.selectedDate === null) {
@@ -307,6 +308,8 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
                 rowHeightMode: viewport.rowHeightMode,
                 showCriticalPath: viewport.showCriticalPath,
                 showBaselines: viewport.showBaselines,
+                showWeekends: viewport.dayShading.enabled,
+                dayShading: viewport.dayShading,
                 autoCascade: viewport.autoCascade,
                 autoColor: viewport.autoColor,
                 selectedDate: dateFilter.dateFilterActiveDate,
@@ -335,6 +338,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               activeTheme={viewport.activeTheme}
               timeFormat={viewport.timeFormat}
               autoColor={viewport.autoColor}
+              dayShading={viewport.dayShading}
               isViewer={isViewer}
               onOpenScratchPlan={project.handleCreateLocalCopyFromData}
               scrollToTodayTrigger={jumpToTodayCount}

@@ -18,6 +18,7 @@ export * from "./status";
 export * from "./custom-fields";
 export * from "./field-options";
 export * from "./auto-color";
+export * from "./day-shading";
 export * from "./types";
 export * from "./date-math";
 export * from "./validator";
@@ -61,6 +62,14 @@ import {
   isAutoColorActive,
   normalizeAutoColorConfig
 } from "./auto-color";
+import {
+  DEFAULT_DAY_SHADING_CONFIG,
+  normalizeDayShadingConfig,
+  isDayShaded,
+  isUtcDateShaded,
+  isEpochDayShaded,
+  describeDayShading
+} from "./day-shading";
 import { calculateEVM } from "./evm";
 import { auditScheduleIntegrity } from "./schedule-health";
 import { calculatePertRisk, estimateTaskPert } from "./pert";
@@ -102,6 +111,12 @@ export const Jantt = {
   getReadableTextOnColor,
   AUTO_COLOR_STRATEGIES,
   TASK_COLOR_SWATCHES,
+  DEFAULT_DAY_SHADING_CONFIG,
+  normalizeDayShadingConfig,
+  isDayShaded,
+  isUtcDateShaded,
+  isEpochDayShaded,
+  describeDayShading,
   calculateEVM,
   auditScheduleIntegrity,
   calculatePertRisk,

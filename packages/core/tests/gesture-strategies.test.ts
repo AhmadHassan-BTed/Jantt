@@ -301,6 +301,19 @@ describe("Gesture Strategies", () => {
       expect(ctx.data.tasks[0].progress).toBe(0.25);
     });
 
+    it("updates the top-right .jantt-bar-percent badge live while dragging progress", () => {
+      const strategy = new ProgressGestureStrategy();
+      const tasks: Task[] = [{ id: "t1", category: "dev", start: "2026-09-01", end: "2026-09-10", progress: 0 }];
+      const { ctx } = createMockContext(tasks);
+      const barEl = document.createElement("div");
+      barEl.className = "jantt-task-bar";
+      barEl.innerHTML = `<div class="jantt-task-progress"><div class="jantt-progress-handle"></div></div><span class="jantt-bar-percent">0%</span>`;
+      const state: DragState = { mode: "progress", taskId: "t1", startX: 0, startY: 0, origProgress: 0, moved: true, barWidth: 100, element: barEl };
+
+      strategy.onMove(at(75, 0), state, ctx);
+      expect(barEl.querySelector(".jantt-bar-percent")?.textContent).toBe("75%");
+    });
+
     it("does not commit when the handle is only clicked", () => {
       const strategy = new ProgressGestureStrategy();
       const tasks: Task[] = [{ id: "t1", category: "dev", start: "2026-09-01", end: "2026-09-10", progress: 0.3 }];

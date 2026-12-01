@@ -1,6 +1,7 @@
 import {
   AutoColorConfig,
   AutoColorStrategy,
+  DayShadingConfig,
   JanttData,
   JanttOptions,
   Task,
@@ -19,6 +20,7 @@ import {
   buildAutoColorPlanContext,
   normalizeAutoColorConfig
 } from "../auto-color";
+import { normalizeDayShadingConfig } from "../day-shading";
 import { escapeHtml, clampDayWidth, isTaskDone, sanitizeCssColor } from "../utils";
 import { layout, buildSubTicks, getSubDayTickStepMinutes, computeChartBounds, computeDependencyPath, getScaleFromDayWidth, SCALE_DAY_WIDTHS } from "../layout";
 import { InteractionController } from "../controller";
@@ -43,6 +45,7 @@ import {
   renderTimelineGrid,
   renderDependencyLinks,
   renderTaskBars,
+  BAR_PERCENT_MIN_WIDTH_PX,
   createTooltipController
 } from "../renderers";
 import { ViewportCoordinator, ViewportCoordinationState } from "./viewport-coordinator";
@@ -163,6 +166,10 @@ export class JanttRendererEngine {
       this.currentOptions.viewport?.showCriticalPath ?? (this.currentData.meta?.showCriticalPath ?? false);
     const initialShowBaselines =
       this.currentOptions.viewport?.showBaselines ?? (this.currentData.meta?.showBaselines ?? false);
+    const initialDayShading = normalizeDayShadingConfig(
+      this.currentOptions.viewport?.dayShading,
+      this.currentOptions.viewport?.showWeekends
+    );
     this.hasControlledAutoColor = this.currentOptions.viewport?.autoColor !== undefined;
     const initialAutoColor = normalizeAutoColorConfig(
       this.currentOptions.viewport?.autoColor ?? this.currentData.meta?.autoColor
@@ -181,6 +188,7 @@ export class JanttRendererEngine {
       customRowHeight: initialCustomRowHeight,
       showCritical: initialShowCritical,
       showBaselines: initialShowBaselines,
+      dayShading: initialDayShading,
       autoColor: initialAutoColor,
       labelWidth: initialLabelWidth,
       filterQuery: initialFilterQuery,
@@ -609,6 +617,7 @@ export class JanttRendererEngine {
       rowHeight,
       showCritical: this.state.showCritical,
       showBaselines: this.state.showBaselines,
+      dayShading: this.state.dayShading,
       autoColor: this.state.autoColor,
       criticalCount,
       searchQuery: this.state.filterQuery,
@@ -657,6 +666,11 @@ export class JanttRendererEngine {
       },
       onBaselinesToggle: () => {
         this.state.showBaselines = !this.state.showBaselines;
+        this.broadcastViewport();
+        this.render();
+      },
+      onDayShadingChange: (nextShading: DayShadingConfig) => {
+        this.state.dayShading = normalizeDayShadingConfig(nextShading);
         this.broadcastViewport();
         this.render();
       },
@@ -934,24 +948,17 @@ export class JanttRendererEngine {
         nodes.baseline.style.left = `${item.baselineLayout.x}px`;
         nodes.baseline.style.width = `${item.baselineLayout.width}px`;
       }
-      // Width-dependent badges retain the same visibility rules across zoom thresholds.
+      // Width-dependent top-right percentage badge retains the same visibility rules across zoom thresholds.
       if (!nodes.isMilestone && Number.isFinite(item.task.progress)) {
-        let badges = nodes.bar.querySelector<HTMLElement>(".jantt-bar-badges");
-        const percent = badges?.querySelector(".jantt-bar-percent");
-        if (item.width < 90) {
+        const percent = nodes.bar.querySelector<HTMLElement>(".jantt-bar-percent");
+        const hideForOutside = nodes.bar.classList.contains("has-outside-label");
+        if (item.width < BAR_PERCENT_MIN_WIDTH_PX || hideForOutside) {
           percent?.remove();
-          if (badges?.childElementCount === 0) badges.remove();
-        }
-        else if (!percent) {
-          if (!badges) {
-            badges = document.createElement("div");
-            badges.className = "jantt-bar-badges";
-            nodes.bar.querySelector(".jantt-bar-content")!.appendChild(badges);
-          }
+        } else if (!percent) {
           const next = document.createElement("span");
           next.className = "jantt-bar-percent";
           next.textContent = `${Math.round(Math.min(1, Math.max(0, isTaskDone(item.task) ? 1 : item.task.progress!)) * 100)}%`;
-          badges.prepend(next);
+          nodes.bar.appendChild(next);
         }
       }
     }
@@ -1013,6 +1020,8 @@ export class JanttRendererEngine {
       rowHeightMode: this.state.rowHeightMode,
       showCriticalPath: this.state.showCritical,
       showBaselines: this.state.showBaselines,
+      showWeekends: this.state.dayShading.enabled,
+      dayShading: this.state.dayShading,
       labelWidth: this.state.labelWidth,
       selectedDate: this.state.selectedDateFilter,
       criticalResult: masterCriticalResult
@@ -1363,6 +1372,16 @@ export class JanttRendererEngine {
           if (newOpts.viewport?.rowHeightMode !== undefined) this.state.rowHeightMode = newOpts.viewport.rowHeightMode;
           if (newOpts.viewport?.showCriticalPath !== undefined) this.state.showCritical = newOpts.viewport.showCriticalPath;
           if (newOpts.viewport?.showBaselines !== undefined) this.state.showBaselines = newOpts.viewport.showBaselines;
+          if (newOpts.viewport && ("dayShading" in newOpts.viewport || "showWeekends" in newOpts.viewport)) {
+            if (newOpts.viewport.dayShading !== undefined) {
+              this.state.dayShading = normalizeDayShadingConfig(
+                newOpts.viewport.dayShading,
+                newOpts.viewport.showWeekends
+              );
+            } else if (newOpts.viewport.showWeekends !== undefined) {
+              this.state.dayShading = { ...this.state.dayShading, enabled: Boolean(newOpts.viewport.showWeekends) };
+            }
+          }
           if (newOpts.viewport && "autoColor" in newOpts.viewport) {
             this.hasControlledAutoColor = newOpts.viewport.autoColor !== undefined;
             this.state.autoColor = normalizeAutoColorConfig(

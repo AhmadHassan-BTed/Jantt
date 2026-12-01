@@ -10,6 +10,7 @@ import {
   getTodayISODate,
   getTodayProgressFraction,
   type AutoColorConfig,
+  type DayShadingConfig,
   type JanttData,
   type Task,
   type ThemeDefinition,
@@ -65,6 +66,7 @@ export interface CanvasViewProps {
   activeTheme?: ThemeDefinition;
   timeFormat?: TimeFormat;
   autoColor?: AutoColorConfig;
+  dayShading?: DayShadingConfig;
   /** Read-only room viewers get no mutating controls. */
   isViewer?: boolean;
   /**
@@ -99,6 +101,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 const DARK_COLORS: CanvasColorConfig = {
   background: "#080D18",
   rowAlt: "rgba(255, 255, 255, 0.02)",
+  shadedDay: "rgba(255, 255, 255, 0.115)",
   border: "#1E293B",
   text: "#F8FAFC",
   textMuted: "#64748B",
@@ -110,6 +113,7 @@ const DARK_COLORS: CanvasColorConfig = {
 const LIGHT_COLORS: CanvasColorConfig = {
   background: "#FFFFFF",
   rowAlt: "rgba(0, 0, 0, 0.02)",
+  shadedDay: "rgba(15, 23, 42, 0.068)",
   border: "#E2E8F0",
   text: "#0F172A",
   textMuted: "#64748B",
@@ -129,6 +133,7 @@ function resolveCanvasColors(theme?: ThemeDefinition): CanvasColorConfig {
   return {
     ...base,
     background: pick("--jantt-bg", base.background),
+    shadedDay: pick("--jantt-shaded-day-bg", base.shadedDay || base.rowAlt),
     border: pick("--jantt-border", base.border),
     text: pick("--jantt-text", base.text),
     textMuted: pick("--jantt-text-muted", base.textMuted),
@@ -146,6 +151,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   activeTheme,
   timeFormat = "12h",
   autoColor,
+  dayShading,
   isViewer = false,
   onOpenScratchPlan,
   scrollToTodayTrigger
@@ -355,6 +361,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         showCriticalPath: showCritical,
         timeFormat,
         autoColor,
+        dayShading,
         colors
       });
     } else {
@@ -366,9 +373,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   // Visual option changes
   useEffect(() => {
-    rendererRef.current?.updateOptions({ showCriticalPath: showCritical, timeFormat, colors, autoColor });
+    rendererRef.current?.updateOptions({ showCriticalPath: showCritical, timeFormat, colors, autoColor, dayShading });
     scheduleRender();
-  }, [showCritical, timeFormat, colors, autoColor, scheduleRender]);
+  }, [showCritical, timeFormat, colors, autoColor, dayShading, scheduleRender]);
 
   useEffect(() => {
     if (showMinimap) scheduleRender();

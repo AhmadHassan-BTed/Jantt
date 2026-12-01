@@ -45,6 +45,7 @@ export const STORAGE_KEYS = {
   ROW_HEIGHT: "jantt_saved_row_height",
   CRITICAL: "jantt_saved_critical",
   BASELINES: "jantt_saved_baselines",
+  DAY_SHADING: "jantt_saved_day_shading",
   VIEW: "jantt_saved_view",
   SIDEBAR_COLLAPSED: "jantt_saved_sidebar_collapsed",
   SIDEBAR_WIDTH: "jantt_saved_sidebar_width",

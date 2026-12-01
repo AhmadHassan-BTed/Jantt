@@ -52,10 +52,11 @@ export function renderTimelineGrid(props: TimelineGridProps): {
     props.header.days.forEach((d) => {
       if (d.x + d.width < minX || d.x > maxX) return;
       const isSelected = props.selectedDate === d.dateStr;
-      if (d.isWeekend || isSelected) {
+      const isShaded = Boolean(d.isShaded);
+      if (d.isWeekend || isShaded || isSelected) {
         const tintClass = `jantt-grid-day-col jantt-grid-day-tint ${d.isWeekend ? "is-weekend" : ""} ${
-          isSelected ? "is-selected-date-col" : ""
-        }`.trim();
+          isShaded ? "is-shaded-day" : ""
+        } ${isSelected ? "is-selected-date-col" : ""}`.trim();
         appendVisibleColumn(gridLayer, tintClass, d.x, d.width);
       }
     });
@@ -68,9 +69,10 @@ export function renderTimelineGrid(props: TimelineGridProps): {
   } else {
     props.header.days.forEach((d) => {
       const isSelected = props.selectedDate === d.dateStr;
+      const isShaded = Boolean(d.isShaded);
       const className = `jantt-grid-day-col ${d.isWeekend ? "is-weekend" : ""} ${
-        isSelected ? "is-selected-date-col" : ""
-      }`.trim();
+        isShaded ? "is-shaded-day" : ""
+      } ${isSelected ? "is-selected-date-col" : ""}`.trim();
       appendVisibleColumn(gridLayer, className, d.x, d.width);
     });
   }

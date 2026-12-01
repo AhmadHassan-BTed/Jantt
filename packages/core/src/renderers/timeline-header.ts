@@ -284,9 +284,9 @@ export function renderTimelineHeader(header: GridHeader, options?: TimelineHeade
         if (d.x + d.width < winStart || d.x > winEnd) return;
         const isSelected = options?.selectedDate === d.dateStr;
         const dCell = document.createElement("div");
-        dCell.className = `jantt-month-cell jantt-subday-upper is-day-header ${d.isToday ? "is-today" : ""} ${
-          isSelected ? "is-date-selected" : ""
-        }`.trim();
+        dCell.className = `jantt-month-cell jantt-subday-upper is-day-header ${d.isShaded ? "is-shaded-day" : ""} ${
+          d.isToday ? "is-today" : ""
+        } ${isSelected ? "is-date-selected" : ""}`.trim();
         dCell.style.left = `${d.x}px`;
         dCell.style.width = `${d.width}px`;
         dCell.title = `${d.dateStr} (Click to show only tasks on this date)`;
@@ -328,8 +328,8 @@ export function renderTimelineHeader(header: GridHeader, options?: TimelineHeade
         const timeText = formatTimeOfDay(hour24, 0, timeFormat, true);
         const hCell = document.createElement("div");
         hCell.className = `jantt-month-cell jantt-subday-upper is-hour-header ${hour24 === 0 ? "is-day-start" : ""} ${
-          dayInfo?.isToday ? "is-today" : ""
-        }`.trim();
+          dayInfo?.isShaded ? "is-shaded-day" : ""
+        } ${dayInfo?.isToday ? "is-today" : ""}`.trim();
         hCell.style.left = `${hIdx * 60 * pxPerMin}px`;
         hCell.style.width = `${hourW}px`;
         hCell.title = `${formatHumanDate(dateStr, false, timeFormat)} · ${timeText}`;
@@ -407,9 +407,9 @@ export function renderTimelineHeader(header: GridHeader, options?: TimelineHeade
       if (window) dCell.style.left = `${d.x}px`;
       const isBoundary = Boolean(d.isTaskBoundary);
       const isSelected = options?.selectedDate === d.dateStr;
-      dCell.className = `jantt-day-cell ${d.isWeekend ? "is-weekend" : ""} ${d.isToday ? "is-today" : ""} ${
-        isBoundary ? "is-task-boundary" : ""
-      } ${isSelected ? "is-date-selected" : ""}`;
+      dCell.className = `jantt-day-cell ${d.isWeekend ? "is-weekend" : ""} ${d.isShaded ? "is-shaded-day" : ""} ${
+        d.isToday ? "is-today" : ""
+      } ${isBoundary ? "is-task-boundary" : ""} ${isSelected ? "is-date-selected" : ""}`.trim();
       dCell.style.width = `${d.width}px`;
       dCell.title = isSelected
         ? `${d.dateStr} (Active filter - click to show all dates)`

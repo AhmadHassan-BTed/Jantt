@@ -16,6 +16,11 @@ import {
   LinkRoutingStyle
 } from "./types";
 import {
+  DEFAULT_DAY_SHADING_CONFIG,
+  isUtcDateShaded,
+  normalizeDayShadingConfig
+} from "./day-shading";
+import {
   addDays,
   diffDays,
   formatDurationLabel,
@@ -296,7 +301,9 @@ export function computeChartBounds(data: JanttData, viewportOptions: ViewportOpt
   };
 }
 
-const DEFAULT_VIEWPORT: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor">> = {
+const DEFAULT_VIEWPORT: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor" | "dayShading">> & {
+  dayShading: typeof DEFAULT_DAY_SHADING_CONFIG;
+} = {
   dayWidth: 32,
   rowHeight: DEFAULT_ROW_HEIGHT,
   rowHeightMode: "fit",
@@ -310,6 +317,7 @@ const DEFAULT_VIEWPORT: Required<Omit<ViewportOptions, "columns" | "currentTime"
   showToday: true,
   showTodayTag: false,
   showWeekends: true,
+  dayShading: DEFAULT_DAY_SHADING_CONFIG,
   showCriticalPath: false,
   showBaselines: false,
   autoCascade: true
@@ -331,6 +339,8 @@ export function layout(
   const requestedTf = viewportOptions.timeFormat || data.meta?.timeFormat;
   const timeFormat: TimeFormat = requestedTf === "24h" ? "24h" : "12h";
 
+  const resolvedDayShading = normalizeDayShadingConfig(viewportOptions.dayShading, viewportOptions.showWeekends);
+
   const viewport: JanttLayoutResult["viewport"] = {
     ...DEFAULT_VIEWPORT,
     dayWidth,
@@ -341,7 +351,8 @@ export function layout(
     showBaselines: viewportOptions.showBaselines ?? (data.meta?.showBaselines ?? false),
     showToday: viewportOptions.showToday ?? true,
     showTodayTag: viewportOptions.showTodayTag ?? false,
-    showWeekends: viewportOptions.showWeekends ?? true,
+    showWeekends: resolvedDayShading.enabled,
+    dayShading: resolvedDayShading,
     autoCascade: viewportOptions.autoCascade ?? (data.meta?.autoCascade ?? true),
     rowHeight: viewportOptions.rowHeight || DEFAULT_VIEWPORT.rowHeight,
     rowHeightMode: viewportOptions.rowHeightMode || DEFAULT_VIEWPORT.rowHeightMode,
@@ -661,6 +672,7 @@ export function layout(
     const dStr = formatISODate(dObj);
     const dayX = i * viewport.dayWidth;
     const isWeekendDay = dObj.getUTCDay() === 0 || dObj.getUTCDay() === 6;
+    const isShadedDay = isUtcDateShaded(dObj, resolvedDayShading);
     const isTodayDay = dStr === todayStr;
     const isTaskBoundary = taskBoundaryDates.has(dStr);
 
@@ -682,6 +694,7 @@ export function layout(
       x: dayX,
       width: viewport.dayWidth,
       isWeekend: isWeekendDay,
+      isShaded: isShadedDay,
       isToday: isTodayDay,
       isTaskBoundary
     });

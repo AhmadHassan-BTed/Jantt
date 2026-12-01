@@ -1,5 +1,13 @@
-import { JanttMeta, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, AutoColorConfig, AutoColorStrategy } from "../types";
+import { JanttMeta, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, AutoColorConfig, AutoColorStrategy, DayShadingConfig } from "../types";
 import { AUTO_COLOR_STRATEGIES, normalizeAutoColorConfig } from "../auto-color";
+import {
+  WEEKDAY_OPTIONS,
+  areWeekendsSelected,
+  describeDayShading,
+  normalizeDayShadingConfig,
+  toggleWeekdayInConfig,
+  toggleWeekendsInConfig
+} from "../day-shading";
 import { dayWidthToSlider, escapeHtml, formatZoomReadout, sliderToDayWidth } from "../utils";
 import {
   DAY_WIDTH_MIN,
@@ -18,6 +26,7 @@ export interface ToolbarProps {
   rowHeight: number;
   showCritical: boolean;
   showBaselines?: boolean;
+  dayShading?: DayShadingConfig;
   criticalCount: number;
   searchQuery: string;
   autoCascade: boolean;
@@ -35,6 +44,7 @@ export interface ToolbarProps {
   onRowHeightChange: (height: number) => void;
   onCriticalToggle: () => void;
   onBaselinesToggle?: () => void;
+  onDayShadingChange?: (config: DayShadingConfig) => void;
   onAutoCascadeToggle: () => void;
   onAutoColorChange?: (config: AutoColorConfig) => void;
   onAddTask?: () => void;
@@ -92,6 +102,41 @@ function syncAutoColorControls(scope: ParentNode, props: ToolbarProps): void {
     muteBtn.classList.toggle("is-active", cfg.muteCompleted);
     muteBtn.setAttribute("aria-checked", String(cfg.muteCompleted));
     muteBtn.disabled = !isActive;
+  }
+}
+
+function syncDayShadingControls(scope: ParentNode, props: ToolbarProps): void {
+  const cfg = normalizeDayShadingConfig(props.dayShading);
+  const toggleBtn = scope.querySelector<HTMLButtonElement>('[data-switch="day-shading"]');
+  if (toggleBtn) {
+    toggleBtn.classList.toggle("is-active", cfg.enabled);
+    toggleBtn.setAttribute("aria-checked", String(cfg.enabled));
+  }
+  const controlsWrap = scope.querySelector<HTMLElement>(".jantt-dayshading-controls");
+  if (controlsWrap) {
+    controlsWrap.hidden = !cfg.enabled;
+  }
+  const setRuleActive = (rule: string, active: boolean) => {
+    const btn = scope.querySelector<HTMLButtonElement>(`[data-dayshading-rule="${rule}"]`);
+    if (!btn) return;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  };
+  setRuleActive("weekends", areWeekendsSelected(cfg));
+  setRuleActive("oddDays", cfg.oddDays);
+  setRuleActive("evenDays", cfg.evenDays);
+  setRuleActive("monthEnds", cfg.monthEnds);
+
+  scope.querySelectorAll<HTMLButtonElement>("[data-dayshading-dow]").forEach((btn) => {
+    const dow = parseInt(btn.dataset.dayshadingDow || "-1", 10);
+    const active = cfg.weekdays.includes(dow);
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+
+  const desc = scope.querySelector<HTMLElement>(".jantt-dayshading-desc");
+  if (desc) {
+    desc.textContent = describeDayShading(cfg);
   }
 }
 
@@ -422,6 +467,14 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
     rhSlider.style.opacity = nextProps.rowHeightMode === "fit" ? "0.45" : "1";
     rhSlider.style.pointerEvents = nextProps.rowHeightMode === "fit" ? "none" : "auto";
   }
+  const rhDecBtn = toolbar.querySelector<HTMLButtonElement>(".is-rh-dec");
+  if (rhDecBtn) {
+    rhDecBtn.disabled = nextProps.rowHeightMode === "fit" || nextProps.rowHeight <= MIN_ROW_HEIGHT;
+  }
+  const rhIncBtn = toolbar.querySelector<HTMLButtonElement>(".is-rh-inc");
+  if (rhIncBtn) {
+    rhIncBtn.disabled = nextProps.rowHeightMode === "fit" || nextProps.rowHeight >= MAX_ROW_HEIGHT;
+  }
   const rhLabel = toolbar.querySelector<HTMLSpanElement>(".jantt-rowheight-label");
   if (rhLabel) {
     rhLabel.textContent = nextProps.rowHeightMode === "fit" ? "Fit" : `${nextProps.rowHeight}px`;
@@ -515,6 +568,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
   }
 
   syncAutoColorControls(toolbar, nextProps);
+  syncDayShadingControls(toolbar, nextProps);
 
   const popover = toolbar.querySelector<HTMLElement>(".jantt-settings-popover");
   const settingsBtn = toolbar.querySelector<HTMLButtonElement>(".jantt-settings-btn");
@@ -676,7 +730,18 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
       <div class="jantt-settings-row">
         <label class="jantt-settings-label">Row Height</label>
         <div class="jantt-settings-slider-wrap">
+          <button type="button" class="jantt-zoom-btn is-rh-dec" aria-label="Decrease row height" title="Decrease row height (−2px)" ${props.rowHeightMode === "fit" || props.rowHeight <= MIN_ROW_HEIGHT ? "disabled" : ""}>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
           <input type="range" class="jantt-rowheight-slider" min="${MIN_ROW_HEIGHT}" max="${MAX_ROW_HEIGHT}" step="2" value="${props.rowHeight}" title="Drag to adjust task row height (${props.rowHeight}px)" aria-label="Task row height (pixels)" ${props.rowHeightMode === "fit" ? "disabled style='opacity: 0.45; pointer-events: none;'" : ""} />
+          <button type="button" class="jantt-zoom-btn is-rh-inc" aria-label="Increase row height" title="Increase row height (+2px)" ${props.rowHeightMode === "fit" || props.rowHeight >= MAX_ROW_HEIGHT ? "disabled" : ""}>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
           <span class="jantt-rowheight-label">${props.rowHeightMode === "fit" ? "Fit" : `${props.rowHeight}px`}</span>
         </div>
       </div>
@@ -752,6 +817,37 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
       </div>
     </div>
 
+    <div class="jantt-settings-divider"></div>
+
+    <!-- Section 4: Composable Day Shading -->
+    <div class="jantt-settings-section">
+      <div class="jantt-settings-section-title">Day Shading (Gray Out)</div>
+      <div class="jantt-settings-switch-row" data-action="toggle-day-shading" title="Gray out selected calendar days across the timeline">
+        <div class="jantt-settings-switch-info">
+          <span class="jantt-settings-switch-label">Gray Out Days</span>
+          <span class="jantt-settings-switch-sub">Combine weekends, odd/even days, month ends, or weekdays</span>
+        </div>
+        <button type="button" class="jantt-toggle-switch ${normalizeDayShadingConfig(props.dayShading).enabled ? "is-active" : ""}" role="switch" aria-checked="${normalizeDayShadingConfig(props.dayShading).enabled}" data-switch="day-shading" aria-label="Gray Out Days">
+          <span class="jantt-toggle-thumb"></span>
+        </button>
+      </div>
+      <div class="jantt-dayshading-controls"${normalizeDayShadingConfig(props.dayShading).enabled ? "" : " hidden"}>
+        <div class="jantt-dayshading-rules" role="group" aria-label="Day shading rules">
+          <button type="button" class="jantt-scale-btn" data-dayshading-rule="weekends" title="Shade Saturdays and Sundays">Weekends</button>
+          <button type="button" class="jantt-scale-btn" data-dayshading-rule="oddDays" title="Shade odd calendar days (1, 3, 5...)">Odd Days</button>
+          <button type="button" class="jantt-scale-btn" data-dayshading-rule="evenDays" title="Shade even calendar days (2, 4, 6...)">Even Days</button>
+          <button type="button" class="jantt-scale-btn" data-dayshading-rule="monthEnds" title="Shade the last day of each month (28/29, 30, 31)">Month Ends</button>
+        </div>
+        <div class="jantt-dayshading-weekdays" role="group" aria-label="Custom shaded weekdays">
+          ${WEEKDAY_OPTIONS.map(
+            (opt) =>
+              `<button type="button" class="jantt-weekday-btn" data-dayshading-dow="${opt.dow}" title="${opt.name}" aria-label="Shade ${opt.name}">${opt.letter}</button>`
+          ).join("")}
+        </div>
+        <div class="jantt-dayshading-desc"></div>
+      </div>
+    </div>
+
   `;
 
   const dataSection = renderDataSection(propsRef, onClose);
@@ -794,6 +890,8 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
   });
 
   const rhSlider = panel.querySelector<HTMLInputElement>(".jantt-rowheight-slider");
+  const rhDecBtn = panel.querySelector<HTMLButtonElement>(".is-rh-dec");
+  const rhIncBtn = panel.querySelector<HTMLButtonElement>(".is-rh-inc");
   const rhLabel = panel.querySelector<HTMLSpanElement>(".jantt-rowheight-label");
   rhSlider?.addEventListener("input", (e) => {
     const val = parseInt((e.target as HTMLInputElement).value, 10);
@@ -801,6 +899,20 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
       if (rhLabel) rhLabel.textContent = `${val}px`;
       propsRef.current.onRowHeightChange(val);
     }
+  });
+  rhDecBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (propsRef.current.rowHeightMode === "fit") return;
+    const next = Math.max(MIN_ROW_HEIGHT, propsRef.current.rowHeight - 2);
+    if (rhLabel) rhLabel.textContent = `${next}px`;
+    propsRef.current.onRowHeightChange(next);
+  });
+  rhIncBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (propsRef.current.rowHeightMode === "fit") return;
+    const next = Math.min(MAX_ROW_HEIGHT, propsRef.current.rowHeight + 2);
+    if (rhLabel) rhLabel.textContent = `${next}px`;
+    propsRef.current.onRowHeightChange(next);
   });
 
   // Link routing buttons
@@ -860,6 +972,42 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
     const next = { ...cur, muteCompleted: !cur.muteCompleted };
     syncAutoColorControls(panel, { ...propsRef.current, autoColor: next });
     propsRef.current.onAutoColorChange?.(next);
+  });
+
+  // Composable Day Shading controls
+  syncDayShadingControls(panel, props);
+  const applyDayShading = (next: DayShadingConfig) => {
+    const normalized = normalizeDayShadingConfig(next);
+    syncDayShadingControls(panel, { ...propsRef.current, dayShading: normalized });
+    propsRef.current.onDayShadingChange?.(normalized);
+  };
+  panel.querySelector<HTMLElement>('[data-action="toggle-day-shading"]')?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const cur = normalizeDayShadingConfig(propsRef.current.dayShading);
+    applyDayShading({ ...cur, enabled: !cur.enabled });
+  });
+  panel.querySelectorAll<HTMLButtonElement>("[data-dayshading-rule]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const cur = normalizeDayShadingConfig(propsRef.current.dayShading);
+      const rule = btn.dataset.dayshadingRule;
+      if (rule === "weekends") {
+        applyDayShading(toggleWeekendsInConfig(cur));
+      } else if (rule === "oddDays") {
+        applyDayShading({ ...cur, enabled: true, oddDays: !cur.oddDays });
+      } else if (rule === "evenDays") {
+        applyDayShading({ ...cur, enabled: true, evenDays: !cur.evenDays });
+      } else if (rule === "monthEnds") {
+        applyDayShading({ ...cur, enabled: true, monthEnds: !cur.monthEnds });
+      }
+    });
+  });
+  panel.querySelectorAll<HTMLButtonElement>("[data-dayshading-dow]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const dow = parseInt(btn.dataset.dayshadingDow || "-1", 10);
+      applyDayShading(toggleWeekdayInConfig(propsRef.current.dayShading, dow));
+    });
   });
 
   return panel;

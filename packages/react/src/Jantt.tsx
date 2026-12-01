@@ -1,5 +1,15 @@
 import React, { useEffect, useRef } from "react";
-import { JanttData, Task, ViewportOptions, JanttOptions, renderJantt, JanttInstance, normalizeAutoColorConfig } from "@jantt/core";
+import {
+  JanttData,
+  Task,
+  ViewportOptions,
+  JanttOptions,
+  renderJantt,
+  JanttInstance,
+  normalizeAutoColorConfig,
+  dayShadingEquals,
+  dayShadingKey
+} from "@jantt/core";
 
 export interface JanttProps {
   /** Access the mounted renderer for input devices with their own gesture lifecycle. */
@@ -73,6 +83,7 @@ const STATEFUL_VIEWPORT_KEYS: (keyof ViewportOptions)[] = [
   "rowHeightMode",
   "showCriticalPath",
   "showBaselines",
+  "dayShading",
   "autoCascade",
   "autoColor",
   "selectedDate"
@@ -113,7 +124,11 @@ function viewportUpdate(
 ): ViewportOptions | null {
   const changed = new Set(
     WATCHED_VIEWPORT_KEYS.filter((key) =>
-      key === "autoColor" ? !sameAutoColor(prev?.autoColor, next?.autoColor) : prev?.[key] !== next?.[key]
+      key === "autoColor"
+        ? !sameAutoColor(prev?.autoColor, next?.autoColor)
+        : key === "dayShading"
+        ? !dayShadingEquals(prev?.dayShading, next?.dayShading)
+        : prev?.[key] !== next?.[key]
     )
   );
   // The engine already applied this zoom (reported through onDayWidthChange/onViewportChange).
@@ -418,7 +433,15 @@ export const Jantt: React.FC<JanttProps> = ({
     try {
       if (!dataChanged && !configChanged && !selectedDateChanged && !autoCascadeChanged && !searchQueryChanged &&
         viewportChanges?.dayWidth !== undefined &&
-        WATCHED_VIEWPORT_KEYS.every(key => key === "dayWidth" || prev.viewport?.[key] === viewport?.[key])) {
+        WATCHED_VIEWPORT_KEYS.every((key) =>
+          key === "dayWidth"
+            ? true
+            : key === "autoColor"
+            ? sameAutoColor(prev.viewport?.autoColor, viewport?.autoColor)
+            : key === "dayShading"
+            ? dayShadingEquals(prev.viewport?.dayShading, viewport?.dayShading)
+            : prev.viewport?.[key] === viewport?.[key]
+        )) {
         instance.setDayWidth(viewportChanges.dayWidth);
         return;
       }
@@ -429,7 +452,9 @@ export const Jantt: React.FC<JanttProps> = ({
     }
   }, [
     data,
-    ...WATCHED_VIEWPORT_KEYS.map((key) => viewport?.[key]),
+    ...WATCHED_VIEWPORT_KEYS.map((key) =>
+      key === "dayShading" ? dayShadingKey(viewport?.dayShading) : viewport?.[key]
+    ),
     selectedDate,
     autoCascade,
     searchQuery,

@@ -249,6 +249,7 @@ export function App() {
     initialCritical: init.initialCritical,
     initialBaselines: init.initialBaselines,
     initialAutoCascade: init.initialAutoCascade,
+    initialDayShading: init.initialDayShading,
     initialView: init.initialView
   });
 

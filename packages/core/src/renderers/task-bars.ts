@@ -26,6 +26,10 @@ export interface TaskBarsProps {
 
 const DONE_BACKGROUND = "var(--jantt-bar-done, #64748B)";
 const NARROW_BAR_LABEL_THRESHOLD_PX = 104;
+/** Minimum bar width (px) at which the top-right percentage micro-badge is rendered. */
+export const BAR_PERCENT_MIN_WIDTH_PX = 56;
+/** Task bar heights at or below this threshold use tighter top-right badge positioning. */
+const COMPACT_BAR_HEIGHT_THRESHOLD_PX = 22;
 
 /**
  * Renders task bars, milestone diamonds, baseline ghost bars, progress indicators, and link ports.
@@ -213,8 +217,9 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
 
     // 3. Standard Task Bar
     const useOutsideBarLabel = Boolean(props.showOutsideLabels && item.width < NARROW_BAR_LABEL_THRESHOLD_PX);
+    const isCompactBar = item.height <= COMPACT_BAR_HEIGHT_THRESHOLD_PX;
     const bar = document.createElement("div");
-    bar.className = `jantt-task-bar ${useMutedDone ? "is-done" : ""} ${item.task.locked ? "is-locked" : ""} ${props.showCritical && item.isCritical ? "is-critical" : ""} ${isSelected ? "is-selected" : ""} ${useOutsideBarLabel ? "has-outside-label" : ""}`.trim();
+    bar.className = `jantt-task-bar ${useMutedDone ? "is-done" : ""} ${item.task.locked ? "is-locked" : ""} ${props.showCritical && item.isCritical ? "is-critical" : ""} ${isSelected ? "is-selected" : ""} ${useOutsideBarLabel ? "has-outside-label" : ""} ${isCompactBar ? "is-compact-bar" : ""}`.trim();
     bar.style.left = `${item.x}px`;
     bar.style.top = `${item.y}px`;
     bar.style.width = `${item.width}px`;
@@ -268,12 +273,6 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
     const badges = document.createElement("div");
     badges.className = "jantt-bar-badges";
 
-    if (Number.isFinite(item.task.progress) && item.width >= 90) {
-      const percent = document.createElement("span");
-      percent.className = "jantt-bar-percent";
-      percent.textContent = `${Math.round(Math.min(1, Math.max(0, progressRatio)) * 100)}%`;
-      badges.appendChild(percent);
-    }
     if (item.task.urgent) {
       const uPill = document.createElement("span");
       uPill.className = "jantt-bar-urgent-pill is-urgent";
@@ -333,6 +332,14 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
       content.appendChild(badges);
     }
     bar.appendChild(content);
+
+    // Compact top-right percentage micro-badge (kept outside .jantt-bar-content so the title keeps full width)
+    if (Number.isFinite(item.task.progress) && item.width >= BAR_PERCENT_MIN_WIDTH_PX && !useOutsideBarLabel) {
+      const percent = document.createElement("span");
+      percent.className = "jantt-bar-percent";
+      percent.textContent = `${Math.round(Math.min(1, Math.max(0, progressRatio)) * 100)}%`;
+      bar.appendChild(percent);
+    }
 
     // Resize Handle & Dependency Ports
     if (!item.task.locked && !props.readOnly) {

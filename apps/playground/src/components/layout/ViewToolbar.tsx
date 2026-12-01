@@ -1,6 +1,6 @@
 import { triggerHaptic } from "../../services/platform";
 import { Modal } from "../modals/ModalHost";
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import {
   Plus,
   Calendar,
@@ -31,9 +31,15 @@ import {
 } from "lucide-react";
 import {
   AUTO_COLOR_STRATEGIES,
+  WEEKDAY_OPTIONS,
+  areWeekendsSelected,
+  describeDayShading,
   getTodayISODate,
   isAutoColorActive,
   normalizeAutoColorConfig,
+  normalizeDayShadingConfig,
+  toggleWeekdayInConfig,
+  toggleWeekendsInConfig,
   calculateCriticalPath,
   dayWidthToSlider,
   sliderToDayWidth,
@@ -226,6 +232,32 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
   const settingsPopoverRef = useRef<HTMLDivElement>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement>(null);
+
+  // Keep desktop Filter & Settings popovers strictly inside the viewport height (e.g. 1920x1080 or smaller laptops).
+  useLayoutEffect(() => {
+    if (isMobile) return;
+    const activePairs: Array<[boolean, React.RefObject<HTMLDivElement>, React.RefObject<HTMLButtonElement>]> = [
+      [isFilterPopoverOpen, filterPopoverRef, filterTriggerRef],
+      [isSettingsPopoverOpen, settingsPopoverRef, settingsTriggerRef]
+    ];
+    if (!activePairs.some(([open]) => open)) return;
+
+    const updateMaxHeights = () => {
+      const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      for (const [open, popRef, trigRef] of activePairs) {
+        if (!open || !popRef.current) continue;
+        const triggerBottom = trigRef.current?.getBoundingClientRect().bottom ?? popRef.current.getBoundingClientRect().top;
+        const available = Math.max(220, Math.floor(vh - triggerBottom - 18));
+        popRef.current.style.setProperty("--toolbar-popover-max-h", `${available}px`);
+      }
+    };
+
+    updateMaxHeights();
+    window.addEventListener("resize", updateMaxHeights);
+    return () => {
+      window.removeEventListener("resize", updateMaxHeights);
+    };
+  }, [isFilterPopoverOpen, isSettingsPopoverOpen, isMobile]);
 
   // Close filter popover on outside click or Escape
   useEffect(() => {
@@ -742,6 +774,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 </button>
               </div>
 
+              <div className="toolbar-popover-body">
               {/* Group 1: Time Scope / Date Presets */}
               <div className="toolbar-popover-section">
                 <div className="toolbar-popover-label">
@@ -964,6 +997,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   </Segment>
                 </div>
               </div>
+              </div>
 
               {/* Popover Footer: Quick Reset */}
               {totalActiveFiltersCount > 0 && (
@@ -1028,6 +1062,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   </button>
                 </div>
 
+                <div className="toolbar-popover-body">
                 {/* Section 1: Time Clock (applies across timeline, tasks, and details) */}
                 <div className="toolbar-popover-section">
                   <div className="toolbar-popover-label">
@@ -1103,6 +1138,122 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   );
                 })()}
 
+                {(activeView === "gantt" || activeView === "canvas") && (() => {
+                  const ds = normalizeDayShadingConfig(viewport.dayShading);
+                  const weekendsOn = areWeekendsSelected(ds);
+                  return (
+                    <>
+                      <div className="toolbar-popover-divider" />
+                      <div className="toolbar-popover-section">
+                        <div className="toolbar-popover-label">
+                          <span>Day Shading (Gray Out)</span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={ds.enabled}
+                          aria-label="Gray Out Days"
+                          className="toolbar-switch-row"
+                          onClick={() =>
+                            viewport.setDayShading((prev) => {
+                              const cur = normalizeDayShadingConfig(prev);
+                              return { ...cur, enabled: !cur.enabled };
+                            })
+                          }
+                          title="Shade selected calendar days across the timeline grid"
+                        >
+                          <span className="toolbar-switch-info">
+                            <span className="toolbar-switch-title">Gray Out Days</span>
+                            <span className="toolbar-switch-desc">Shade weekends, odd/even days, month ends, or custom weekdays</span>
+                          </span>
+                          <span className={`toolbar-toggle-switch ${ds.enabled ? "is-active" : ""}`} aria-hidden="true">
+                            <span className="toolbar-toggle-thumb" />
+                          </span>
+                        </button>
+
+                        {ds.enabled && (
+                          <>
+                            <div className="toolbar-dayshading-rules" role="group" aria-label="Day shading rules">
+                              <button
+                                type="button"
+                                className={`toolbar-segmented-btn ${weekendsOn ? "is-active" : ""}`}
+                                aria-pressed={weekendsOn}
+                                title="Shade Saturdays and Sundays"
+                                onClick={() => viewport.setDayShading((prev) => toggleWeekendsInConfig(prev))}
+                              >
+                                Weekends
+                              </button>
+                              <button
+                                type="button"
+                                className={`toolbar-segmented-btn ${ds.oddDays ? "is-active" : ""}`}
+                                aria-pressed={ds.oddDays}
+                                title="Shade odd-numbered days of the month (1, 3, 5...)"
+                                onClick={() =>
+                                  viewport.setDayShading((prev) => {
+                                    const cur = normalizeDayShadingConfig(prev);
+                                    return { ...cur, enabled: true, oddDays: !cur.oddDays };
+                                  })
+                                }
+                              >
+                                Odd Days
+                              </button>
+                              <button
+                                type="button"
+                                className={`toolbar-segmented-btn ${ds.evenDays ? "is-active" : ""}`}
+                                aria-pressed={ds.evenDays}
+                                title="Shade even-numbered days of the month (2, 4, 6...)"
+                                onClick={() =>
+                                  viewport.setDayShading((prev) => {
+                                    const cur = normalizeDayShadingConfig(prev);
+                                    return { ...cur, enabled: true, evenDays: !cur.evenDays };
+                                  })
+                                }
+                              >
+                                Even Days
+                              </button>
+                              <button
+                                type="button"
+                                className={`toolbar-segmented-btn ${ds.monthEnds ? "is-active" : ""}`}
+                                aria-pressed={ds.monthEnds}
+                                title="Shade the last day of every month (28/29 Feb, 30, 31)"
+                                onClick={() =>
+                                  viewport.setDayShading((prev) => {
+                                    const cur = normalizeDayShadingConfig(prev);
+                                    return { ...cur, enabled: true, monthEnds: !cur.monthEnds };
+                                  })
+                                }
+                              >
+                                Month Ends
+                              </button>
+                            </div>
+
+                            <div className="toolbar-weekday-strip" role="group" aria-label="Custom shaded weekdays">
+                              {WEEKDAY_OPTIONS.map((opt) => {
+                                const active = ds.weekdays.includes(opt.dow);
+                                return (
+                                  <button
+                                    key={opt.dow}
+                                    type="button"
+                                    className={`toolbar-weekday-pill ${active ? "is-active" : ""}`}
+                                    aria-pressed={active}
+                                    aria-label={`Shade ${opt.name}`}
+                                    title={opt.name}
+                                    onClick={() => viewport.setDayShading((prev) => toggleWeekdayInConfig(prev, opt.dow))}
+                                  >
+                                    {opt.letter}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+
+                        <p className="toolbar-autocolor-caption">{describeDayShading(ds)}</p>
+                      </div>
+                    </>
+                  );
+                })()}
+
                 {activeView === "gantt" && (
                   <>
                     <div className="toolbar-popover-divider" />
@@ -1120,6 +1271,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                           <button
                             type="button"
                             className="toolbar-nudge-btn"
+                            aria-label="Decrease day width"
                             onClick={() =>
                               viewport.setCurrentDayWidth(
                                 Math.max(DAY_WIDTH_MIN, Math.round(((viewport.currentDayWidth || 26) / 1.25) * 10) / 10)
@@ -1142,6 +1294,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                           <button
                             type="button"
                             className="toolbar-nudge-btn"
+                            aria-label="Increase day width"
                             onClick={() =>
                               viewport.setCurrentDayWidth(
                                 Math.min(DAY_WIDTH_MAX, Math.round(((viewport.currentDayWidth || 26) * 1.25) * 10) / 10)
@@ -1161,6 +1314,18 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       <div className="toolbar-setting-row">
                         <span className="toolbar-setting-label">Row Height</span>
                         <div className="toolbar-slider-wrap">
+                          <button
+                            type="button"
+                            className="toolbar-nudge-btn"
+                            aria-label="Decrease row height"
+                            disabled={viewport.rowHeightMode === "fit" || viewport.rowHeight <= MIN_ROW_HEIGHT}
+                            onClick={() =>
+                              viewport.setRowHeight(Math.max(MIN_ROW_HEIGHT, viewport.rowHeight - 2))
+                            }
+                            title="Decrease row height (-2px)"
+                          >
+                            −
+                          </button>
                           <input
                             type="range"
                             className="toolbar-range-slider"
@@ -1172,6 +1337,18 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                             onChange={(e) => viewport.setRowHeight(parseInt(e.target.value, 10))}
                             aria-label="Task row height pixels"
                           />
+                          <button
+                            type="button"
+                            className="toolbar-nudge-btn"
+                            aria-label="Increase row height"
+                            disabled={viewport.rowHeightMode === "fit" || viewport.rowHeight >= MAX_ROW_HEIGHT}
+                            onClick={() =>
+                              viewport.setRowHeight(Math.min(MAX_ROW_HEIGHT, viewport.rowHeight + 2))
+                            }
+                            title="Increase row height (+2px)"
+                          >
+                            +
+                          </button>
                           <span className="toolbar-slider-readout">
                             {viewport.rowHeightMode === "fit" ? "Fit" : `${viewport.rowHeight}px`}
                           </span>
@@ -1353,6 +1530,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     </div>
                   </>
                 )}
+                </div>
               </div>
               </ToolbarPanel>
             )}

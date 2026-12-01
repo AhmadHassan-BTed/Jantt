@@ -2822,15 +2822,17 @@ select option,
   top: calc(100% + 6px);
   right: 0;
   width: 320px;
+  max-height: var(--toolbar-popover-max-h, calc(100dvh - 180px));
   background: var(--jantt-surface-solid, #FFFFFF);
   border: 1px solid var(--jantt-border, #E2E8F0);
   border-radius: 12px;
   box-shadow: 0 12px 30px -4px rgba(0, 0, 0, 0.18), 0 6px 12px -4px rgba(0, 0, 0, 0.08);
   z-index: 1050;
-  padding: 14px;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
+  overflow: hidden;
   animation: filterPopoverSlideDown 0.15s ease-out;
 }
 
@@ -2843,7 +2845,34 @@ select option,
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--jantt-border, #E2E8F0);
-  padding-bottom: 10px;
+  padding: 12px 14px 10px;
+  flex-shrink: 0;
+}
+
+.toolbar-popover-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--jantt-border-strong, #94A3B8) transparent;
+}
+
+.toolbar-popover-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.toolbar-popover-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.toolbar-popover-body::-webkit-scrollbar-thumb {
+  background: var(--jantt-border-strong, rgba(148, 163, 184, 0.55));
+  border-radius: 999px;
 }
 
 .toolbar-popover-title {
@@ -2981,9 +3010,76 @@ select option,
   color: var(--jantt-text-muted, #64748B);
 }
 
+.toolbar-dayshading-rules {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  background: var(--jantt-surface, #F1F5F9);
+  border: 1px solid var(--jantt-border, #E2E8F0);
+  border-radius: 8px;
+}
+
+.toolbar-dayshading-rules .toolbar-segmented-btn {
+  border: 1px solid transparent;
+}
+
+.toolbar-dayshading-rules .toolbar-segmented-btn.is-active {
+  background: color-mix(in srgb, var(--jantt-accent, #0284C7) 14%, var(--jantt-surface-solid, #FFFFFF));
+  border-color: color-mix(in srgb, var(--jantt-accent, #0284C7) 42%, transparent);
+  color: var(--jantt-accent, #0284C7);
+  box-shadow: none;
+}
+
+.jantt-theme-dark .toolbar-dayshading-rules .toolbar-segmented-btn.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #FFFFFF;
+}
+
+.toolbar-weekday-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.toolbar-weekday-pill {
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--jantt-border, #E2E8F0);
+  background: var(--jantt-surface, #F8FAFC);
+  color: var(--jantt-text-muted, #64748B);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.toolbar-weekday-pill:hover {
+  color: var(--jantt-text, #0F172A);
+  border-color: var(--jantt-border-strong, #94A3B8);
+}
+
+.toolbar-weekday-pill.is-active {
+  background: var(--jantt-accent, #0284C7);
+  border-color: var(--jantt-accent, #0284C7);
+  color: var(--jantt-accent-contrast, #FFFFFF);
+}
+
+.jantt-theme-dark .toolbar-weekday-pill.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #FFFFFF;
+}
+
 .toolbar-popover-footer {
   border-top: 1px solid var(--jantt-border, #E2E8F0);
-  padding-top: 8px;
+  padding: 10px 14px;
+  flex-shrink: 0;
   display: flex;
   justify-content: flex-end;
 }
@@ -3090,6 +3186,7 @@ select option,
 .toolbar-nudge-btn {
   width: 22px;
   height: 22px;
+  flex-shrink: 0;
   padding: 0;
   border: 1px solid var(--jantt-border, #E2E8F0);
   background: var(--jantt-surface, #F8FAFC);
@@ -3109,8 +3206,15 @@ select option,
   border-color: var(--jantt-accent, #0284C7);
 }
 
+.toolbar-nudge-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 .toolbar-range-slider {
   flex: 1 1 90px;
+  min-width: 0;
   max-width: 110px;
   height: 4px;
   border-radius: 2px;
@@ -3120,13 +3224,20 @@ select option,
   accent-color: var(--jantt-accent, #0284C7);
 }
 
+.toolbar-range-slider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .toolbar-slider-readout {
   font-size: 11px;
   font-weight: 700;
   color: var(--jantt-text-muted, #64748B);
   font-family: var(--jantt-font-mono, monospace);
-  min-width: 38px;
+  min-width: 48px;
+  flex-shrink: 0;
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .toolbar-switch-row {
@@ -10542,9 +10653,12 @@ html[data-keyboard-open="true"] .jantt-copilot-drawer.is-mobile-sheet {
 .jantt-copilot-backdrop.is-visible { opacity: var(--sheet-opacity, 1); }
 .toolbar-sheet-content { overflow: auto; overscroll-behavior: contain; }
 .toolbar-sheet-content .toolbar-popover-card {
-  display: block; position: static; width: 100%; min-width: 0; max-width: none; max-height: none;
+  display: block; position: static; width: 100%; min-width: 0; max-width: none; max-height: none; overflow: visible;
   box-shadow: none; border: 0; padding: 0 12px 12px; animation: none; background: transparent;
 }
+.toolbar-sheet-content .toolbar-popover-header { padding: 8px 0 10px; }
+.toolbar-sheet-content .toolbar-popover-body { overflow: visible; padding: 10px 0 0; }
+.toolbar-sheet-content .toolbar-popover-footer { padding: 10px 0 0; }
 .toolbar-sheet-content button, .toolbar-sheet-content select { min-height: 40px; }
 .copilot-suggestions { display: flex; gap: 7px; overflow: auto; padding: 3px 1px 8px; }
 .copilot-suggestions button { flex: none; max-width: 100%; text-align: left; padding: 6px 10px; border-radius: 8px;
