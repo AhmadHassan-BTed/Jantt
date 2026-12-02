@@ -10,7 +10,8 @@ import {
   resolveTaskAssignee,
   validate,
   reconcileTaskStatusAndProgress,
-  syncTaskProgressAndStatus
+  syncTaskProgressAndStatus,
+  compareWbsHierarchy
 } from "@jantt/core";
 import type {
   DateFilterMode,
@@ -112,7 +113,7 @@ export function useTaskActions({
     return [...tasks].sort((a, b) => {
       let va: any, vb: any;
       switch (column) {
-        case "wbs": va = a.wbs || ""; vb = b.wbs || ""; break;
+        case "wbs": return compareWbsHierarchy(a, b) * dir;
         case "name": va = (a.label || a.name || a.id).toLowerCase(); vb = (b.label || b.name || b.id).toLowerCase(); break;
         case "category": va = a.category; vb = b.category; break;
         case "assignee": {
@@ -158,7 +159,11 @@ export function useTaskActions({
               break;
             case "start": va = a.start; vb = b.start; break;
             case "end": va = a.end; vb = b.end; break;
-            case "wbs": va = a.wbs || "zzz"; vb = b.wbs || "zzz"; break;
+            case "wbs": {
+              const cmp = compareWbsHierarchy(a, b) * dir;
+              if (cmp !== 0) return cmp;
+              continue;
+            }
             case "assignee": {
               const aInfo = resolveTaskAssignee(a, effectivePeople, teams);
               const bInfo = resolveTaskAssignee(b, effectivePeople, teams);

@@ -134,6 +134,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
       baseBar.style.top = `${item.baselineLayout.y}px`;
       baseBar.style.width = `${item.baselineLayout.width}px`;
       baseBar.style.height = `${item.baselineLayout.height}px`;
+      baseBar.setAttribute("data-baseline-task-id", item.task.id);
       baseBar.title = `Baseline: ${item.task.baseline?.start} to ${item.task.baseline?.end}`;
       container.appendChild(baseBar);
       baseline = baseBar;

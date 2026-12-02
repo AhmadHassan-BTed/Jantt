@@ -429,4 +429,40 @@ describe("CanvasTimelineRenderer", () => {
     renderer.render(onCtx, viewport);
     expect(onCtx.filled.filter((c: string) => c === shadedColor).length).toBeGreaterThan(0);
   });
+
+  it("dims non-matching task bars and connected dependency arrows when dimmedTaskIds is provided and restores globalAlpha", () => {
+    const depPlan: JanttData = {
+      tasks: [
+        { id: "t1", label: "Design", category: "dev", start: "2026-11-02", end: "2026-11-06" },
+        { id: "t2", label: "Build", category: "qa", start: "2026-11-09", end: "2026-11-12", dependsOn: "t1" }
+      ]
+    };
+    const renderer = new CanvasTimelineRenderer(depPlan, { rowHeight: 36, dayWidth: 40 });
+    const ctx = createMockContext();
+    const alphas: number[] = [];
+    let currentAlpha = 1;
+    Object.defineProperty(ctx, "globalAlpha", {
+      get: () => currentAlpha,
+      set: (v: number) => {
+        currentAlpha = v;
+        alphas.push(v);
+      }
+    });
+    const origSave = ctx.save;
+    const origRestore = ctx.restore;
+    const stack: number[] = [];
+    ctx.save = vi.fn(() => {
+      stack.push(currentAlpha);
+      origSave();
+    });
+    ctx.restore = vi.fn(() => {
+      if (stack.length > 0) currentAlpha = stack.pop()!;
+      origRestore();
+    });
+
+    renderer.render(ctx, { ...viewport, dimmedTaskIds: new Set(["t2"]) });
+    expect(alphas).toContain(0.24);
+    expect(alphas).toContain(0.22);
+    expect(currentAlpha).toBe(1);
+  });
 });

@@ -2,11 +2,20 @@
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { normalizeDayShadingConfig, type DayShadingConfig } from "@jantt/core";
+import { normalizeDayShadingConfig, normalizeTaskSort, type DayShadingConfig, type TaskSortConfig } from "@jantt/core";
 import { ViewToolbar, type ViewportWithAutoColor } from "./ViewToolbar";
 
-function Harness({ initialDayShading }: { initialDayShading?: DayShadingConfig }) {
+function Harness({
+  initialDayShading,
+  initialTaskSort = null,
+  onApplyTaskSortOrder
+}: {
+  initialDayShading?: DayShadingConfig;
+  initialTaskSort?: TaskSortConfig | null;
+  onApplyTaskSortOrder?: () => void;
+}) {
   const [dayShading, setDayShadingState] = useState(() => normalizeDayShadingConfig(initialDayShading));
+  const [taskSort, setTaskSortState] = useState<TaskSortConfig | null>(() => normalizeTaskSort(initialTaskSort));
   const [rowHeight, setRowHeight] = useState(46);
   const viewport = {
     selectedThemeId: "swiss-light",
@@ -35,6 +44,9 @@ function Harness({ initialDayShading }: { initialDayShading?: DayShadingConfig }
     dayShading,
     setDayShading: (next: DayShadingConfig | ((prev: typeof dayShading) => DayShadingConfig)) =>
       setDayShadingState((prev) => normalizeDayShadingConfig(typeof next === "function" ? next(prev) : next)),
+    taskSort,
+    setTaskSort: (next: TaskSortConfig | null | ((prev: TaskSortConfig | null) => TaskSortConfig | null)) =>
+      setTaskSortState((prev) => normalizeTaskSort(typeof next === "function" ? next(prev) : next)),
     activeView: "gantt",
     setActiveView: vi.fn()
   } as unknown as ViewportWithAutoColor;
@@ -43,6 +55,7 @@ function Harness({ initialDayShading }: { initialDayShading?: DayShadingConfig }
     <ViewToolbar
       activeView="gantt"
       taskCount={3}
+      onApplyTaskSortOrder={onApplyTaskSortOrder}
       dateFilter={{
         dateFilterMode: "all",
         setDateFilterMode: vi.fn(),
@@ -150,5 +163,78 @@ describe("ViewToolbar Chart Settings popover", () => {
     expect(body!.textContent).toContain("48px");
     act(() => decRh!.click());
     expect(body!.textContent).toContain("46px");
+  });
+
+  it("renders active row sort chip with Apply order and clear actions", () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const onApply = vi.fn();
+
+    act(() => {
+      root!.render(
+        <Harness
+          initialTaskSort={{ column: "wbs", direction: "asc" }}
+          onApplyTaskSortOrder={onApply}
+        />
+      );
+    });
+
+    expect(host.textContent).toContain("Sorted: # Hierarchy ▲");
+    const applyBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Apply order")!;
+    expect(applyBtn).toBeTruthy();
+    act(() => applyBtn.click());
+    expect(onApply).toHaveBeenCalledTimes(1);
+
+    const clearBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Clear row sort"]')!;
+    act(() => clearBtn.click());
+    expect(host.textContent).not.toContain("Sorted: # Hierarchy ▲");
+  });
+
+  it("does not render a duplicate calendar date chip when only assignee or completed filter is active", () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    act(() => {
+      root!.render(
+        <ViewToolbar
+          activeView="gantt"
+          taskCount={3}
+          dateFilter={{
+            dateFilterMode: "all",
+            setDateFilterMode: vi.fn(),
+            dateFilterValue: "",
+            setDateFilterValue: vi.fn(),
+            dateFilterRangeStart: "",
+            setDateFilterRangeStart: vi.fn(),
+            dateFilterRangeEnd: "",
+            setDateFilterRangeEnd: vi.fn(),
+            dateFilterBehavior: "dim",
+            setDateFilterBehavior: vi.fn(),
+            completedFilterMode: "filter",
+            setCompletedFilterMode: vi.fn(),
+            dateFilterActiveDate: null,
+            matchingTasksCount: 2,
+            // Matches useDateFilter returning a summary when completedFilterMode !== "show"
+            dateFilterActiveSummary: { label: "Hide Completed", countText: "2 of 3 tasks active" },
+            isTaskMatchingDateFilter: () => true,
+            summaryKpiTasks: []
+          } as any}
+          people={{
+            effectivePeople: [{ id: "alice", name: "Alice", initials: "AL", color: "#0EA5E9" }],
+            teams: [],
+            selectedPersonFilter: "alice",
+            setSelectedPersonFilter: vi.fn()
+          } as any}
+        />
+      );
+    });
+
+    // No spurious "Clear date filter" chip when dateFilterMode === "all"
+    expect(host.querySelector('button[aria-label="Clear date filter"]')).toBeNull();
+    // Person + Completed = 2 active filters (not inflated to 3)
+    const badge = host.querySelector(".toolbar-badge-count");
+    expect(badge?.textContent).toBe("2");
   });
 });

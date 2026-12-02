@@ -30,6 +30,7 @@ import {
   diffDays,
   getTodayISODate,
   isValidISODate,
+  normalizeSelectedCategories,
   sanitizeCssColor
 } from "@jantt/core";
 import type { SummarySortConfig, CompletedFilterMode, EffectivePerson } from "../../types";
@@ -56,7 +57,7 @@ interface BudgetKpiViewProps {
   effectivePeople: EffectivePerson[];
   teams: Team[];
   selectedPersonFilter?: string;
-  selectedCategoryFilter?: string;
+  selectedCategoryFilter?: string | readonly string[];
   dateFilterBehavior?: "dim" | "hide";
   completedFilterMode?: CompletedFilterMode;
   /**
@@ -756,7 +757,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
               const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
               const isDateMatch = isTaskMatchingDateFilter(t);
               const isPersonFiltering = selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
-              const isCategoryFiltering = Boolean(selectedCategoryFilter && selectedCategoryFilter !== "all");
+              const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
               const isFilterDimmed =
                 dateFilterBehavior === "dim" &&
                 ((!isDateMatch) || (isPersonFiltering && !isPersonMatch) || (isCategoryFiltering && !isCategoryMatch));

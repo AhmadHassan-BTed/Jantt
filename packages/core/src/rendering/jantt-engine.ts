@@ -6,6 +6,8 @@ import {
   JanttOptions,
   Task,
   TaskLayout,
+  TaskSortColumn,
+  TaskSortConfig,
   TimeScale,
   TimeFormat,
   LinkRoutingStyle,
@@ -21,10 +23,19 @@ import {
   normalizeAutoColorConfig
 } from "../auto-color";
 import { normalizeDayShadingConfig } from "../day-shading";
-import { escapeHtml, clampDayWidth, isTaskDone, sanitizeCssColor } from "../utils";
+import { normalizeTaskSort, sortTasks, taskSortKey, toggleTaskSort } from "../task-sort";
+import {
+  escapeHtml,
+  clampDayWidth,
+  isTaskDone,
+  normalizeSelectedCategories,
+  sanitizeCssColor,
+  selectedCategoriesKey,
+  UNCATEGORIZED_CATEGORY_KEY
+} from "../utils";
 import { layout, buildSubTicks, getSubDayTickStepMinutes, computeChartBounds, computeDependencyPath, getScaleFromDayWidth, SCALE_DAY_WIDTHS } from "../layout";
 import { InteractionController } from "../controller";
-import { ensureCategoryInMap } from "../field-options";
+import { collectPlanCategories, ensureCategoryInMap } from "../field-options";
 import { createTaskSidebar } from "../sidebar";
 import { resolveSchedule, calculateCriticalPath } from "../resolver";
 import { diffDays, getTodayISODate, getTodayProgressFraction } from "../date-math";
@@ -57,6 +68,10 @@ export interface JanttInstance {
   getData: () => JanttData;
   filterByDate: (dateStr: string | null) => void;
   getSelectedDate: () => string | null;
+  filterByCategories: (categories: string[] | null) => void;
+  getSelectedCategories: () => string[];
+  setTaskSort: (sort: TaskSortConfig | null) => void;
+  getTaskSort: () => TaskSortConfig | null;
   setDayWidth: (dayWidth: number, anchorClientX?: number) => void;
   getDayWidth: () => number;
   scrollToToday: () => void;
@@ -65,7 +80,7 @@ export interface JanttInstance {
 }
 
 /** Elements whose keyboard focus survives a re-render (matched by their identifying attribute). */
-const FOCUS_RESTORE_ATTRS = ["data-task-id", "data-row-id", "data-date", "data-jantt-splitter"] as const;
+const FOCUS_RESTORE_ATTRS = ["data-task-id", "data-row-id", "data-date", "data-jantt-splitter", "data-sort-col"] as const;
 
 /** Canvas descendants that own their pointer gestures (the canvas pan/marquee must not start). */
 const CANVAS_OWN_GESTURE_SELECTOR =
@@ -178,6 +193,12 @@ export class JanttRendererEngine {
     const initialFilterQuery = this.currentOptions.searchQuery || "";
     const initialSelectedDate: string | null =
       this.currentOptions.selectedDate ?? this.currentOptions.viewport?.selectedDate ?? null;
+    const initialSelectedCategories: string[] = normalizeSelectedCategories(
+      this.currentOptions.selectedCategories ?? this.currentOptions.viewport?.selectedCategories
+    );
+    const initialTaskSort: TaskSortConfig | null = normalizeTaskSort(
+      this.currentOptions.taskSort ?? this.currentOptions.viewport?.taskSort
+    );
 
     this.state = {
       currentScale: getScaleFromDayWidth(initialDayWidth),
@@ -193,6 +214,8 @@ export class JanttRendererEngine {
       labelWidth: initialLabelWidth,
       filterQuery: initialFilterQuery,
       selectedDateFilter: initialSelectedDate,
+      selectedCategories: initialSelectedCategories,
+      taskSort: initialTaskSort,
       renderedDayWidth: initialDayWidth,
       renderedStartDate: "",
       dragAnchorLeftmostDays: null,
@@ -606,7 +629,24 @@ export class JanttRendererEngine {
     next.focus({ preventScroll: true });
   }
 
+  private getPlanCategorySummary() {
+    const liveTasks = (this.currentData.tasks || []).filter((t) => t && !t._deleted);
+    const counts = new Map<string, number>();
+    let uncategorizedCount = 0;
+    for (const task of liveTasks) {
+      const key = typeof task.category === "string" ? task.category.trim() : "";
+      if (!key) uncategorizedCount += 1;
+      else counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const options = collectPlanCategories(this.currentData.categories, liveTasks).map((opt) => ({
+      ...opt,
+      count: counts.get(opt.key) || 0
+    }));
+    return { categoryOptions: options, uncategorizedCount };
+  }
+
   private buildToolbarProps(taskCount: number, criticalCount: number, rowHeight: number): ToolbarProps {
+    const { categoryOptions, uncategorizedCount } = this.getPlanCategorySummary();
     return {
       meta: this.currentData.meta,
       taskCount,
@@ -624,6 +664,14 @@ export class JanttRendererEngine {
       autoCascade: this.isAutoCascade(),
       readOnly: this.currentOptions.readOnly,
       dayWidth: this.state.currentDayWidth,
+      categoryOptions,
+      uncategorizedCount,
+      selectedCategories: this.state.selectedCategories,
+      onCategoryFilterChange: (nextCategories: string[]) => {
+        this.state.selectedCategories = normalizeSelectedCategories(nextCategories);
+        this.render();
+        this.broadcastViewport();
+      },
       isSettingsOpen: this.isSettingsOpen,
       onSettingsOpenChange: (open: boolean) => {
         this.isSettingsOpen = open;
@@ -752,32 +800,82 @@ export class JanttRendererEngine {
 
     const visible = context.legend.slice(0, 8);
     const hiddenCount = context.legend.length - visible.length;
+    const isCategoryLens = context.config.strategy === "category";
+    const planCatSummary = isCategoryLens ? this.getPlanCategorySummary() : null;
+    const realCatKeys = new Set(planCatSummary?.categoryOptions.map((c) => c.key) || []);
+    const selectedSet = new Set(this.state.selectedCategories);
+    const hasCategorySelection = isCategoryLens && selectedSet.size > 0;
+    const resolveLegendCategoryKey = (entryId: string): string | null => {
+      if (!isCategoryLens || !entryId.startsWith("cat:")) return null;
+      const rawKey = entryId.slice(4);
+      if (rawKey === "general" && !realCatKeys.has("general") && (planCatSummary?.uncategorizedCount || 0) > 0) {
+        return UNCATEGORIZED_CATEGORY_KEY;
+      }
+      return rawKey;
+    };
+
     legend.innerHTML = `
       <div class="jantt-autocolor-legend-title">
         <span>${escapeHtml(meta?.shortLabel || context.config.strategy)}:</span>
       </div>
       <div class="jantt-autocolor-legend-items">
         ${visible
-          .map(
-            (entry, idx) => `
+          .map((entry, idx) => {
+            const catKey = resolveLegendCategoryKey(entry.id);
+            if (catKey) {
+              const isSelected = selectedSet.has(catKey);
+              const isDimmed = hasCategorySelection && !isSelected;
+              const title = isSelected
+                ? `${entry.label} (${entry.count}) — active category filter (click to remove)`
+                : `Filter by ${entry.label} (${entry.count})`;
+              return `
+          <button type="button" class="jantt-autocolor-legend-item is-clickable${isSelected ? " is-filtered" : ""}${isDimmed ? " is-filtered-out" : ""}" data-legend-idx="${idx}" data-legend-cat="${escapeHtml(catKey)}" aria-pressed="${isSelected}" title="${escapeHtml(title)}">
+            <span class="jantt-autocolor-legend-dot"></span>
+            <span class="jantt-autocolor-legend-label">${escapeHtml(entry.label)}</span>
+            <span class="jantt-autocolor-legend-count">${entry.count}</span>
+          </button>`;
+            }
+            return `
           <span class="jantt-autocolor-legend-item" data-legend-idx="${idx}" title="${escapeHtml(entry.label)} (${entry.count})">
             <span class="jantt-autocolor-legend-dot"></span>
             <span class="jantt-autocolor-legend-label">${escapeHtml(entry.label)}</span>
             <span class="jantt-autocolor-legend-count">${entry.count}</span>
-          </span>`
-          )
+          </span>`;
+          })
           .join("")}
         ${hiddenCount > 0 ? `<span class="jantt-autocolor-legend-more">+${hiddenCount} more</span>` : ""}
       </div>
       <div class="jantt-autocolor-legend-actions">
+        ${hasCategorySelection ? `<button type="button" class="jantt-autocolor-legend-clear" title="Show all categories">Show all</button>` : ""}
         <button type="button" class="jantt-autocolor-legend-off" title="Switch back to saved custom/category colors (preserves custom colors)">Turn off</button>
         <button type="button" class="jantt-autocolor-legend-dismiss" aria-label="Hide color key" title="Hide color key">&times;</button>
       </div>
     `;
 
     visible.forEach((entry, idx) => {
-      const dot = legend.querySelector<HTMLElement>(`[data-legend-idx="${idx}"] .jantt-autocolor-legend-dot`);
+      const itemEl = legend.querySelector<HTMLElement>(`[data-legend-idx="${idx}"]`);
+      const dot = itemEl?.querySelector<HTMLElement>(".jantt-autocolor-legend-dot");
       if (dot) dot.style.background = sanitizeCssColor(entry.color, "#38BDF8");
+      const catKey = itemEl?.getAttribute("data-legend-cat");
+      if (catKey && itemEl instanceof HTMLButtonElement) {
+        itemEl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const current = this.state.selectedCategories;
+          const next = current.includes(catKey)
+            ? current.filter((k) => k !== catKey)
+            : [...current, catKey];
+          this.state.selectedCategories = normalizeSelectedCategories(next);
+          this.render();
+          this.broadcastViewport();
+        });
+      }
+    });
+
+    legend.querySelector<HTMLButtonElement>(".jantt-autocolor-legend-clear")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.state.selectedCategories = [];
+      this.render();
+      this.broadcastViewport();
     });
 
     legend.querySelector<HTMLButtonElement>(".jantt-autocolor-legend-off")?.addEventListener("click", (e) => {
@@ -981,13 +1079,15 @@ export class JanttRendererEngine {
     const criticalCount = masterCriticalResult.criticalTaskIds.size;
     this.root.classList.toggle("jantt-show-critical", this.state.showCritical);
 
-    // 2. Filter tasks for display
-    const displayTasks = ViewportCoordinator.filterDisplayTasks(
+    // 2. Filter and sort tasks for display (non-destructive view order)
+    const filteredTasks = ViewportCoordinator.filterDisplayTasks(
       this.currentData.tasks,
       this.state.filterQuery,
       this.state.selectedDateFilter,
-      this.currentOptions
+      this.currentOptions,
+      this.state.selectedCategories
     );
+    const displayTasks = sortTasks(filteredTasks, this.state.taskSort);
 
     // 3. Toolbar is mounted first so fit sizing measures its real (possibly wrapped) height
     let toolbar: HTMLElement | null = null;
@@ -1105,7 +1205,8 @@ export class JanttRendererEngine {
     }
 
     const labelSignature = [this.currentData.tasks, displayTasks.length, this.state.filterQuery,
-      this.state.selectedDateFilter, this.state.labelWidth, header.totalHeight, viewport.rowHeight,
+      this.state.selectedDateFilter, selectedCategoriesKey(this.state.selectedCategories),
+      taskSortKey(this.state.taskSort), this.state.labelWidth, header.totalHeight, viewport.rowHeight,
       this.state.showCritical, this.currentOptions.hideLabelColumn, this.currentOptions.readOnly,
       this.currentData.people, this.currentData.teams, this.state.timeFormat, this.currentData.categories,
       masterCriticalResult, this.currentOptions.theme, this.currentOptions.themeClassName,
@@ -1165,6 +1266,12 @@ export class JanttRendererEngine {
             autoColorContext,
             people: this.currentData.people,
             teams: this.currentData.teams,
+            taskSort: this.state.taskSort,
+            onSortChange: (col: TaskSortColumn) => {
+              this.state.taskSort = toggleTaskSort(this.state.taskSort, col);
+              this.render();
+              this.broadcastViewport();
+            },
             onTaskClick: (task: Task) => {
               if (this.currentOptions.mobileDoubleTapToOpen) {
                 const now = Date.now();
@@ -1406,6 +1513,16 @@ export class JanttRendererEngine {
           } else if (newOpts.viewport?.selectedDate !== undefined) {
             this.state.selectedDateFilter = newOpts.viewport.selectedDate;
           }
+          if (newOpts.selectedCategories !== undefined) {
+            this.state.selectedCategories = normalizeSelectedCategories(newOpts.selectedCategories);
+          } else if (newOpts.viewport?.selectedCategories !== undefined) {
+            this.state.selectedCategories = normalizeSelectedCategories(newOpts.viewport.selectedCategories);
+          }
+          if (newOpts.taskSort !== undefined) {
+            this.state.taskSort = normalizeTaskSort(newOpts.taskSort);
+          } else if (newOpts.viewport && "taskSort" in newOpts.viewport && newOpts.viewport.taskSort !== undefined) {
+            this.state.taskSort = normalizeTaskSort(newOpts.viewport.taskSort);
+          }
           this.tooltip.updateTheme(this.resolveThemeVars(), this.currentOptions.themeClassName, this.state.timeFormat);
         } else if (!this.hasControlledAutoColor) {
           this.state.autoColor = normalizeAutoColorConfig(this.currentData.meta?.autoColor);
@@ -1421,6 +1538,20 @@ export class JanttRendererEngine {
         this.render();
       },
       getSelectedDate: () => this.state.selectedDateFilter,
+      filterByCategories: (categories: string[] | null) => {
+        if (this.destroyed) return;
+        this.state.selectedCategories = normalizeSelectedCategories(categories);
+        this.broadcastViewport();
+        this.render();
+      },
+      getSelectedCategories: () => [...this.state.selectedCategories],
+      setTaskSort: (sort: TaskSortConfig | null) => {
+        if (this.destroyed) return;
+        this.state.taskSort = normalizeTaskSort(sort);
+        this.broadcastViewport();
+        this.render();
+      },
+      getTaskSort: () => (this.state.taskSort ? { ...this.state.taskSort } : null),
       setDayWidth: (w: number, anchorClientX?: number) => {
         if (this.destroyed) return;
         if (anchorClientX === undefined) { this.handleDayWidthChange(w); return; }

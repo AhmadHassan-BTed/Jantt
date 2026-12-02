@@ -1,6 +1,6 @@
-import { Task, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, JanttData, JanttOptions, ViewportOptions, AutoColorConfig, NormalizedDayShadingConfig } from "../types";
+import { Task, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, JanttData, JanttOptions, ViewportOptions, AutoColorConfig, NormalizedDayShadingConfig, TaskSortConfig } from "../types";
 import { diffDays, isTaskOnDate } from "../date-math";
-import { buildViewportSnapshot, getTaskDisplayName } from "../utils";
+import { buildViewportSnapshot, getTaskDisplayName, isTaskMatchingCategories } from "../utils";
 import { ChartBounds, computeChartBounds, resolveHeaderHeight } from "../layout";
 import {
   TOOLBAR_HEIGHT,
@@ -23,6 +23,8 @@ export interface ViewportCoordinationState {
   labelWidth: number;
   filterQuery: string;
   selectedDateFilter: string | null;
+  selectedCategories: string[];
+  taskSort: TaskSortConfig | null;
   renderedDayWidth: number;
   renderedStartDate: string;
   /**
@@ -43,9 +45,14 @@ export class ViewportCoordinator {
     allTasks: Task[],
     filterQuery: string,
     selectedDateFilter: string | null,
-    options: JanttOptions
+    options: JanttOptions,
+    selectedCategories?: readonly string[]
   ): Task[] {
     let displayTasks = allTasks.some((t) => t._deleted) ? allTasks.filter((t) => !t._deleted) : allTasks;
+
+    if (selectedCategories && selectedCategories.length > 0) {
+      displayTasks = displayTasks.filter((t) => isTaskMatchingCategories(t, selectedCategories));
+    }
 
     if (filterQuery.trim()) {
       const q = filterQuery.toLowerCase();
@@ -179,6 +186,8 @@ export class ViewportCoordinator {
         autoCascade: isAutoCascade,
         autoColor: state.autoColor,
         selectedDate: state.selectedDateFilter,
+        selectedCategories: state.selectedCategories,
+        taskSort: state.taskSort,
         showDateFilterBadge: options.showDateFilterBadge ?? options.viewport?.showDateFilterBadge,
         filterTasksByDate: options.filterTasksByDate ?? options.viewport?.filterTasksByDate,
         labelWidth: state.labelWidth

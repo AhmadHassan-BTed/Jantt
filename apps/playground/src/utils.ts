@@ -9,7 +9,11 @@ import {
   type RowHeightMode,
   type DayShadingConfig,
   type NormalizedDayShadingConfig,
+  type TaskSortConfig,
   normalizeDayShadingConfig,
+  normalizeTaskSort,
+  isTaskMatchingCategories,
+  UNCATEGORIZED_CATEGORY_KEY,
   validate,
   themeManager,
   getTodayISODate,
@@ -779,6 +783,11 @@ export function loadInitialState(compact = false) {
     }
   } catch {}
 
+  let initialTaskSort: TaskSortConfig | null = null;
+  try {
+    initialTaskSort = normalizeTaskSort(storageService.getItem<TaskSortConfig | null>(STORAGE_KEYS.TASK_SORT));
+  } catch {}
+
   let initialView: ActiveView = "gantt";
   try {
     const savedView = storageService.getItem<any>(STORAGE_KEYS.VIEW);
@@ -932,6 +941,7 @@ export function loadInitialState(compact = false) {
     initialBaselines,
     initialAutoCascade,
     initialDayShading,
+    initialTaskSort,
     initialView,
     initialCollapsed,
     initialWidth,
@@ -1053,18 +1063,13 @@ export function getEffectivePeople(data: JanttData | null, registeredPeople: Per
   return result;
 }
 
-export const UNCATEGORIZED_CATEGORY_FILTER = "__uncategorized__";
+export const UNCATEGORIZED_CATEGORY_FILTER = UNCATEGORIZED_CATEGORY_KEY;
 
 export function isTaskMatchingCategoryFilter(
   task: Task,
-  selectedCategoryFilter?: string
+  selectedCategoryFilter?: string | readonly string[]
 ): boolean {
-  if (!selectedCategoryFilter || selectedCategoryFilter === "all") return true;
-  const raw = typeof task.category === "string" ? task.category.trim() : "";
-  if (selectedCategoryFilter === UNCATEGORIZED_CATEGORY_FILTER) {
-    return !raw;
-  }
-  return raw === selectedCategoryFilter;
+  return isTaskMatchingCategories(task, selectedCategoryFilter);
 }
 
 export function isTaskMatchingPersonFilter(

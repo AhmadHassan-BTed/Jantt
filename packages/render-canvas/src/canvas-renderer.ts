@@ -68,6 +68,8 @@ export interface CanvasRendererOptions {
 export interface ViewportState {
   /** The local or remote selections to outline in this frame. */
   highlightedTaskIds?: ReadonlySet<string>;
+  /** Tasks dimmed by active filters (category, date, person, completed) in Dim mode. */
+  dimmedTaskIds?: ReadonlySet<string>;
   scrollX: number;
   scrollY: number;
   /** Viewport size in CSS pixels. */
@@ -399,10 +401,10 @@ export class CanvasTimelineRenderer {
     this.drawGrid(ctx, vertWindow, horizWindow);
 
     // 5. Draw visible task bars and milestones
-    this.drawTaskBars(ctx, vertWindow, horizWindow, critical, viewport.highlightedTaskIds);
+    this.drawTaskBars(ctx, vertWindow, horizWindow, critical, viewport.highlightedTaskIds, viewport.dimmedTaskIds);
 
     // 6. Draw dependencies
-    this.drawDependencies(ctx, vertWindow, horizWindow, critical);
+    this.drawDependencies(ctx, vertWindow, horizWindow, critical, viewport.dimmedTaskIds);
 
     ctx.restore();
 
@@ -487,7 +489,8 @@ export class CanvasTimelineRenderer {
     vert: VerticalVirtualWindow,
     horiz: HorizontalVirtualWindow,
     critical: Set<string> | null,
-    highlighted?: ReadonlySet<string>
+    highlighted?: ReadonlySet<string>,
+    dimmed?: ReadonlySet<string>
   ) {
     const { rows, startDays, spanDays, milestones, rowHeight, dayWidth, colors } = this;
     const autoColorContext = this.getAutoColorContext();
@@ -509,6 +512,9 @@ export class CanvasTimelineRenderer {
       if (startDay + durationDays < horiz.startDayOffset || startDay > horiz.endDayOffset) {
         continue;
       }
+
+      const isDimmed = Boolean(dimmed && dimmed.has(t.id));
+      if (isDimmed) ctx.globalAlpha = 0.24;
 
       const barX = startDay * dayWidth;
       const barY = i * rowHeight + BAR_Y_OFFSET;
@@ -595,6 +601,7 @@ export class CanvasTimelineRenderer {
           ctx.fillText(label, barX + barW + 6, textY);
         }
       }
+      if (isDimmed) ctx.globalAlpha = 1;
     }
   }
 
@@ -612,11 +619,13 @@ export class CanvasTimelineRenderer {
     ctx: CanvasRenderingContext2D,
     vert: VerticalVirtualWindow,
     horiz: HorizontalVirtualWindow,
-    critical: Set<string> | null
+    critical: Set<string> | null,
+    dimmed?: ReadonlySet<string>
   ) {
-    const { edges, startDays, dayWidth, rowHeight, colors } = this;
+    const { edges, rows, startDays, dayWidth, rowHeight, colors } = this;
     if (edges.length === 0 || vert.endIndex <= vert.startIndex) return;
     const criticalEdges = critical !== null ? this.criticalEdges : null;
+    const hasDimmed = Boolean(dimmed && dimmed.size > 0);
 
     const firstRow = vert.startIndex;
     const lastRow = vert.endIndex - 1;
@@ -628,6 +637,8 @@ export class CanvasTimelineRenderer {
     // that pass through the viewport are drawn too.
     const normal: number[] = [];
     const criticalLinks: number[] = [];
+    const dimmedNormal: number[] = [];
+    const dimmedCritical: number[] = [];
     for (let k = 0; k < edges.length; k++) {
       const { pred, succ, type } = edges[k];
       if ((pred < succ ? succ : pred) < firstRow || (pred < succ ? pred : succ) > lastRow) continue;
@@ -635,7 +646,23 @@ export class CanvasTimelineRenderer {
       const fromX = this.anchorX(pred, type === "FS" || type === "FF", halfDiamond);
       const toX = this.anchorX(succ, type === "FF" || type === "SF", halfDiamond);
       if (Math.max(fromX, toX) + LINK_STUB < minX || Math.min(fromX, toX) - LINK_STUB > maxX) continue;
-      (criticalEdges !== null && criticalEdges[k] === 1 ? criticalLinks : normal).push(k);
+      const isCrit = criticalEdges !== null && criticalEdges[k] === 1;
+      const isEdgeDimmed =
+        hasDimmed &&
+        Boolean((rows[pred] && dimmed!.has(rows[pred].id)) || (rows[succ] && dimmed!.has(rows[succ].id)));
+      if (isEdgeDimmed) {
+        (isCrit ? dimmedCritical : dimmedNormal).push(k);
+      } else {
+        (isCrit ? criticalLinks : normal).push(k);
+      }
+    }
+
+    if (dimmedNormal.length > 0 || dimmedCritical.length > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      this.strokeLinks(ctx, dimmedNormal, colors.primary, halfDiamond);
+      this.strokeLinks(ctx, dimmedCritical, colors.critical, halfDiamond);
+      ctx.restore();
     }
 
     this.strokeLinks(ctx, normal, colors.primary, halfDiamond);

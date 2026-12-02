@@ -301,7 +301,7 @@ export function computeChartBounds(data: JanttData, viewportOptions: ViewportOpt
   };
 }
 
-const DEFAULT_VIEWPORT: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor" | "dayShading">> & {
+const DEFAULT_VIEWPORT: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "selectedCategories" | "taskSort" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor" | "dayShading">> & {
   dayShading: typeof DEFAULT_DAY_SHADING_CONFIG;
 } = {
   dayWidth: 32,
@@ -362,6 +362,8 @@ export function layout(
     endDate: viewportOptions.endDate || "",
     currentTime: viewportOptions.currentTime,
     selectedDate: viewportOptions.selectedDate,
+    selectedCategories: viewportOptions.selectedCategories,
+    taskSort: viewportOptions.taskSort,
     showDateFilterBadge: viewportOptions.showDateFilterBadge,
     filterTasksByDate: viewportOptions.filterTasksByDate,
     criticalResult: viewportOptions.criticalResult

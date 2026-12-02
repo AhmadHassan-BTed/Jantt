@@ -522,6 +522,38 @@
 }
 
 /* Search Bar */
+.jantt-category-select {
+  height: 28px;
+  max-width: 148px;
+  padding: 0 8px;
+  border-radius: 100px;
+  border: 1px solid var(--jantt-border);
+  background: var(--jantt-bg);
+  color: var(--jantt-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: var(--jantt-font-sans);
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.jantt-category-select:hover,
+.jantt-category-select:focus-visible {
+  border-color: var(--jantt-accent);
+}
+
+.jantt-category-select.is-active {
+  border-color: var(--jantt-accent);
+  background: color-mix(in srgb, var(--jantt-accent) 12%, var(--jantt-bg));
+  color: var(--jantt-accent);
+}
+
+.jantt-category-select option {
+  background: var(--jantt-surface-solid);
+  color: var(--jantt-text);
+}
+
 .jantt-search-box {
   display: flex;
   align-items: center;
@@ -1065,11 +1097,11 @@
   flex-shrink: 0;
   border-bottom: 1px solid var(--jantt-border);
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) 42px 48px;
-  gap: 6px;
+  grid-template-columns: minmax(120px, 1fr) 56px 62px;
+  gap: 4px;
   align-items: center;
-  padding: 0 12px;
-  font-size: 11px;
+  padding: 0 10px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--jantt-text-muted);
   text-transform: uppercase;
@@ -1078,13 +1110,110 @@
   box-sizing: border-box;
 }
 
+.jantt-header-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.jantt-header-cell.is-center {
+  justify-content: center;
+}
+
+.jantt-header-sort-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 3px 4px;
+  margin: 0 -2px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.jantt-header-sort-btn:disabled {
+  cursor: default;
+}
+
+.jantt-header-sort-btn:not(:disabled):hover {
+  background: var(--jantt-surface-hover);
+  color: var(--jantt-text);
+}
+
+.jantt-header-sort-btn:focus-visible {
+  outline: 2px solid var(--jantt-accent);
+  outline-offset: 1px;
+  color: var(--jantt-text);
+}
+
+.jantt-header-sort-btn.is-sorted {
+  color: var(--jantt-accent);
+  background: color-mix(in srgb, var(--jantt-accent) 12%, transparent);
+}
+
+.jantt-header-sort-btn.is-sorted:not(:disabled):hover {
+  background: color-mix(in srgb, var(--jantt-accent) 18%, transparent);
+}
+
+.jantt-theme-dark .jantt-header-sort-btn.is-sorted {
+  background: color-mix(in srgb, var(--jantt-accent) 18%, transparent);
+}
+
+.jantt-theme-dark .jantt-header-sort-btn.is-sorted:not(:disabled):hover {
+  background: color-mix(in srgb, var(--jantt-accent) 26%, transparent);
+}
+
+.jantt-header-hash {
+  font-family: var(--jantt-font-mono);
+  font-weight: 800;
+  opacity: 0.72;
+  margin-right: 1px;
+  flex-shrink: 0;
+}
+
+.jantt-header-sort-btn.is-sorted .jantt-header-hash {
+  opacity: 1;
+}
+
+.jantt-header-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jantt-sort-icon {
+  flex-shrink: 0;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.jantt-sort-icon.is-idle {
+  opacity: 0.28;
+}
+
+.jantt-header-sort-btn:not(:disabled):hover .jantt-sort-icon.is-idle,
+.jantt-header-sort-btn:focus-visible .jantt-sort-icon.is-idle {
+  opacity: 0.8;
+}
+
+.jantt-header-sort-btn:disabled .jantt-sort-icon.is-idle {
+  display: none;
+}
+
 .jantt-label-row {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) 42px 48px;
-  gap: 6px;
+  grid-template-columns: minmax(120px, 1fr) 56px 62px;
+  gap: 4px;
   align-items: center;
-  padding: 0 12px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--jantt-border-subtle);
   cursor: pointer;
   transition: background 0.15s ease;
@@ -3910,13 +4039,19 @@ body.jantt-is-col-resizing * {
   /* Two columns (Task, Days) on phones: header and rows share one template so they stay aligned */
   .jantt-label-header,
   .jantt-label-row {
-    grid-template-columns: minmax(70px, 1fr) 30px;
-    gap: 4px;
+    grid-template-columns: minmax(70px, 1fr) 44px;
+    gap: 3px;
     padding: 0 6px;
   }
 
   .jantt-label-header {
     font-size: 9.5px;
+  }
+
+  .jantt-header-sort-btn {
+    padding: 3px 3px;
+    margin: 0 -2px;
+    gap: 2px;
   }
 
   .jantt-label-header > :nth-child(3),
@@ -4325,6 +4460,37 @@ body.jantt-is-col-resizing * {
   font-weight: 500;
 }
 
+.jantt-autocolor-legend-item.is-clickable {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 2px 7px;
+  margin: -2px -4px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.jantt-autocolor-legend-item.is-clickable:hover {
+  background: var(--jantt-surface-hover);
+  border-color: var(--jantt-border-strong);
+}
+
+.jantt-autocolor-legend-item.is-clickable.is-filtered {
+  background: color-mix(in srgb, var(--jantt-accent) 14%, transparent);
+  border-color: var(--jantt-accent);
+  font-weight: 600;
+}
+
+.jantt-autocolor-legend-item.is-clickable.is-filtered-out {
+  opacity: 0.48;
+}
+
+.jantt-autocolor-legend-item.is-clickable.is-filtered-out:hover {
+  opacity: 0.9;
+}
+
 .jantt-autocolor-legend-dot {
   width: 9px;
   height: 9px;
@@ -4352,7 +4518,8 @@ body.jantt-is-col-resizing * {
   margin-left: auto;
 }
 
-.jantt-autocolor-legend-off {
+.jantt-autocolor-legend-off,
+.jantt-autocolor-legend-clear {
   border: 1px solid var(--jantt-border-strong);
   background: var(--jantt-surface-solid, var(--jantt-bg));
   color: var(--jantt-text-muted);
@@ -4364,7 +4531,8 @@ body.jantt-is-col-resizing * {
   transition: color 0.14s ease, border-color 0.14s ease;
 }
 
-.jantt-autocolor-legend-off:hover {
+.jantt-autocolor-legend-off:hover,
+.jantt-autocolor-legend-clear:hover {
   color: var(--jantt-text);
   border-color: var(--jantt-accent);
 }

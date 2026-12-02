@@ -8,7 +8,11 @@ import {
   JanttInstance,
   normalizeAutoColorConfig,
   dayShadingEquals,
-  dayShadingKey
+  dayShadingKey,
+  selectedCategoriesEquals,
+  selectedCategoriesKey,
+  taskSortEquals,
+  taskSortKey
 } from "@jantt/core";
 
 export interface JanttProps {
@@ -86,7 +90,9 @@ const STATEFUL_VIEWPORT_KEYS: (keyof ViewportOptions)[] = [
   "dayShading",
   "autoCascade",
   "autoColor",
-  "selectedDate"
+  "selectedDate",
+  "selectedCategories",
+  "taskSort"
 ];
 
 /** Scalar viewport props that trigger an update when they change. */
@@ -120,7 +126,11 @@ function viewportUpdate(
   prev: ViewportOptions | undefined,
   next: ViewportOptions | undefined,
   engineDayWidth: number,
-  emittedDayWidths: Set<number>
+  emittedDayWidths: Set<number>,
+  engineTaskSort: ViewportOptions["taskSort"] | undefined,
+  emittedTaskSortKeys: Set<string>,
+  engineSelectedCategories: string[] | undefined,
+  emittedCategoryKeys: Set<string>
 ): ViewportOptions | null {
   const changed = new Set(
     WATCHED_VIEWPORT_KEYS.filter((key) =>
@@ -128,6 +138,10 @@ function viewportUpdate(
         ? !sameAutoColor(prev?.autoColor, next?.autoColor)
         : key === "dayShading"
         ? !dayShadingEquals(prev?.dayShading, next?.dayShading)
+        : key === "selectedCategories"
+        ? !selectedCategoriesEquals(prev?.selectedCategories, next?.selectedCategories)
+        : key === "taskSort"
+        ? !taskSortEquals(prev?.taskSort, next?.taskSort)
         : prev?.[key] !== next?.[key]
     )
   );
@@ -146,6 +160,26 @@ function viewportUpdate(
     // Clearing an explicit dayWidth (e.g. clicking the active scale preset) snaps back to that scale's width.
     changed.add("scale");
     emittedDayWidths.clear();
+  }
+  // Suppress engine-emitted echoes for column sort so rapid header clicks never double-render or revert.
+  if (changed.has("taskSort") && next && "taskSort" in next) {
+    const nextKey = taskSortKey(next.taskSort);
+    const engineKey = taskSortKey(engineTaskSort);
+    if (nextKey === engineKey || emittedTaskSortKeys.has(nextKey)) {
+      changed.delete("taskSort");
+      if (nextKey === engineKey) emittedTaskSortKeys.clear();
+      else emittedTaskSortKeys.delete(nextKey);
+    }
+  }
+  // Suppress engine-emitted echoes for category filter changes (e.g. standalone legend/toolbar clicks).
+  if (changed.has("selectedCategories") && next?.selectedCategories !== undefined) {
+    const nextKey = selectedCategoriesKey(next.selectedCategories);
+    const engineKey = selectedCategoriesKey(engineSelectedCategories);
+    if (nextKey === engineKey || emittedCategoryKeys.has(nextKey)) {
+      changed.delete("selectedCategories");
+      if (nextKey === engineKey) emittedCategoryKeys.clear();
+      else emittedCategoryKeys.delete(nextKey);
+    }
   }
   if (changed.size === 0) return null;
 
@@ -223,6 +257,10 @@ export const Jantt: React.FC<JanttProps> = ({
   const lastEmittedRef = useRef<JanttData | null>(null);
   /** Zoom widths recently emitted by the engine, so delayed React commits never snap the engine backwards. */
   const emittedDayWidthsRef = useRef<Set<number>>(new Set());
+  /** Sort states recently emitted by the engine, so delayed React echoes never revert rapid header clicks. */
+  const emittedTaskSortKeysRef = useRef<Set<string>>(new Set());
+  /** Category filter selections recently emitted by the engine, so echoes skip redundant re-renders. */
+  const emittedCategoryKeysRef = useRef<Set<string>>(new Set());
   const lastTodayTriggerRef = useRef(scrollToTodayTrigger);
   const initialScrollRef = useRef(initialScroll);
   const onSaveScrollRef = useRef(onSaveScroll);
@@ -330,6 +368,8 @@ export const Jantt: React.FC<JanttProps> = ({
     },
     onViewportChange: (vp: ViewportOptions) => {
       if (vp.dayWidth !== undefined) emittedDayWidthsRef.current.add(vp.dayWidth);
+      if ("taskSort" in vp && vp.taskSort !== undefined) emittedTaskSortKeysRef.current.add(taskSortKey(vp.taskSort));
+      if (vp.selectedCategories !== undefined) emittedCategoryKeysRef.current.add(selectedCategoriesKey(vp.selectedCategories));
       callbacksRef.current.onViewportChange?.(vp);
     },
     onTaskClick: onTaskClick ? (t: Task) => callbacksRef.current.onTaskClick?.(t) : undefined,
@@ -401,7 +441,11 @@ export const Jantt: React.FC<JanttProps> = ({
       prev.viewport,
       viewport,
       instance ? instance.getDayWidth() : NaN,
-      emittedDayWidthsRef.current
+      emittedDayWidthsRef.current,
+      instance ? instance.getTaskSort() : undefined,
+      emittedTaskSortKeysRef.current,
+      instance ? instance.getSelectedCategories() : undefined,
+      emittedCategoryKeysRef.current
     );
     const selectedDateChanged = selectedDate !== prev.selectedDate;
     const autoCascadeChanged = autoCascade !== prev.autoCascade;
@@ -440,6 +484,10 @@ export const Jantt: React.FC<JanttProps> = ({
             ? sameAutoColor(prev.viewport?.autoColor, viewport?.autoColor)
             : key === "dayShading"
             ? dayShadingEquals(prev.viewport?.dayShading, viewport?.dayShading)
+            : key === "selectedCategories"
+            ? selectedCategoriesEquals(prev.viewport?.selectedCategories, viewport?.selectedCategories)
+            : key === "taskSort"
+            ? taskSortEquals(prev.viewport?.taskSort, viewport?.taskSort)
             : prev.viewport?.[key] === viewport?.[key]
         )) {
         instance.setDayWidth(viewportChanges.dayWidth);
@@ -453,7 +501,13 @@ export const Jantt: React.FC<JanttProps> = ({
   }, [
     data,
     ...WATCHED_VIEWPORT_KEYS.map((key) =>
-      key === "dayShading" ? dayShadingKey(viewport?.dayShading) : viewport?.[key]
+      key === "dayShading"
+        ? dayShadingKey(viewport?.dayShading)
+        : key === "selectedCategories"
+        ? selectedCategoriesKey(viewport?.selectedCategories)
+        : key === "taskSort"
+        ? taskSortKey(viewport?.taskSort)
+        : viewport?.[key]
     ),
     selectedDate,
     autoCascade,

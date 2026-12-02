@@ -1,4 +1,4 @@
-import { Task, ViewportOptions, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, AutoColorConfig, DayShadingConfig } from "./types";
+import { Task, ViewportOptions, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, AutoColorConfig, DayShadingConfig, TaskSortConfig } from "./types";
 import { DAY_WIDTH_MIN, DAY_WIDTH_MAX, DEFAULT_GAP_DAYS, SCALE_DAY_WIDTHS } from "./constants";
 import { MINUTES_PER_DAY } from "./date-math";
 
@@ -121,6 +121,8 @@ export interface ViewportSnapshotState {
   autoCascade?: boolean;
   autoColor?: AutoColorConfig;
   selectedDate: string | null;
+  selectedCategories?: string[];
+  taskSort?: TaskSortConfig | null;
   showDateFilterBadge?: boolean;
   filterTasksByDate?: boolean;
   labelWidth?: number;
@@ -145,6 +147,8 @@ export function buildViewportSnapshot(state: ViewportSnapshotState): ViewportOpt
     autoCascade: state.autoCascade,
     ...(state.autoColor !== undefined ? { autoColor: state.autoColor } : {}),
     selectedDate: state.selectedDate,
+    ...(state.selectedCategories !== undefined ? { selectedCategories: state.selectedCategories } : {}),
+    ...(state.taskSort !== undefined ? { taskSort: state.taskSort } : {}),
     ...(state.showDateFilterBadge !== undefined ? { showDateFilterBadge: state.showDateFilterBadge } : {}),
     ...(state.filterTasksByDate !== undefined ? { filterTasksByDate: state.filterTasksByDate } : {}),
     ...(state.labelWidth !== undefined ? { labelWidth: state.labelWidth } : {}),
@@ -271,4 +275,55 @@ export function isTaskDone(task?: { status?: string; progress?: number | null } 
   if (task.status === "completed" || task.status === "done") return true;
   if (typeof task.progress === "number" && task.progress >= 1) return true;
   return false;
+}
+
+/** Sentinel category key matching tasks that have no assigned category. */
+export const UNCATEGORIZED_CATEGORY_KEY = "__uncategorized__";
+
+/** Deduplicates, trims, and stably sorts a list of selected category filter keys (empty = all). */
+export function normalizeSelectedCategories(input: unknown): string[] {
+  if (!input) return [];
+  if (typeof input === "string") {
+    const trimmed = input.trim();
+    return !trimmed || trimmed === "all" ? [] : [trimmed];
+  }
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of input) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (!trimmed || trimmed === "all" || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+export function selectedCategoriesEquals(
+  a: readonly string[] | null | undefined,
+  b: readonly string[] | null | undefined
+): boolean {
+  const na = normalizeSelectedCategories(a);
+  const nb = normalizeSelectedCategories(b);
+  if (na.length !== nb.length) return false;
+  const setA = new Set(na);
+  return nb.every((k) => setA.has(k));
+}
+
+export function selectedCategoriesKey(categories: readonly string[] | null | undefined): string {
+  const norm = normalizeSelectedCategories(categories);
+  return norm.length === 0 ? "all" : [...norm].sort().join("\0");
+}
+
+/** Returns true when `task` matches the active category filter (empty / "all" matches everything). */
+export function isTaskMatchingCategories(
+  task: Pick<Task, "category">,
+  selectedCategories: string | readonly string[] | null | undefined
+): boolean {
+  const keys = normalizeSelectedCategories(selectedCategories);
+  if (keys.length === 0) return true;
+  const raw = typeof task.category === "string" ? task.category.trim() : "";
+  if (!raw) return keys.includes(UNCATEGORIZED_CATEGORY_KEY);
+  return keys.includes(raw);
 }

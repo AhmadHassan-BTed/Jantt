@@ -25,6 +25,7 @@ import {
   type Team,
   WORKFLOW_STATUS_OPTIONS,
   normalizeTagsList,
+  normalizeSelectedCategories,
   resolveTaskAssignee,
   syncTaskProgressAndStatus,
   sanitizeCssColor,
@@ -176,7 +177,7 @@ interface KanbanViewProps {
   effectivePeople: EffectivePerson[];
   teams: Team[];
   selectedPersonFilter?: string;
-  selectedCategoryFilter?: string;
+  selectedCategoryFilter?: string | readonly string[];
   openTaskDetailSidebar: (task: Task) => void;
   selectedMobileTaskId?: string | null;
   timeFormat?: "12h" | "24h";
@@ -230,7 +231,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
-  const isCategoryFiltering = Boolean(selectedCategoryFilter && selectedCategoryFilter !== "all");
+  const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
   const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering;
 
   const isTaskMatchingPerson = (t: Task) =>

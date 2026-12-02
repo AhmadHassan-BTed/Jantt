@@ -35,6 +35,8 @@ export interface HistoryEntry {
   tasks: TaskChange[];
   root: ValueChange[];
   meta: ValueChange[];
+  /** Present when a commit reordered existing tasks (e.g. Apply order or JSON reorder). */
+  taskOrder?: { before: string[]; after: string[] };
   at: number;
 }
 
@@ -101,11 +103,21 @@ export function diffPlans(before: JanttData, after: JanttData, at = Date.now()):
     VOLATILE_META_FIELDS
   );
 
-  if (tasks.length === 0 && root.length === 0 && meta.length === 0) return null;
-  return { tasks, root, meta, at };
+  const commonBeforeOrder = beforeTasks.filter((t) => afterMap.has(t.id)).map((t) => t.id);
+  const commonAfterOrder = afterTasks.filter((t) => beforeIds.has(t.id)).map((t) => t.id);
+  const orderChanged =
+    commonBeforeOrder.length === commonAfterOrder.length &&
+    commonBeforeOrder.some((id, idx) => id !== commonAfterOrder[idx]);
+  const taskOrder = orderChanged
+    ? { before: beforeTasks.map((t) => t.id), after: afterTasks.map((t) => t.id) }
+    : undefined;
+
+  if (tasks.length === 0 && root.length === 0 && meta.length === 0 && !taskOrder) return null;
+  return { tasks, root, meta, ...(taskOrder ? { taskOrder } : {}), at };
 }
 
 function entrySignature(entry: HistoryEntry): string | null {
+  if (entry.taskOrder) return null;
   const parts: string[] = [];
   for (const change of entry.tasks) {
     // Additions and removals are always their own undo step
@@ -202,6 +214,36 @@ export function applyHistoryEntry(
       tasks[idx] = nextTask;
       // Reverting a soft delete (`_deleted`) revives the task: drop its tombstone as well
       if (currentTask._deleted && !nextTask._deleted) restored.push(change.id);
+    }
+  }
+
+  if (entry.taskOrder) {
+    const sourceOrder = direction === "undo" ? entry.taskOrder.after : entry.taskOrder.before;
+    const targetOrder = direction === "undo" ? entry.taskOrder.before : entry.taskOrder.after;
+    const sourceSet = new Set(sourceOrder);
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const currentCommon = tasks.filter((t) => sourceSet.has(t.id)).map((t) => t.id);
+    const expectedCommon = sourceOrder.filter((id) => byId.has(id));
+    const matchesExpectedOrder =
+      currentCommon.length === expectedCommon.length &&
+      currentCommon.every((id, idx) => id === expectedCommon[idx]);
+    if (matchesExpectedOrder) {
+      const seen = new Set<string>();
+      const reordered: Task[] = [];
+      for (const id of targetOrder) {
+        const task = byId.get(id);
+        if (task && !seen.has(id)) {
+          reordered.push(task);
+          seen.add(id);
+        }
+      }
+      for (const task of tasks) {
+        if (!seen.has(task.id)) reordered.push(task);
+      }
+      tasks.splice(0, tasks.length, ...reordered);
+      applied++;
+    } else {
+      skipped++;
     }
   }
 

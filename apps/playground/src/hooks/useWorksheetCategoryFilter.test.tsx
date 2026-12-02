@@ -199,5 +199,99 @@ describe("useWorksheetCategoryFilter (worksheet-scoped category dropdown)", () =
 
     expect(isTaskMatchingCategoryFilter(tasks[0], "all")).toBe(true);
     expect(isTaskMatchingCategoryFilter(tasks[0], "qa")).toBe(false);
+    expect(isTaskMatchingCategoryFilter(tasks[0], ["eng", "qa"])).toBe(true);
+    expect(isTaskMatchingCategoryFilter(tasks[2], ["eng", "qa"])).toBe(false);
+    expect(isTaskMatchingCategoryFilter(tasks[2], ["eng", UNCATEGORIZED_CATEGORY_FILTER])).toBe(true);
+  });
+
+  it("supports multi-select category filtering via quick toolbar Category popover and persists per worksheet", () => {
+    const plan: JanttData = {
+      categories: {
+        eng: { label: "Engineering", color: "#0EA5E9" },
+        design: { label: "Design", color: "#EC4899" },
+        qa: { label: "QA", color: "#10B981" }
+      },
+      tasks: [
+        { id: "t1", label: "API", category: "eng", start: "2026-09-01", end: "2026-09-02" },
+        { id: "t2", label: "Mock", category: "design", start: "2026-09-03", end: "2026-09-04" },
+        { id: "t3", label: "Test", category: "qa", start: "2026-09-05", end: "2026-09-06" }
+      ]
+    };
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    let latestFilter!: ReturnType<typeof useWorksheetCategoryFilter>;
+    const setDateFilterBehavior = vi.fn();
+
+    function Harness() {
+      latestFilter = useWorksheetCategoryFilter("sheet-multi", plan);
+      const mockDateFilter: any = {
+        dateFilterMode: "all",
+        setDateFilterMode: vi.fn(),
+        dateFilterRangeStart: "",
+        setDateFilterRangeStart: vi.fn(),
+        dateFilterRangeEnd: "",
+        setDateFilterRangeEnd: vi.fn(),
+        completedFilterMode: "show",
+        setCompletedFilterMode: vi.fn(),
+        dateFilterBehavior: "dim",
+        setDateFilterBehavior,
+        dateFilterActiveSummary: null
+      };
+      const mockPeople: any = {
+        selectedPersonFilter: "all",
+        setSelectedPersonFilter: vi.fn(),
+        effectivePeople: [],
+        teams: []
+      };
+      return (
+        <ViewToolbar
+          activeView="gantt"
+          taskCount={plan.tasks.length}
+          dateFilter={mockDateFilter}
+          people={mockPeople}
+          categoryFilter={latestFilter}
+          tasks={plan.tasks}
+        />
+      );
+    }
+
+    act(() => root.render(<Harness />));
+
+    const catTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Filter by category"]')!;
+    expect(catTrigger).not.toBeNull();
+    act(() => catTrigger.click());
+
+    const popover = container.querySelector<HTMLElement>(".toolbar-category-popover")!;
+    expect(popover).not.toBeNull();
+
+    const engRow = Array.from(popover.querySelectorAll<HTMLButtonElement>(".toolbar-category-row")).find((b) =>
+      b.textContent?.includes("Engineering")
+    )!;
+    const qaRow = Array.from(popover.querySelectorAll<HTMLButtonElement>(".toolbar-category-row")).find((b) =>
+      b.textContent?.includes("QA")
+    )!;
+
+    act(() => {
+      engRow.click();
+      qaRow.click();
+    });
+
+    expect(latestFilter.selectedCategories).toEqual(["eng", "qa"]);
+    expect(storageService.getItem(categoryFilterStorageKey("sheet-multi"))).toEqual(["eng", "qa"]);
+    expect(container.textContent).toContain("Category: Engineering");
+    expect(container.textContent).toContain("Category: QA");
+
+    // Flip non-matching behavior directly inside Category popover
+    const hideBtn = Array.from(popover.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Hide")!;
+    act(() => hideBtn.click());
+    expect(setDateFilterBehavior).toHaveBeenCalledWith("hide");
+
+    // Remove just Engineering via its chip
+    const removeEng = container.querySelector<HTMLButtonElement>('button[aria-label="Remove category filter: Engineering"]')!;
+    act(() => removeEng.click());
+    expect(latestFilter.selectedCategories).toEqual(["qa"]);
+
+    act(() => root.unmount());
   });
 });

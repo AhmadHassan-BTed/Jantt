@@ -23,11 +23,14 @@ import {
   type Task,
   type Team,
   normalizeTagsList,
+  normalizeSelectedCategories,
   resolveTaskAssignee,
   isTaskDone,
   filterDependsOn,
   sanitizeCssColor,
-  type TaskIdLookup
+  sortTasks,
+  type TaskIdLookup,
+  type TaskSortConfig
 } from "@jantt/core";
 import { STORAGE_KEYS } from "../../constants";
 import { storageService } from "../../services/storage";
@@ -42,6 +45,7 @@ interface TasksViewProps {
   selectedMobileTaskId?: string | null;
   timeFormat?: "12h" | "24h";
   autoColor?: AutoColorConfig;
+  taskSort?: TaskSortConfig | null;
   parsedData: JanttData;
   dateFilterMode: DateFilterMode;
   dateFilterBehavior: "dim" | "hide";
@@ -53,7 +57,7 @@ interface TasksViewProps {
   setTasksViewMode: (mode: "cards" | "todo") => void;
   selectedPersonFilter: string;
   setSelectedPersonFilter: (filter: string) => void;
-  selectedCategoryFilter?: string;
+  selectedCategoryFilter?: string | readonly string[];
   setSelectedCategoryFilter?: (filter: string) => void;
   teams: Team[];
   effectivePeople: EffectivePerson[];
@@ -90,6 +94,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   remotePresence,
   timeFormat = "12h",
   autoColor,
+  taskSort,
   parsedData,
   dateFilterMode,
   dateFilterBehavior,
@@ -114,7 +119,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   isViewer = false,
   onPromptFork
 }) => {
-  const page = usePhoneListPage(JSON.stringify([tasksViewMode, tasksSearchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, completedFilterMode]), isMobile);
+  const page = usePhoneListPage(JSON.stringify([tasksViewMode, tasksSearchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, completedFilterMode, taskSort]), isMobile);
   const [selecting, setSelecting] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [selection, setSelection] = React.useState<TaskSelection | null>(null);
@@ -136,19 +141,67 @@ export const TasksView: React.FC<TasksViewProps> = ({
     storageService.setItem(STORAGE_KEYS.TASKS_VIEW_STATE, { ...prev, showResourceLeveling });
   }, [showResourceLeveling]);
   const activeTasks = (parsedData.tasks || []).filter((t) => !t._deleted);
-  const matchingDateFilterTasks = activeTasks.filter(isTaskMatchingDateFilter);
   const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
 
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
-  const isCategoryFiltering = Boolean(selectedCategoryFilter && selectedCategoryFilter !== "all");
+  const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
   const hasActiveConstraint =
     dateFilterMode !== "all" ||
     completedFilterMode === "filter" ||
     isPersonFiltering ||
     isCategoryFiltering ||
     tasksSearchQuery.trim() !== "";
+
+  const normalizedSearchQuery = tasksSearchQuery.trim().toLowerCase();
+  const matchesSearch = (t: Task) =>
+    !normalizedSearchQuery ||
+    asLower(t.label || t.name || t.id).includes(normalizedSearchQuery) ||
+    asLower(t.id).includes(normalizedSearchQuery) ||
+    asLower(t.wbs).includes(normalizedSearchQuery) ||
+    asLower(t.category).includes(normalizedSearchQuery) ||
+    asLower(t.assignee).includes(normalizedSearchQuery) ||
+    (Array.isArray(t.tags) && t.tags.some((tag) => asLower(tag).includes(normalizedSearchQuery)));
+
+  const matchingFilteredTasks = activeTasks.filter((t) => {
+    if (completedFilterMode === "filter" && isTaskDone(t)) return false;
+    if (dateFilterMode !== "all" && !isTaskMatchingDateFilter(t)) return false;
+    if (isPersonFiltering && !isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams)) return false;
+    if (isCategoryFiltering && !isTaskMatchingCategoryFilter(t, selectedCategoryFilter)) return false;
+    return matchesSearch(t);
+  });
+
+  let tasksToDisplay =
+    dateFilterMode !== "all" && dateFilterBehavior === "hide"
+      ? activeTasks.filter(isTaskMatchingDateFilter)
+      : activeTasks;
+
+  if (isPersonFiltering && dateFilterBehavior === "hide") {
+    tasksToDisplay = tasksToDisplay.filter((t) =>
+      isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams)
+    );
+  }
+
+  if (isCategoryFiltering && dateFilterBehavior === "hide") {
+    tasksToDisplay = tasksToDisplay.filter((t) =>
+      isTaskMatchingCategoryFilter(t, selectedCategoryFilter)
+    );
+  }
+
+  if (completedFilterMode === "filter") {
+    tasksToDisplay = tasksToDisplay.filter((t) => !isTaskDone(t));
+  }
+
+  if (normalizedSearchQuery) {
+    tasksToDisplay = tasksToDisplay.filter(matchesSearch);
+  }
+
+  if (isPersonSorting) {
+    tasksToDisplay = sortTasksByAssignee(tasksToDisplay, effectivePeople, teams);
+  } else if (taskSort) {
+    tasksToDisplay = sortTasks(tasksToDisplay, taskSort);
+  }
 
   const requestEdit = () => {
     if (isViewer) {
@@ -240,7 +293,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {/* Header with Title, Stats, Search, View Mode, Add Task (person filter lives in the filter bar) */}
       {isMobile ? (
         <div className="tasks-view-header is-mobile-compact">
-          <span className="tasks-mobile-stats">{matchingDateFilterTasks.length} tasks • {matchingDateFilterTasks.filter((t) => isTaskDone(t)).length} done</span>
+          <span className="tasks-mobile-stats">
+            {hasActiveConstraint
+              ? `${matchingFilteredTasks.length} of ${activeTasks.length} tasks`
+              : `${matchingFilteredTasks.length} tasks`}
+            {" • "}
+            {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} done
+          </span>
           <div className="tasks-mobile-controls">
             <div className="tasks-mode-group" role="group" aria-label="Task layout">
               <button type="button" className={`tasks-mode-btn ${tasksViewMode === "cards" ? "is-active" : ""}`} onClick={() => setTasksViewMode("cards")} aria-pressed={tasksViewMode === "cards"}>Cards</button>
@@ -258,12 +317,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <div>
             <h2 className="tasks-view-title">Tasks &amp; Detailed Todo</h2>
             <span className="tasks-view-subtitle">
-              {matchingDateFilterTasks.length} task{matchingDateFilterTasks.length === 1 ? "" : "s"}
-              {dateFilterMode !== "all" ? " matching active date filter" : " in project"}
+              {matchingFilteredTasks.length} task{matchingFilteredTasks.length === 1 ? "" : "s"}
+              {hasActiveConstraint ? ` of ${activeTasks.length} matching active filters` : " in project"}
               {" • "}
-              {matchingDateFilterTasks.filter((t) => isTaskDone(t)).length} completed
+              {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} completed
               {" • "}
-              {matchingDateFilterTasks.filter((t) => !isTaskDone(t) && t.status === "in-progress").length} in progress
+              {matchingFilteredTasks.filter((t) => !isTaskDone(t) && t.status === "in-progress").length} in progress
             </span>
           </div>
         </div>
@@ -338,43 +397,6 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
       {/* Tasks Content: Checklist or Cards */}
       {(() => {
-        let tasksToDisplay =
-          dateFilterMode !== "all" && dateFilterBehavior === "hide"
-            ? activeTasks.filter(isTaskMatchingDateFilter)
-            : activeTasks;
-
-        if (isPersonFiltering && dateFilterBehavior === "hide") {
-          tasksToDisplay = tasksToDisplay.filter((t) =>
-            isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams)
-          );
-        }
-
-        if (isCategoryFiltering && dateFilterBehavior === "hide") {
-          tasksToDisplay = tasksToDisplay.filter((t) =>
-            isTaskMatchingCategoryFilter(t, selectedCategoryFilter)
-          );
-        }
-
-        if (isPersonSorting) {
-          tasksToDisplay = sortTasksByAssignee(tasksToDisplay, effectivePeople, teams);
-        }
-
-        if (completedFilterMode === "filter") {
-          tasksToDisplay = tasksToDisplay.filter((t) => !isTaskDone(t));
-        }
-
-        const q = tasksSearchQuery.trim().toLowerCase();
-        if (q) {
-          tasksToDisplay = tasksToDisplay.filter((t) =>
-            asLower(t.label || t.name || t.id).includes(q) ||
-            asLower(t.id).includes(q) ||
-            asLower(t.wbs).includes(q) ||
-            asLower(t.category).includes(q) ||
-            asLower(t.assignee).includes(q) ||
-            (Array.isArray(t.tags) && t.tags.some((tag) => asLower(tag).includes(q)))
-          );
-        }
-
         if (tasksToDisplay.length === 0) {
           return renderEmptyState();
         }

@@ -8,7 +8,8 @@ import {
   toggleWeekdayInConfig,
   toggleWeekendsInConfig
 } from "../day-shading";
-import { dayWidthToSlider, escapeHtml, formatZoomReadout, sliderToDayWidth } from "../utils";
+import { dayWidthToSlider, escapeHtml, formatZoomReadout, sliderToDayWidth, UNCATEGORIZED_CATEGORY_KEY } from "../utils";
+import type { PlanCategoryOption } from "../field-options";
 import {
   DAY_WIDTH_MIN,
   DAY_WIDTH_MAX,
@@ -35,6 +36,10 @@ export interface ToolbarProps {
   readOnly?: boolean;
   selectedDate?: string | null;
   showDateFilterBadge?: boolean;
+  categoryOptions?: Array<PlanCategoryOption & { count: number }>;
+  uncategorizedCount?: number;
+  selectedCategories?: string[];
+  onCategoryFilterChange?: (categories: string[]) => void;
   dayWidth: number;
   onDayWidthChange: (dayWidth: number) => void;
   onScaleChange: (scale: TimeScale) => void;
@@ -138,6 +143,46 @@ function syncDayShadingControls(scope: ParentNode, props: ToolbarProps): void {
   if (desc) {
     desc.textContent = describeDayShading(cfg);
   }
+}
+
+function populateCategorySelect(select: HTMLSelectElement, props: ToolbarProps): void {
+  const options = props.categoryOptions || [];
+  const uncategorized = props.uncategorizedCount || 0;
+  const selected = props.selectedCategories || [];
+  const signature = `${options.map((o) => `${o.key}:${o.label}:${o.count}`).join("|")}#${uncategorized}#${selected.join(",")}`;
+  if (select.dataset.sig === signature) return;
+  select.dataset.sig = signature;
+  select.innerHTML = "";
+
+  const allOpt = document.createElement("option");
+  allOpt.value = "all";
+  allOpt.textContent = "All Categories";
+  select.appendChild(allOpt);
+
+  if (selected.length > 1) {
+    const multiOpt = document.createElement("option");
+    multiOpt.value = "__multi__";
+    multiOpt.hidden = true;
+    multiOpt.textContent = `${selected.length} Categories`;
+    select.appendChild(multiOpt);
+  }
+
+  for (const cat of options) {
+    const opt = document.createElement("option");
+    opt.value = cat.key;
+    opt.textContent = cat.count > 0 ? `${cat.label} (${cat.count})` : cat.label;
+    select.appendChild(opt);
+  }
+
+  if (uncategorized > 0) {
+    const opt = document.createElement("option");
+    opt.value = UNCATEGORIZED_CATEGORY_KEY;
+    opt.textContent = `Uncategorized (${uncategorized})`;
+    select.appendChild(opt);
+  }
+
+  select.value = selected.length === 0 ? "all" : selected.length === 1 ? selected[0] : "__multi__";
+  select.classList.toggle("is-active", selected.length > 0);
 }
 
 /** Identifies which Data & Persistence actions are available, to rebuild that section on change. */
@@ -296,6 +341,26 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
   `;
   critBtn.addEventListener("click", () => propsRef.current.onCriticalToggle());
   rightZone.appendChild(critBtn);
+
+  // 3a2. Category Filter Select (when categories exist)
+  const hasCategories = Boolean(
+    props.onCategoryFilterChange &&
+      ((props.categoryOptions && props.categoryOptions.length > 0) || (props.uncategorizedCount || 0) > 0)
+  );
+  const catSelect = document.createElement("select");
+  catSelect.className = "jantt-category-select";
+  catSelect.setAttribute("aria-label", "Filter by category");
+  catSelect.title = "Filter tasks by category";
+  catSelect.hidden = !hasCategories;
+  if (hasCategories) {
+    populateCategorySelect(catSelect, props);
+  }
+  catSelect.addEventListener("change", (e) => {
+    const val = (e.target as HTMLSelectElement).value;
+    if (val === "__multi__") return;
+    propsRef.current.onCategoryFilterChange?.(val === "all" ? [] : [val]);
+  });
+  rightZone.appendChild(catSelect);
 
   // 3b. Search Input Box
   const searchBox = document.createElement("div");
@@ -533,7 +598,18 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
     dateFilterBadge.remove();
   }
 
-  // 3. Right Zone: Search Input
+  // 3. Right Zone: Category Filter & Search Input
+  const catSelect = toolbar.querySelector<HTMLSelectElement>(".jantt-category-select");
+  if (catSelect) {
+    const hasCategories = Boolean(
+      nextProps.onCategoryFilterChange &&
+        ((nextProps.categoryOptions && nextProps.categoryOptions.length > 0) || (nextProps.uncategorizedCount || 0) > 0)
+    );
+    catSelect.hidden = !hasCategories;
+    if (hasCategories) {
+      populateCategorySelect(catSelect, nextProps);
+    }
+  }
   const sInput = toolbar.querySelector<HTMLInputElement>(".jantt-search-input");
   if (sInput && document.activeElement !== sInput) {
     sInput.value = nextProps.searchQuery;

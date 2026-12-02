@@ -7,11 +7,13 @@ import type { DependencyType, DependencyItem, DependencyObject } from "./depende
 import type { WorkingCalendar, CalendarPreset } from "./calendar";
 import type { ProjectBaselineSnapshot } from "./baselines";
 import type { DayShadingConfig, NormalizedDayShadingConfig } from "./day-shading";
+import type { TaskSortConfig } from "./task-sort";
 
 export type { DependencyType, DependencyRelation, DependencyItem, DependencyObject, DependsOnValue } from "./dependencies";
 export type { DayOfWeek, CalendarPreset, RegionCode, HolidayDefinition, WorkingCalendar } from "./calendar";
 export type { ProjectBaselineSnapshot, TaskBaselineEntry, TaskVarianceMetric, BaselineVarianceSummary } from "./baselines";
 export type { DayShadingConfig, NormalizedDayShadingConfig } from "./day-shading";
+export type { TaskSortColumn, TaskSortDirection, TaskSortConfig } from "./task-sort";
 
 export interface JanttMeta {
   title?: string;
@@ -317,6 +319,8 @@ export interface ViewportOptions {
   autoColor?: AutoColorConfig;
   currentTime?: Date;
   selectedDate?: string | null;
+  selectedCategories?: string[];
+  taskSort?: TaskSortConfig | null;
   showDateFilterBadge?: boolean;
   filterTasksByDate?: boolean;
   columns?: GridColumn[];
@@ -567,10 +571,12 @@ export interface JanttLayoutResult {
   tasks: TaskLayout[];
   dependencies: DependencyLine[];
   header: GridHeader;
-  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor" | "dayShading">> & {
+  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "selectedCategories" | "taskSort" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor" | "dayShading">> & {
     columns?: GridColumn[];
     currentTime?: Date;
     selectedDate?: string | null;
+    selectedCategories?: string[];
+    taskSort?: TaskSortConfig | null;
     showDateFilterBadge?: boolean;
     filterTasksByDate?: boolean;
     visibleXRange?: { startX: number; endX: number };
@@ -599,6 +605,8 @@ export interface JanttOptions {
   showAutoColorLegend?: boolean;
   searchQuery?: string;
   selectedDate?: string | null;
+  selectedCategories?: string[];
+  taskSort?: TaskSortConfig | null;
   showDateFilterBadge?: boolean;
   filterTasksByDate?: boolean;
   autoCascade?: boolean;

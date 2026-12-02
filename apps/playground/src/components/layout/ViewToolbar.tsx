@@ -27,13 +27,16 @@ import {
   StickyNote,
   Crosshair,
   PanelLeftOpen,
-  PanelLeftClose
+  PanelLeftClose,
+  Check,
+  ArrowUpDown
 } from "lucide-react";
 import {
   AUTO_COLOR_STRATEGIES,
   WEEKDAY_OPTIONS,
   areWeekendsSelected,
   describeDayShading,
+  describeTaskSort,
   getTodayISODate,
   isAutoColorActive,
   normalizeAutoColorConfig,
@@ -172,6 +175,7 @@ export interface ViewToolbarProps {
   tasks?: Task[];
   cpmOptions?: CriticalPathOptions;
   viewport?: ViewportWithAutoColor;
+  onApplyTaskSortOrder?: () => void;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   onOpenAutoSave?: () => void;
@@ -212,6 +216,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   tasks = [],
   cpmOptions,
   viewport,
+  onApplyTaskSortOrder,
   searchQuery = "",
   onSearchChange,
   onOpenAutoSave,
@@ -224,8 +229,12 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   showTaskSidebar = false,
   onToggleTaskSidebar
 }) => {
+  const [isCategoryPopoverOpen, setIsCategoryPopoverOpen] = useState(false);
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
   const [isSettingsPopoverOpen, setIsSettingsPopoverOpen] = useState(false);
+
+  const categoryPopoverRef = useRef<HTMLDivElement>(null);
+  const categoryTriggerRef = useRef<HTMLButtonElement>(null);
 
   const filterPopoverRef = useRef<HTMLDivElement>(null);
   const filterTriggerRef = useRef<HTMLButtonElement>(null);
@@ -233,10 +242,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   const settingsPopoverRef = useRef<HTMLDivElement>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement>(null);
 
-  // Keep desktop Filter & Settings popovers strictly inside the viewport height (e.g. 1920x1080 or smaller laptops).
+  // Keep desktop Category, Filter & Settings popovers strictly inside the viewport height.
   useLayoutEffect(() => {
     if (isMobile) return;
     const activePairs: Array<[boolean, React.RefObject<HTMLDivElement>, React.RefObject<HTMLButtonElement>]> = [
+      [isCategoryPopoverOpen, categoryPopoverRef, categoryTriggerRef],
       [isFilterPopoverOpen, filterPopoverRef, filterTriggerRef],
       [isSettingsPopoverOpen, settingsPopoverRef, settingsTriggerRef]
     ];
@@ -257,7 +267,34 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     return () => {
       window.removeEventListener("resize", updateMaxHeights);
     };
-  }, [isFilterPopoverOpen, isSettingsPopoverOpen, isMobile]);
+  }, [isCategoryPopoverOpen, isFilterPopoverOpen, isSettingsPopoverOpen, isMobile]);
+
+  // Close category popover on outside click or Escape
+  useEffect(() => {
+    if (!isCategoryPopoverOpen || isMobile) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        categoryPopoverRef.current &&
+        !categoryPopoverRef.current.contains(e.target as Node) &&
+        categoryTriggerRef.current &&
+        !categoryTriggerRef.current.contains(e.target as Node)
+      ) {
+        setIsCategoryPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsCategoryPopoverOpen(false);
+        categoryTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isCategoryPopoverOpen, isMobile]);
 
   // Close filter popover on outside click or Escape
   useEffect(() => {
@@ -342,13 +379,23 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     cpmOptions?.people
   ]);
 
+  // Live non-deleted task count (falls back to taskCount prop when tasks list isn't passed)
+  const liveTaskCount = useMemo(
+    () => (tasks.length > 0 ? tasks.filter((t) => !t._deleted).length : taskCount),
+    [tasks, taskCount]
+  );
+
   // Active filter state calculations
-  const isDateActive = dateFilter.dateFilterMode !== "all" || Boolean(dateFilter.dateFilterActiveSummary);
+  const isDateActive = dateFilter.dateFilterMode !== "all";
   const isPersonActive = Boolean(people.selectedPersonFilter && people.selectedPersonFilter !== "all");
   const isCategoryActive = Boolean(categoryFilter?.isCategoryFiltering);
   const isCompletedActive = Boolean(dateFilter.completedFilterMode && dateFilter.completedFilterMode !== "show");
   const isBehaviorActive = dateFilter.dateFilterBehavior === "hide";
   const isCriticalPathActive = Boolean(activeView === "gantt" && viewport?.showCriticalPath);
+  const activeTaskSortLabel =
+    (activeView === "gantt" || activeView === "canvas" || activeView === "tasks") && viewport?.taskSort
+      ? describeTaskSort(viewport.taskSort)
+      : null;
 
   const totalActiveFiltersCount =
     (isDateActive ? 1 : 0) +
@@ -359,6 +406,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     (isCriticalPathActive ? 1 : 0);
 
   const hasAnyActiveFilter = totalActiveFiltersCount > 0;
+  const hasAnyActiveChip = hasAnyActiveFilter || Boolean(activeTaskSortLabel);
 
   const clearAllFilters = () => {
     dateFilter.setDateFilterMode("all");
@@ -369,8 +417,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     if (people.selectedPersonFilter !== "all") {
       people.setSelectedPersonFilter?.("all");
     }
-    if (categoryFilter && categoryFilter.selectedCategoryFilter !== "all") {
-      categoryFilter.setSelectedCategoryFilter("all");
+    if (categoryFilter && categoryFilter.isCategoryFiltering) {
+      categoryFilter.clearCategoryFilter();
     }
     if (viewport?.showCriticalPath) {
       viewport.setShowCriticalPath(false);
@@ -396,15 +444,21 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         <div className="toolbar-filter-chip" title="Active date filter - click to clear">
           <Calendar size={10} style={{ color: "#38BDF8" }} />
           <span>
-            {dateFilter.dateFilterActiveSummary?.label
-              ? `${dateFilter.dateFilterActiveSummary.label} (${dateFilter.dateFilterActiveSummary.countText})`
-              : dateFilter.dateFilterMode === "today"
-              ? "Today"
-              : dateFilter.dateFilterMode === "week"
-              ? "This Week"
-              : dateFilter.dateFilterMode === "range"
-              ? `${dateFilter.dateFilterRangeStart || "Start"} → ${dateFilter.dateFilterRangeEnd || "End"}`
-              : "Date"}
+            {(() => {
+              const scope =
+                dateFilter.dateFilterMode === "today"
+                  ? `Today (${getTodayISODate()})`
+                  : dateFilter.dateFilterMode === "week"
+                  ? "This Week"
+                  : dateFilter.dateFilterMode === "date"
+                  ? dateFilter.dateFilterValue || "Selected Date"
+                  : dateFilter.dateFilterMode === "range"
+                  ? `${dateFilter.dateFilterRangeStart || "Start"} → ${dateFilter.dateFilterRangeEnd || "End"}`
+                  : "Date";
+              return typeof dateFilter.matchingTasksCount === "number"
+                ? `${scope} (${dateFilter.matchingTasksCount} of ${liveTaskCount})`
+                : scope;
+            })()}
           </span>
           <button
             type="button"
@@ -448,14 +502,42 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         </div>
       )}
 
-      {categoryFilter?.activeCategoryMeta && (
-        <div className="toolbar-filter-chip" title="Active worksheet category filter - click to clear">
-          <Tag size={10} style={{ color: categoryFilter.activeCategoryMeta.color }} />
-          <span>Category: {categoryFilter.activeCategoryMeta.label}</span>
+      {categoryFilter && categoryFilter.activeCategoriesMeta.length > 0 && categoryFilter.activeCategoriesMeta.map((meta) => (
+        <div key={meta.key} className="toolbar-filter-chip" title={`Active worksheet category filter (${meta.label}) - click to clear`}>
+          <Tag size={10} style={{ color: meta.color }} />
+          <span>Category: {meta.label}</span>
           <button
             type="button"
-            onClick={() => categoryFilter.setSelectedCategoryFilter("all")}
-            aria-label="Remove category filter"
+            onClick={() => categoryFilter.toggleCategoryFilter(meta.key)}
+            aria-label={
+              categoryFilter.activeCategoriesMeta.length === 1
+                ? "Remove category filter"
+                : `Remove category filter: ${meta.label}`
+            }
+          >
+            <X size={10} />
+          </button>
+        </div>
+      ))}
+
+      {activeTaskSortLabel && viewport && (
+        <div className="toolbar-filter-chip is-sort" title="Active row sort — save into plan or clear to return to plan order">
+          <ArrowUpDown size={10} style={{ color: "var(--jantt-accent)" }} />
+          <span>Sorted: {activeTaskSortLabel}</span>
+          {!readOnly && onApplyTaskSortOrder && (
+            <button
+              type="button"
+              className="toolbar-filter-chip-action"
+              onClick={onApplyTaskSortOrder}
+              title="Permanently save this sorted row order into the plan"
+            >
+              Apply order
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => viewport.setTaskSort(null)}
+            aria-label="Clear row sort"
           >
             <X size={10} />
           </button>
@@ -619,7 +701,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             {activeView === "summary" && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "8px" }}>
                 <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--jantt-text-muted)" }}>
-                  Project Health ({taskCount} tasks)
+                  Project Health ({liveTaskCount} tasks)
                 </span>
                 <button
                   ref={filterTriggerRef}
@@ -638,7 +720,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             )}
           </div>
 
-          {hasAnyActiveFilter && <div className="mobile-toolbar-chips-row">{activeFilterChips}</div>}
+          {hasAnyActiveChip && <div className="mobile-toolbar-chips-row">{activeFilterChips}</div>}
         </>
       )}
 
@@ -665,7 +747,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             <input
               type="text"
               className="toolbar-search-input"
-              placeholder={`Search ${taskCount} tasks...`}
+              placeholder={`Search ${liveTaskCount} tasks...`}
               aria-label="Search tasks in current view"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
@@ -725,10 +807,181 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
-          ZONE 3: RIGHT (Grouped Filters & Viewport Settings)
+          ZONE 3: RIGHT (Quick Category Filter, Grouped Filters & Viewport Settings)
           ───────────────────────────────────────────────────────────────────────────── */}
       <div className="view-toolbar-right">
         <div className="toolbar-action-cluster">
+        {/* Quick Multi-Select Category Filter Popover (desktop) */}
+        {!isMobile && categoryFilter && (categoryFilter.categoryOptions.length > 0 || categoryFilter.uncategorizedCount > 0) && (
+          <div className="toolbar-popover-container">
+            <button
+              ref={categoryTriggerRef}
+              type="button"
+              className={`toolbar-btn toolbar-category-btn ${isCategoryActive ? "is-active" : ""}`}
+              onClick={() => {
+                setIsFilterPopoverOpen(false);
+                setIsSettingsPopoverOpen(false);
+                setIsCategoryPopoverOpen((prev) => !prev);
+              }}
+              aria-label="Filter by category"
+              aria-expanded={isCategoryPopoverOpen}
+              aria-haspopup="dialog"
+              title="Filter tasks by one or more categories"
+            >
+              {categoryFilter.activeCategoriesMeta.length === 1 ? (
+                <>
+                  <span
+                    className="toolbar-cat-dot"
+                    style={{ background: categoryFilter.activeCategoriesMeta[0].color }}
+                    aria-hidden="true"
+                  />
+                  <span className="toolbar-cat-btn-label">{categoryFilter.activeCategoriesMeta[0].label}</span>
+                </>
+              ) : (
+                <>
+                  <Tag size={12} />
+                  <span>Category</span>
+                  {categoryFilter.selectedCategories.length > 1 && (
+                    <span className="toolbar-badge-count">{categoryFilter.selectedCategories.length}</span>
+                  )}
+                </>
+              )}
+              <ChevronDown size={11} className={`toolbar-chevron ${isCategoryPopoverOpen ? "is-open" : ""}`} />
+            </button>
+
+            {isCategoryPopoverOpen && (
+              <div
+                ref={categoryPopoverRef}
+                className="toolbar-popover-card toolbar-category-popover"
+                role="dialog"
+                aria-label="Category Filter"
+              >
+                <div className="toolbar-popover-header">
+                  <div className="toolbar-popover-title">
+                    <Tag size={13} style={{ color: categoryFilter.activeCategoryMeta?.color || "#A855F7" }} />
+                    <span>Filter by Category</span>
+                  </div>
+                  <div className="toolbar-popover-header-actions">
+                    {isCategoryActive && (
+                      <button
+                        type="button"
+                        className="toolbar-popover-clear-btn"
+                        onClick={categoryFilter.clearCategoryFilter}
+                        title="Show all categories"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="toolbar-popover-close"
+                      onClick={() => setIsCategoryPopoverOpen(false)}
+                      aria-label="Close category filter"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="toolbar-popover-body">
+                  <div className="toolbar-category-list" role="group" aria-label="Worksheet categories">
+                    <button
+                      type="button"
+                      className={`toolbar-category-row${!isCategoryActive ? " is-selected" : ""}`}
+                      aria-pressed={!isCategoryActive}
+                      onClick={categoryFilter.clearCategoryFilter}
+                    >
+                      <span className="toolbar-category-row-main">
+                        <span className="toolbar-cat-dot is-all" aria-hidden="true" />
+                        <span className="toolbar-category-row-label">All Categories</span>
+                      </span>
+                      <span className="toolbar-category-row-right">
+                        <span className="toolbar-category-row-count">{liveTaskCount}</span>
+                        <span className="toolbar-category-check" aria-hidden="true">
+                          {!isCategoryActive && <Check size={12} strokeWidth={2.5} />}
+                        </span>
+                      </span>
+                    </button>
+
+                    {categoryFilter.categoryOptions.map((cat) => {
+                      const active = categoryFilter.selectedCategories.includes(cat.key);
+                      return (
+                        <button
+                          key={cat.key}
+                          type="button"
+                          className={`toolbar-category-row${active ? " is-selected" : ""}`}
+                          aria-pressed={active}
+                          onClick={() => categoryFilter.toggleCategoryFilter(cat.key)}
+                        >
+                          <span className="toolbar-category-row-main">
+                            <span className="toolbar-cat-dot" style={{ background: cat.color }} aria-hidden="true" />
+                            <span className="toolbar-category-row-label">{cat.label}</span>
+                          </span>
+                          <span className="toolbar-category-row-right">
+                            <span className="toolbar-category-row-count">{cat.count}</span>
+                            <span className="toolbar-category-check" aria-hidden="true">
+                              {active && <Check size={12} strokeWidth={2.5} />}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {categoryFilter.uncategorizedCount > 0 && (
+                      <button
+                        type="button"
+                        className={`toolbar-category-row${categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) ? " is-selected" : ""}`}
+                        aria-pressed={categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER)}
+                        onClick={() => categoryFilter.toggleCategoryFilter(UNCATEGORIZED_CATEGORY_FILTER)}
+                      >
+                        <span className="toolbar-category-row-main">
+                          <span className="toolbar-cat-dot" style={{ background: "#64748B" }} aria-hidden="true" />
+                          <span className="toolbar-category-row-label">Uncategorized</span>
+                        </span>
+                        <span className="toolbar-category-row-right">
+                          <span className="toolbar-category-row-count">{categoryFilter.uncategorizedCount}</span>
+                          <span className="toolbar-category-check" aria-hidden="true">
+                            {categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) && (
+                              <Check size={12} strokeWidth={2.5} />
+                            )}
+                          </span>
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="toolbar-popover-divider" />
+
+                  <div className="toolbar-popover-section">
+                    <div className="toolbar-popover-label">
+                      <EyeOff size={12} style={{ color: "#818CF8" }} />
+                      <span>Non-Matching Tasks</span>
+                    </div>
+                    <div className="toolbar-segmented-control" role="group" aria-label="Category non-matching mode">
+                      <Segment
+                        active={dateFilter.dateFilterBehavior === "dim"}
+                        onClick={() => dateFilter.setDateFilterBehavior("dim")}
+                        title="Dim other categories in context"
+                      >
+                        <EyeOff size={11} style={{ color: "#F59E0B" }} />
+                        <span>Dim</span>
+                      </Segment>
+                      <Segment
+                        active={dateFilter.dateFilterBehavior === "hide"}
+                        onClick={() => dateFilter.setDateFilterBehavior("hide")}
+                        title="Hide non-matching categories completely"
+                      >
+                        <Filter size={11} style={{ color: "#818CF8" }} />
+                        <span>Hide</span>
+                      </Segment>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Filters Popover Trigger (desktop only; mobile trigger sits in .mobile-toolbar-row) */}
         <div className="toolbar-popover-container">
           {!isMobile && (
@@ -736,7 +989,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             ref={filterTriggerRef}
             type="button"
             className={`toolbar-btn ${totalActiveFiltersCount > 0 ? "is-active" : ""}`}
-            onClick={() => setIsFilterPopoverOpen((prev) => !prev)}
+            onClick={() => {
+              setIsCategoryPopoverOpen(false);
+              setIsSettingsPopoverOpen(false);
+              setIsFilterPopoverOpen((prev) => !prev);
+            }}
             aria-expanded={isFilterPopoverOpen}
             aria-haspopup="dialog"
             title="Configure task filters (Date scope, Assignee, Category, Critical path, Completed visibility)"
@@ -850,7 +1107,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     <select
                       className="toolbar-select"
                       value={people.selectedPersonFilter || "all"}
-                      onChange={(e) => people.setSelectedPersonFilter(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        people.setSelectedPersonFilter(val);
+                        if (val === "sort:assignee") viewport?.setTaskSort?.(null);
+                      }}
                       aria-label="Select assignee or team filter"
                     >
                       <option value="all">All People &amp; Teams</option>
@@ -882,21 +1143,44 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 </div>
               )}
 
-              {/* Group 3: Category (Worksheet-scoped) */}
+              {/* Group 3: Category (Worksheet-scoped, multi-select) */}
               {categoryFilter && (
                 <div className="toolbar-popover-section">
                   <div className="toolbar-popover-label">
                     <Tag size={12} style={{ color: categoryFilter.activeCategoryMeta?.color || "#A855F7" }} />
                     <span>Category</span>
+                    {categoryFilter.selectedCategories.length > 1 && (
+                      <span className="toolbar-category-subbadge">{categoryFilter.selectedCategories.length} selected</span>
+                    )}
+                    {isCategoryActive && (
+                      <button
+                        type="button"
+                        className="toolbar-popover-clear-btn"
+                        style={{ marginLeft: categoryFilter.selectedCategories.length > 1 ? "4px" : "auto" }}
+                        onClick={categoryFilter.clearCategoryFilter}
+                        title="Show all categories"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
                   <div className="toolbar-select-wrap">
                     <select
                       className="toolbar-select"
                       value={categoryFilter.selectedCategoryFilter}
-                      onChange={(e) => categoryFilter.setSelectedCategoryFilter(e.target.value)}
+                      onChange={(e) => {
+                        if (e.target.value !== "__multi__") {
+                          categoryFilter.setSelectedCategoryFilter(e.target.value);
+                        }
+                      }}
                       aria-label="Select category filter"
                     >
                       <option value="all">All Categories</option>
+                      {categoryFilter.selectedCategories.length > 1 && (
+                        <option value="__multi__" hidden>
+                          {categoryFilter.selectedCategories.length} Categories selected
+                        </option>
+                      )}
                       {categoryFilter.categoryOptions.length > 0 && (
                         <optgroup label="Worksheet Categories">
                           {categoryFilter.categoryOptions.map((cat) => (
@@ -913,6 +1197,43 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       )}
                     </select>
                   </div>
+                  {(categoryFilter.categoryOptions.length > 0 || categoryFilter.uncategorizedCount > 0) && (
+                    <div className="toolbar-category-pills" role="group" aria-label="Toggle categories">
+                      {categoryFilter.categoryOptions.map((cat) => {
+                        const active = categoryFilter.selectedCategories.includes(cat.key);
+                        return (
+                          <button
+                            key={cat.key}
+                            type="button"
+                            className={`toolbar-category-pill${active ? " is-active" : ""}`}
+                            aria-pressed={active}
+                            onClick={() => categoryFilter.toggleCategoryFilter(cat.key)}
+                            title={active ? `Remove ${cat.label} filter` : `Add ${cat.label} to category filter`}
+                          >
+                            <span className="toolbar-cat-dot" style={{ background: cat.color }} aria-hidden="true" />
+                            <span>{cat.label}</span>
+                            <span className="toolbar-category-pill-count">{cat.count}</span>
+                            {active && <Check size={10} strokeWidth={2.5} aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                      {categoryFilter.uncategorizedCount > 0 && (
+                        <button
+                          type="button"
+                          className={`toolbar-category-pill${categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) ? " is-active" : ""}`}
+                          aria-pressed={categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER)}
+                          onClick={() => categoryFilter.toggleCategoryFilter(UNCATEGORIZED_CATEGORY_FILTER)}
+                        >
+                          <span className="toolbar-cat-dot" style={{ background: "#64748B" }} aria-hidden="true" />
+                          <span>Uncategorized</span>
+                          <span className="toolbar-category-pill-count">{categoryFilter.uncategorizedCount}</span>
+                          {categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) && (
+                            <Check size={10} strokeWidth={2.5} aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1025,7 +1346,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
               ref={settingsTriggerRef}
               type="button"
               className={`toolbar-btn ${isSettingsPopoverOpen ? "is-active" : ""}`}
-              onClick={() => setIsSettingsPopoverOpen((prev) => !prev)}
+              onClick={() => {
+                setIsCategoryPopoverOpen(false);
+                setIsFilterPopoverOpen(false);
+                setIsSettingsPopoverOpen((prev) => !prev);
+              }}
               aria-expanded={isSettingsPopoverOpen}
               aria-haspopup="dialog"
               title="Chart Settings (Task coloring, Zoom, Row height, Link routing, Auto-cascade)"

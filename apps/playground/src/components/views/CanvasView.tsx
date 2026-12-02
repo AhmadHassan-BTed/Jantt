@@ -9,10 +9,12 @@ import {
   formatZoomReadout,
   getTodayISODate,
   getTodayProgressFraction,
+  sortTasks,
   type AutoColorConfig,
   type DayShadingConfig,
   type JanttData,
   type Task,
+  type TaskSortConfig,
   type ThemeDefinition,
   type TimeFormat
 } from "@jantt/core";
@@ -67,6 +69,8 @@ export interface CanvasViewProps {
   timeFormat?: TimeFormat;
   autoColor?: AutoColorConfig;
   dayShading?: DayShadingConfig;
+  taskSort?: TaskSortConfig | null;
+  dimmedTaskIds?: ReadonlySet<string>;
   /** Read-only room viewers get no mutating controls. */
   isViewer?: boolean;
   /**
@@ -152,6 +156,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   timeFormat = "12h",
   autoColor,
   dayShading,
+  taskSort,
+  dimmedTaskIds,
   isViewer = false,
   onOpenScratchPlan,
   scrollToTodayTrigger
@@ -189,6 +195,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   }, [previewId, inspectingUsers]);
   const highlightedRef = useRef(highlightedIds);
   highlightedRef.current = highlightedIds;
+  const dimmedRef = useRef(dimmedTaskIds);
+  dimmedRef.current = dimmedTaskIds;
 
   const showCriticalRef = useRef(showCritical);
   showCriticalRef.current = showCritical;
@@ -232,16 +240,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     [liveTasks, targetDate, defaultGapDays, parsedData.meta, parsedData.calendars, parsedData.people]
   );
 
-  const renderPlan = useMemo<JanttData>(
-    () => ({
+  const renderPlan = useMemo<JanttData>(() => {
+    const ordered = sortTasks(liveTasks, taskSort);
+    return {
       ...parsedData,
-      tasks: liveTasks.map((t) => {
+      tasks: ordered.map((t) => {
         const critical = criticalTaskIds.has(t.id);
         return Boolean(t.critical) === critical ? t : { ...t, critical };
       })
-    }),
-    [parsedData, liveTasks, criticalTaskIds]
-  );
+    };
+  }, [parsedData, liveTasks, taskSort, criticalTaskIds]);
 
   const colors = useMemo(() => resolveCanvasColors(activeTheme), [activeTheme]);
 
@@ -254,6 +262,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       width: container.clientWidth,
       height: container.clientHeight,
       ...(highlightedRef.current.size ? { highlightedTaskIds: highlightedRef.current } : {}),
+      ...(dimmedRef.current && dimmedRef.current.size > 0 ? { dimmedTaskIds: dimmedRef.current } : {}),
       devicePixelRatio: window.devicePixelRatio || 1
     };
   }, []);
@@ -380,6 +389,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   useEffect(() => {
     if (showMinimap) scheduleRender();
   }, [showMinimap, scheduleRender]);
+
+  useEffect(() => {
+    scheduleRender();
+  }, [dimmedTaskIds, scheduleRender]);
 
   // Repaint on container resize (layout changes, browser zoom / DPR changes)
   useEffect(() => {

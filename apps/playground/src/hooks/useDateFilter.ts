@@ -5,7 +5,8 @@ import {
   type Team,
   type TimeScale,
   getTodayISODate,
-  isTaskDone
+  isTaskDone,
+  normalizeSelectedCategories
 } from "@jantt/core";
 import type { DateFilterMode, CompletedFilterMode, ActiveView, EffectivePerson } from "../types";
 import { STORAGE_KEYS } from "../constants";
@@ -40,8 +41,8 @@ function loadDateFilterDetails(): DateFilterDetails {
   }
 }
 
-/** Gantt elements that carry a task id (bars, label rows, grid rows). */
-const TASK_ELEMENT_SELECTOR = "[data-task-id], [data-row-id], [data-grid-row-id]";
+/** Gantt elements that carry a task id (bars, baseline ghost bars, label rows, grid rows). */
+const TASK_ELEMENT_SELECTOR = "[data-task-id], [data-baseline-task-id], [data-row-id], [data-grid-row-id]";
 const DIMMED_CLASS = "jantt-task-dimmed";
 
 interface UseDateFilterOptions {
@@ -52,7 +53,7 @@ interface UseDateFilterOptions {
   currentScale?: TimeScale;
   currentDayWidth?: number;
   selectedPersonFilter?: string;
-  selectedCategoryFilter?: string;
+  selectedCategoryFilter?: string | readonly string[];
   effectivePeople?: EffectivePerson[];
   teams?: Team[];
 }
@@ -124,8 +125,11 @@ export function useDateFilter({
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
-  const isCategoryFiltering =
-    Boolean(selectedCategoryFilter && selectedCategoryFilter !== "all");
+  const normalizedCategoryKeys = useMemo(
+    () => normalizeSelectedCategories(selectedCategoryFilter),
+    [selectedCategoryFilter]
+  );
+  const isCategoryFiltering = normalizedCategoryKeys.length > 0;
   const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering;
 
   const isTaskMatchingDateFilter = useCallback(
@@ -291,7 +295,7 @@ export function useDateFilter({
 
     const applyGanttDimming = () => {
       root.querySelectorAll<HTMLElement>(TASK_ELEMENT_SELECTOR).forEach((el) => {
-        const taskId = el.dataset.taskId || el.dataset.rowId || el.dataset.gridRowId;
+        const taskId = el.dataset.taskId || el.dataset.baselineTaskId || el.dataset.rowId || el.dataset.gridRowId;
         el.classList.toggle(DIMMED_CLASS, isDimmed(taskId));
       });
       root.querySelectorAll<SVGElement>(".jantt-dep-path").forEach((path) => {
@@ -300,6 +304,8 @@ export function useDateFilter({
       });
     };
 
+    // Apply immediately so newly sorted or re-rendered rows never flash undimmed for a frame.
+    applyGanttDimming();
     let frame = 0;
     const schedule = () => {
       if (frame) return;
@@ -308,10 +314,15 @@ export function useDateFilter({
         applyGanttDimming();
       });
     };
-    schedule();
     // childList only: our own class toggles are attribute mutations and cannot retrigger this.
+    // Applying synchronously in the MutationObserver microtask runs before browser paint (zero flicker).
     const observer =
-      typeof MutationObserver !== "undefined" && root !== document ? new MutationObserver(schedule) : null;
+      typeof MutationObserver !== "undefined" && root !== document
+        ? new MutationObserver(() => {
+            applyGanttDimming();
+            schedule();
+          })
+        : null;
     observer?.observe(root as Node, { childList: true, subtree: true });
 
     return () => {
@@ -328,6 +339,22 @@ export function useDateFilter({
     tasksById,
     isTaskMatchingActiveFilter
   ]);
+
+  const dimmedTaskIds = useMemo<ReadonlySet<string>>(() => {
+    const isFilterDimActive = hasActiveFilter && dateFilterBehavior === "dim";
+    const isCompletedDimActive = completedFilterMode === "dim";
+    if (!parsedData || (!isFilterDimActive && !isCompletedDimActive)) {
+      return new Set<string>();
+    }
+    const dimmed = new Set<string>();
+    for (const task of parsedData.tasks || []) {
+      if (task._deleted) continue;
+      if ((isFilterDimActive && !isTaskMatchingActiveFilter(task)) || (isCompletedDimActive && isTaskDone(task))) {
+        dimmed.add(task.id);
+      }
+    }
+    return dimmed;
+  }, [parsedData, hasActiveFilter, dateFilterBehavior, completedFilterMode, isTaskMatchingActiveFilter]);
 
   return {
     dateFilterMode,
@@ -351,6 +378,7 @@ export function useDateFilter({
     matchingTasksCount,
     summaryKpiTasks,
     ganttFilteredTasks,
+    dimmedTaskIds,
     dateFilterActiveSummary
   };
 }

@@ -46,6 +46,7 @@ export const STORAGE_KEYS = {
   CRITICAL: "jantt_saved_critical",
   BASELINES: "jantt_saved_baselines",
   DAY_SHADING: "jantt_saved_day_shading",
+  TASK_SORT: "jantt_saved_task_sort",
   VIEW: "jantt_saved_view",
   SIDEBAR_COLLAPSED: "jantt_saved_sidebar_collapsed",
   SIDEBAR_WIDTH: "jantt_saved_sidebar_width",

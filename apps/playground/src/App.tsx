@@ -2,7 +2,7 @@ import { closeTopModal, useTopModalId } from "./components/modals/ModalHost";
 import { QuickCapture } from "./components/modals/QuickCapture";
 import React, { useMemo, useRef, useState, useCallback, useEffect, useLayoutEffect } from "react";
 import { RefreshCw, WifiOff, X } from "lucide-react";
-import { themeManager, validate, type JanttData, type NoteItem, type Task, type TimeScale } from "@jantt/core";
+import { sortTasks, themeManager, validate, type JanttData, type NoteItem, type Task, type TimeScale } from "@jantt/core";
 
 import type { NotesNavigationIntent, SavedProject } from "./types";
 import {
@@ -250,6 +250,7 @@ export function App() {
     initialBaselines: init.initialBaselines,
     initialAutoCascade: init.initialAutoCascade,
     initialDayShading: init.initialDayShading,
+    initialTaskSort: init.initialTaskSort,
     initialView: init.initialView
   });
 
@@ -468,7 +469,7 @@ export function App() {
     currentScale: viewport.currentScale,
     currentDayWidth: viewport.currentDayWidth,
     selectedPersonFilter: people.selectedPersonFilter,
-    selectedCategoryFilter: worksheetCategoryFilter.selectedCategoryFilter,
+    selectedCategoryFilter: worksheetCategoryFilter.selectedCategories,
     effectivePeople: people.effectivePeople,
     teams: people.teams
   });
@@ -935,6 +936,31 @@ export function App() {
     },
     [isReadOnly, editor.parsedData, ganttDisplayData, isHideActive, isPersonSorting, commitPlan, handlePromptRestrictedAction]
   );
+
+  // Permanently commits the active column sort order into `data.tasks` (preserving soft-deleted tombstones) with Undo support.
+  const handleApplyTaskSortOrder = useCallback(() => {
+    if (isReadOnly) {
+      handlePromptRestrictedAction();
+      return;
+    }
+    if (!editor.parsedData || !viewport.taskSort) return;
+    const allTasks = editor.parsedData.tasks || [];
+    const active = allTasks.filter((t) => !t._deleted);
+    const tombstones = allTasks.filter((t) => t._deleted);
+    const ordered = sortTasks(active, viewport.taskSort);
+    const alreadyOrdered = ordered.every((task, idx) => task.id === active[idx]?.id);
+    if (alreadyOrdered) {
+      viewport.setTaskSort(null);
+      showToast("Plan is already in this row order.");
+      return;
+    }
+    commitPlan({
+      ...editor.parsedData,
+      tasks: [...ordered, ...tombstones]
+    });
+    viewport.setTaskSort(null);
+    showToast("Row order applied to plan — press Ctrl+Z to undo.");
+  }, [isReadOnly, editor.parsedData, viewport, commitPlan, showToast, handlePromptRestrictedAction]);
 
   // "Open JSON editor" requests (e.g. from the invalid-plan empty state).
   const { setIsSidebarCollapsed } = sidebar;
@@ -1519,6 +1545,7 @@ export function App() {
                 parsedData={editor.parsedData}
                 ganttDisplayData={ganttDisplayData}
                 handleGanttCommit={handleGanttCommit}
+                onApplyTaskSortOrder={handleApplyTaskSortOrder}
                 viewport={viewportWithAutoColor}
                 dateFilter={dateFilter}
                 categoryFilter={worksheetCategoryFilter}

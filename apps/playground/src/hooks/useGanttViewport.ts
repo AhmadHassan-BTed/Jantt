@@ -7,7 +7,9 @@ import {
   type ThemeDefinition,
   type DayShadingConfig,
   type NormalizedDayShadingConfig,
+  type TaskSortConfig,
   normalizeDayShadingConfig,
+  normalizeTaskSort,
   themeManager
 } from "@jantt/core";
 import type { ActiveView } from "../types";
@@ -31,6 +33,7 @@ interface UseGanttViewportOptions {
   initialBaselines: boolean;
   initialAutoCascade: boolean;
   initialDayShading?: DayShadingConfig;
+  initialTaskSort?: TaskSortConfig | null;
   initialView: ActiveView;
 }
 
@@ -82,6 +85,15 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
   const setDayShading = useCallback(
     (next: DayShadingConfig | ((prev: NormalizedDayShadingConfig) => DayShadingConfig)) => {
       setDayShadingState((prev) => normalizeDayShadingConfig(typeof next === "function" ? next(prev) : next));
+    },
+    []
+  );
+  const [taskSort, setTaskSortState] = useState<TaskSortConfig | null>(() =>
+    normalizeTaskSort(options.initialTaskSort)
+  );
+  const setTaskSort = useCallback(
+    (next: TaskSortConfig | null | ((prev: TaskSortConfig | null) => TaskSortConfig | null)) => {
+      setTaskSortState((prev) => normalizeTaskSort(typeof next === "function" ? next(prev) : next));
     },
     []
   );
@@ -142,6 +154,11 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
       storageService.setItem(STORAGE_KEYS.BASELINES, String(showBaselines));
       storageService.setItem(STORAGE_KEYS.AUTO_CASCADE, String(autoCascade));
       storageService.setItem(STORAGE_KEYS.DAY_SHADING, dayShading);
+      if (taskSort) {
+        storageService.setItem(STORAGE_KEYS.TASK_SORT, taskSort);
+      } else {
+        storageService.removeItem(STORAGE_KEYS.TASK_SORT);
+      }
       storageService.setItem(STORAGE_KEYS.VIEW, activeView);
     };
     const timer = setTimeout(() => {
@@ -160,6 +177,7 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
     showBaselines,
     autoCascade,
     dayShading,
+    taskSort,
     activeView
   ]);
 
@@ -191,6 +209,8 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
       setAutoCascade,
       dayShading,
       setDayShading,
+      taskSort,
+      setTaskSort,
       activeView,
       setActiveView
     }),
@@ -212,6 +232,8 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
       autoCascade,
       dayShading,
       setDayShading,
+      taskSort,
+      setTaskSort,
       activeView,
       setActiveView
     ]

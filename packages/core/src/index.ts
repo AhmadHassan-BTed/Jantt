@@ -19,6 +19,7 @@ export * from "./custom-fields";
 export * from "./field-options";
 export * from "./auto-color";
 export * from "./day-shading";
+export * from "./task-sort";
 export * from "./types";
 export * from "./date-math";
 export * from "./validator";
@@ -70,6 +71,13 @@ import {
   isEpochDayShaded,
   describeDayShading
 } from "./day-shading";
+import {
+  normalizeTaskSort,
+  toggleTaskSort,
+  compareWbsHierarchy,
+  sortTasks,
+  describeTaskSort
+} from "./task-sort";
 import { calculateEVM } from "./evm";
 import { auditScheduleIntegrity } from "./schedule-health";
 import { calculatePertRisk, estimateTaskPert } from "./pert";
@@ -117,6 +125,11 @@ export const Jantt = {
   isUtcDateShaded,
   isEpochDayShaded,
   describeDayShading,
+  normalizeTaskSort,
+  toggleTaskSort,
+  compareWbsHierarchy,
+  sortTasks,
+  describeTaskSort,
   calculateEVM,
   auditScheduleIntegrity,
   calculatePertRisk,
