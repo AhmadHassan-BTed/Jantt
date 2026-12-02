@@ -404,9 +404,7 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
               </a>
             )}
             {selectedProvider === "opendesign-go" && (
-              <a href="https://go.open-design.ai/" target="_blank" rel="noreferrer">
-                Get OpenDesign Go API Key <ExternalLink size={10} />
-              </a>
+              <span>Uses the OpenAI-compatible gateway endpoint.</span>
             )}
             {selectedProvider === "ollama" && (
               <span>Local Ollama running on your machine. Default: http://localhost:11434</span>
