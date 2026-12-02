@@ -2,13 +2,14 @@ import { closeTopModal, useTopModalId } from "./components/modals/ModalHost";
 import { QuickCapture } from "./components/modals/QuickCapture";
 import React, { useMemo, useRef, useState, useCallback, useEffect, useLayoutEffect } from "react";
 import { RefreshCw, WifiOff, X } from "lucide-react";
-import { themeManager, validate, type JanttData, type Task, type TimeScale } from "@jantt/core";
+import { sortTasks, themeManager, validate, type JanttData, type NoteItem, type Task, type TimeScale } from "@jantt/core";
 
-import type { SavedProject } from "./types";
+import type { NotesNavigationIntent, SavedProject } from "./types";
 import {
   loadInitialState,
   updateStoredProjects,
   deleteTasks,
+  generateId,
   getPeerId,
   importSharedPlan,
   purgeProjectStorage,
@@ -23,6 +24,8 @@ import { removeRoomSecret } from "./room-storage";
 import { useToast } from "./hooks/useToast";
 import { useSidebarResize } from "./hooks/useSidebarResize";
 import { useGanttViewport } from "./hooks/useGanttViewport";
+import { useWorksheetAutoColor } from "./hooks/useWorksheetAutoColor";
+import { useWorksheetCategoryFilter } from "./hooks/useWorksheetCategoryFilter";
 import { useEditorState } from "./hooks/useEditorState";
 import { usePeopleTeams } from "./hooks/usePeopleTeams";
 import { useProjectState } from "./hooks/useProjectState";
@@ -35,6 +38,7 @@ import { useSnapshotVault } from "./hooks/useSnapshotVault";
 import { useDynamicSync } from "./hooks/useDynamicSync";
 import { useRoomSync } from "./hooks/useRoomSync";
 import { useAuth } from "./hooks/useAuth";
+import { useApiAccess } from "./hooks/useApiAccess";
 import { listenToUserRooms, deleteRoom, leaveRoom } from "./firebase/roomService";
 import { ENABLE_GITHUB_VERIFICATION_GATE, type UserRoomPointer } from "./firebase";
 import { commandBus } from "./services";
@@ -44,7 +48,15 @@ import { useCopilot } from "./hooks/useCopilot";
 import { useAppPlatform } from "./hooks/useAppPlatform";
 import { useVisualViewport } from "./hooks/useVisualViewport";
 import { useAndroidBackNavigation, type BackNavigationOverlay } from "./hooks/useAndroidBackNavigation";
-import { registerLaunchQueueHandler, syncThemeColorMeta } from "./services/platform";
+import {
+  APP_PROMO_TTL_MS,
+  isPromoSuppressed,
+  markPromoSeen,
+  registerLaunchQueueHandler,
+  syncThemeColorMeta
+} from "./services/platform";
+import { STORAGE_KEYS } from "./constants";
+import { storageService } from "./services/storage";
 import { exportMsProjectXml, exportPrimaveraXer, exportExecutiveReportHtml } from "@jantt/interop";
 import { OPEN_JSON_EDITOR_EVENT } from "./components/common/EmptyChartState";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
@@ -64,6 +76,10 @@ import {
   EditorLoginModal,
   CommandPalette,
   ShortcutsModal,
+  AppDistributionBanner,
+  AndroidTestingModal,
+  WebAccessModal,
+  RateAppModal,
   ConfirmDialog,
   CopilotDrawer,
   type ConfirmDialogProps
@@ -77,7 +93,7 @@ import {
 const IMPORT_ACCEPT = ".json,.xml,.xer,.csv,application/json,text/xml,text/csv";
 
 /** Timeline zoom ladder used by the +, - and 0 shortcuts (finest first). */
-const ZOOM_SCALES: TimeScale[] = ["day", "week", "month", "quarter", "year"];
+const ZOOM_SCALES: TimeScale[] = ["minute", "hour", "day", "week", "month", "quarter", "year"];
 const DEFAULT_ZOOM_SCALE: TimeScale = "week";
 const RiskDialog = React.lazy(() => import("./components/modals/MonteCarloModal").then(module => ({ default: module.MonteCarloModal })));
 
@@ -126,9 +142,39 @@ export function App() {
   const [capture, setCapture] = useState<{ milestone: boolean; status?: string } | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isUpdateDismissed, setIsUpdateDismissed] = useState(false);
+  const [showAndroidTestingModal, setShowAndroidTestingModal] = useState(false);
+  const [showWebAccessModal, setShowWebAccessModal] = useState(false);
+  const [showRateAppModal, setShowRateAppModal] = useState(false);
+  const [isAppBannerDismissed, setIsAppBannerDismissed] = useState(
+    () => isPromoSuppressed(STORAGE_KEYS.APP_BANNER_DISMISSED_AT, APP_PROMO_TTL_MS)
+  );
+  const isAppContext = platform.isTwa || platform.isStandalone;
+
+  // Browser-only entry popup for Android early testing (never auto-opens on phone or inside the installed app).
+  useEffect(() => {
+    if (mobile.isMobile || isAppContext) return;
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("room") || params.has("share") || window.location.hash.includes("share=")) return;
+    if (isPromoSuppressed(STORAGE_KEYS.APP_BETA_POPUP_SEEN_AT, APP_PROMO_TTL_MS)) return;
+    markPromoSeen(STORAGE_KEYS.APP_BETA_POPUP_SEEN_AT, APP_PROMO_TTL_MS);
+    setShowAndroidTestingModal(true);
+  }, [mobile.isMobile, isAppContext]);
+
+  const handleCloseAndroidTestingModal = useCallback(() => {
+    markPromoSeen(STORAGE_KEYS.APP_BETA_POPUP_SEEN_AT, APP_PROMO_TTL_MS);
+    setShowAndroidTestingModal(false);
+  }, []);
+
+  const handleDismissAppBanner = useCallback(() => {
+    markPromoSeen(STORAGE_KEYS.APP_BANNER_DISMISSED_AT, APP_PROMO_TTL_MS);
+    setIsAppBannerDismissed(true);
+  }, []);
 
   // Firebase Authentication & Cloud User Identity
   const auth = useAuth();
+  const [showAgentApiModal, setShowAgentApiModal] = useState(false);
+  const apiAccess = useApiAccess(auth.currentUser?.uid || null, showAgentApiModal);
   const [ownedRooms, setOwnedRooms] = useState<UserRoomPointer[]>([]);
   const [sharedRooms, setSharedRooms] = useState<UserRoomPointer[]>([]);
   const [shareModalRoomId, setShareModalRoomId] = useState<string | null>(null);
@@ -195,14 +241,42 @@ export function App() {
   const viewport = useGanttViewport({
     initialTheme: init.initialTheme,
     initialScale: init.initialScale,
+    initialTimeFormat: init.initialTimeFormat,
+    onTimeFormatPersist: auth.currentUser ? auth.updateTimeFormat : undefined,
     initialRouting: init.initialRouting,
     initialRowHeightMode: init.initialRowHeightMode,
     initialRowHeight: init.initialRowHeight,
     initialCritical: init.initialCritical,
     initialBaselines: init.initialBaselines,
     initialAutoCascade: init.initialAutoCascade,
+    initialDayShading: init.initialDayShading,
+    initialTaskSort: init.initialTaskSort,
     initialView: init.initialView
   });
+
+  // Account vs Browser time-format preference:
+  // - Logged-in accounts store & load `timeFormat` on `users/{uid}/timeFormat` (defaulting to "12h" AM/PM).
+  // - Guests / logged-out sessions keep their preference in browser localStorage.
+  const lastAuthUidRef = useRef<string | null>(null);
+  const { syncTimeFormat } = viewport;
+  useEffect(() => {
+    const uid = auth.userProfile?.uid || null;
+    if (!uid) {
+      if (lastAuthUidRef.current !== null) {
+        const guest = storageService.getItem<string>(STORAGE_KEYS.TIME_FORMAT);
+        syncTimeFormat(guest === "24h" ? "24h" : "12h");
+      }
+      lastAuthUidRef.current = null;
+      return;
+    }
+    const cloudFmt = auth.userProfile?.timeFormat;
+    if (cloudFmt === "12h" || cloudFmt === "24h") {
+      syncTimeFormat(cloudFmt);
+    } else if (lastAuthUidRef.current !== uid) {
+      syncTimeFormat("12h");
+    }
+    lastAuthUidRef.current = uid;
+  }, [auth.userProfile?.uid, auth.userProfile?.timeFormat, syncTimeFormat]);
 
   // Keep the overscroll canvas, detached sheets and browser chrome in the workspace theme.
   useLayoutEffect(() => {
@@ -237,19 +311,6 @@ export function App() {
       unsubTeams();
     };
   }, [people.setPeople, people.setTeams]);
-
-  // Date & People Filter Engine & Visual Dimming
-  const dateFilter = useDateFilter({
-    initialMode: init.initialDateFilterMode,
-    initialCompletedMode: init.initialCompletedFilterMode,
-    parsedData: editor.parsedData,
-    activeView: viewport.activeView,
-    currentScale: viewport.currentScale,
-    currentDayWidth: viewport.currentDayWidth,
-    selectedPersonFilter: people.selectedPersonFilter,
-    effectivePeople: people.effectivePeople,
-    teams: people.teams
-  });
 
   // Project Management (Local & Template CRUD)
   const project = useProjectState({
@@ -380,6 +441,38 @@ export function App() {
   // read-only and routes edit attempts to the sign-in prompt (handlePromptRestrictedAction).
   const isReadOnly = isViewer || isPendingLoginEditor;
   readOnlyRef.current = { isViewer, isPendingLoginEditor };
+
+  // Per-worksheet non-destructive Auto-Color sheet property (stored in data.meta.autoColor, or per-project viewer override)
+  const worksheetAutoColor = useWorksheetAutoColor(
+    project.activeProjectId,
+    editor.parsedData,
+    commitPlan,
+    isReadOnly
+  );
+  const viewportWithAutoColor = useMemo(
+    () => ({ ...viewport, ...worksheetAutoColor }),
+    [viewport, worksheetAutoColor]
+  );
+
+  // Per-worksheet Category Filter dropdown (remembered independently per active worksheet/project)
+  const worksheetCategoryFilter = useWorksheetCategoryFilter(
+    project.activeProjectId,
+    editor.parsedData
+  );
+
+  // Date, People & Category Filter Engine & Visual Dimming
+  const dateFilter = useDateFilter({
+    initialMode: init.initialDateFilterMode,
+    initialCompletedMode: init.initialCompletedFilterMode,
+    parsedData: editor.parsedData,
+    activeView: viewport.activeView,
+    currentScale: viewport.currentScale,
+    currentDayWidth: viewport.currentDayWidth,
+    selectedPersonFilter: people.selectedPersonFilter,
+    selectedCategoryFilter: worksheetCategoryFilter.selectedCategories,
+    effectivePeople: people.effectivePeople,
+    teams: people.teams
+  });
   const isRoomOwner = Boolean(roomSync.activeRoomId && ownedRooms.some((r) => r.roomId === roomSync.activeRoomId));
   const activeRoomTitle =
     ownedRooms.find((r) => r.roomId === roomSync.activeRoomId)?.title ||
@@ -696,6 +789,44 @@ export function App() {
     autoCascade: viewport.autoCascade
   });
 
+  const [notesIntent, setNotesIntent] = useState<NotesNavigationIntent | null>(null);
+  const handleConsumeNotesIntent = useCallback(() => setNotesIntent(null), []);
+  useEffect(() => { setNotesIntent(null); }, [project.activeProjectId]);
+
+  const handleAddTaskNote = useCallback((task: Task) => {
+    if (isReadOnly) {
+      handlePromptRestrictedAction();
+      return;
+    }
+    const currentData = editor.parsedData;
+    if (!currentData) return;
+    const now = new Date().toISOString();
+    const taskTitle = String(task.label || task.name || task.id || "Task").trim();
+    const newId = generateId("note");
+    const newNote: NoteItem = {
+      id: newId,
+      title: `${taskTitle} Note`,
+      content: "",
+      color: "#3B82F6",
+      pinned: false,
+      task_ids: [task.id],
+      createdAt: now,
+      updatedAt: now,
+      timestamp: now
+    };
+    commitPlan({
+      ...currentData,
+      notes: [newNote, ...(Array.isArray(currentData.notes) ? currentData.notes : [])]
+    });
+    setNotesIntent({ taskId: task.id, noteId: newId, mode: "add", nonce: Date.now() });
+    viewport.setActiveView("notes");
+  }, [isReadOnly, handlePromptRestrictedAction, editor.parsedData, commitPlan, viewport.setActiveView]);
+
+  const handleOpenTaskNotes = useCallback((task: Task, noteId?: string) => {
+    setNotesIntent({ taskId: task.id, noteId: noteId ?? null, mode: "manage", nonce: Date.now() });
+    viewport.setActiveView("notes");
+  }, [viewport.setActiveView]);
+
   // Interactive Slide-Out Task Detail Drawer
   const taskDetail = useTaskDetailSidebar({
     onInspectTask: setInspectedTaskId,
@@ -705,7 +836,13 @@ export function App() {
     handleChartCommit: commitPlan,
     readOnly: isReadOnly,
     onPromptFork: handlePromptRestrictedAction,
-    autoCascade: viewport.autoCascade
+    autoCascade: viewport.autoCascade,
+    autoColor: worksheetAutoColor.autoColor,
+    timeFormat: viewport.timeFormat,
+    people: people.effectivePeople,
+    teams: people.teams,
+    onAddTaskNote: handleAddTaskNote,
+    onOpenTaskNotes: handleOpenTaskNotes
   });
 
   // AI Copilot Live Assistant
@@ -745,7 +882,7 @@ export function App() {
     people.selectedPersonFilter !== "all" && !people.selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = people.selectedPersonFilter === "sort:assignee";
   const isHideActive =
-    ((dateFilter.dateFilterMode !== "all" || isPersonFiltering) &&
+    ((dateFilter.dateFilterMode !== "all" || isPersonFiltering || worksheetCategoryFilter.isCategoryFiltering) &&
       dateFilter.dateFilterBehavior === "hide") ||
     dateFilter.completedFilterMode === "filter";
 
@@ -800,6 +937,31 @@ export function App() {
     [isReadOnly, editor.parsedData, ganttDisplayData, isHideActive, isPersonSorting, commitPlan, handlePromptRestrictedAction]
   );
 
+  // Permanently commits the active column sort order into `data.tasks` (preserving soft-deleted tombstones) with Undo support.
+  const handleApplyTaskSortOrder = useCallback(() => {
+    if (isReadOnly) {
+      handlePromptRestrictedAction();
+      return;
+    }
+    if (!editor.parsedData || !viewport.taskSort) return;
+    const allTasks = editor.parsedData.tasks || [];
+    const active = allTasks.filter((t) => !t._deleted);
+    const tombstones = allTasks.filter((t) => t._deleted);
+    const ordered = sortTasks(active, viewport.taskSort);
+    const alreadyOrdered = ordered.every((task, idx) => task.id === active[idx]?.id);
+    if (alreadyOrdered) {
+      viewport.setTaskSort(null);
+      showToast("Plan is already in this row order.");
+      return;
+    }
+    commitPlan({
+      ...editor.parsedData,
+      tasks: [...ordered, ...tombstones]
+    });
+    viewport.setTaskSort(null);
+    showToast("Row order applied to plan — press Ctrl+Z to undo.");
+  }, [isReadOnly, editor.parsedData, viewport, commitPlan, showToast, handlePromptRestrictedAction]);
+
   // "Open JSON editor" requests (e.g. from the invalid-plan empty state).
   const { setIsSidebarCollapsed } = sidebar;
   useEffect(() => {
@@ -818,6 +980,9 @@ export function App() {
   const closeAllDialogs = () => {
     setShowCommandPalette(false);
     setShowShortcutsModal(false);
+    setShowAndroidTestingModal(false);
+    setShowWebAccessModal(false);
+    setShowRateAppModal(false);
     setShowPromptModal(false);
     setShowCopilot(false);
     setIsMobileMenuOpen(false);
@@ -1033,6 +1198,8 @@ export function App() {
       onOpenShareRoom={handleOpenShareRoom}
       onOpenRoomModal={() => roomSync.setShowRoomModal(true)}
       onOpenUserHub={() => setShowPlanManagerModal(true)}
+      onOpenAgentApi={() => setShowAgentApiModal(true)}
+      isAgentApiEnabled={apiAccess.enabled}
       isPendingLoginEditor={isPendingLoginEditor}
       onOpenEditorLogin={() => setShowEditorLoginModal(true)}
       onPromptFork={() => setShowReadOnlyForkModal(true)}
@@ -1079,7 +1246,11 @@ export function App() {
     showEditorLoginModal ||
     showCommandPalette ||
     showShortcutsModal ||
+    showAndroidTestingModal ||
+    showWebAccessModal ||
+    showRateAppModal ||
     showShareRoomModal ||
+    showAgentApiModal ||
     pendingConfirm !== null ||
     project.showAddPlanModal ||
     people.showPeopleModal ||
@@ -1113,6 +1284,7 @@ export function App() {
     { id: "people", isOpen: people.showPeopleModal, close: () => people.setShowPeopleModal(false) },
     { id: "share", isOpen: sharing.showShareModal, close: () => sharing.setShowShareModal(false) },
     { id: "share-room", isOpen: showShareRoomModal, close: () => setShowShareRoomModal(false) },
+    { id: "agent-api", isOpen: showAgentApiModal, close: () => setShowAgentApiModal(false) },
     { id: "auto-save", isOpen: autoSave.showAutoSaveModal, close: () => autoSave.setShowAutoSaveModal(false) },
     {
       id: "version-history",
@@ -1123,6 +1295,9 @@ export function App() {
     { id: "verification", isOpen: auth.showVerificationModal, close: () => auth.setShowVerificationModal(false) },
     { id: "command-palette", isOpen: showCommandPalette, close: () => setShowCommandPalette(false) },
     { id: "shortcuts", isOpen: showShortcutsModal, close: () => setShowShortcutsModal(false) },
+    { id: "android-testing", isOpen: showAndroidTestingModal, close: handleCloseAndroidTestingModal },
+    { id: "web-access", isOpen: showWebAccessModal, close: () => setShowWebAccessModal(false) },
+    { id: "rate-app", isOpen: showRateAppModal, close: () => setShowRateAppModal(false) },
     { id: "confirm", isOpen: pendingConfirm !== null, close: () => setPendingConfirm(null) },
     { id: `modal-${topModalId}`, isOpen: Boolean(topModalId), close: closeTopModal }
   ];
@@ -1203,8 +1378,12 @@ export function App() {
           canInstall={platform.canInstall}
           isIosSafari={platform.isIosSafari}
           isStandalone={platform.isStandalone}
+          isTwa={platform.isTwa}
           onInstall={platform.promptInstall}
           onApplyUpdate={applySavedUpdate}
+          onOpenAndroidTesting={() => setShowAndroidTestingModal(true)}
+          onOpenWebAccess={() => setShowWebAccessModal(true)}
+          onOpenRateApp={() => setShowRateAppModal(true)}
           appModeLabel={platform.isTwa ? "Android App" : platform.isStandalone ? "Standalone App" : "Web"}
         />
       ) : (
@@ -1228,6 +1407,8 @@ export function App() {
           isLoadingAuth={auth.isLoadingAuth}
           isSigningIn={auth.isSigningIn}
           onOpenUserHub={() => setShowPlanManagerModal(true)}
+          onOpenAgentApi={() => setShowAgentApiModal(true)}
+          isAgentApiEnabled={apiAccess.enabled}
           isGitHubVerified={isGitHubVerified}
           onOpenVerificationModal={onOpenVerificationModal}
           onLogin={auth.loginWithGitHub}
@@ -1260,7 +1441,21 @@ export function App() {
           onDeleteRoom={isRoomOwner && auth.userProfile ? handleDeleteActiveRoom : undefined}
           canInstall={platform.canInstall}
           isStandalone={platform.isStandalone}
+          isTwa={platform.isTwa}
           onInstall={platform.promptInstall}
+          onOpenAndroidTesting={() => setShowAndroidTestingModal(true)}
+          onOpenWebAccess={() => setShowWebAccessModal(true)}
+        />
+      )}
+
+      {!isAppBannerDismissed && !mobile.isImmersiveLandscape && (
+        <AppDistributionBanner
+          isAppContext={isAppContext}
+          isMobile={mobile.isMobile}
+          onOpenAndroidTesting={() => setShowAndroidTestingModal(true)}
+          onOpenWebAccess={() => setShowWebAccessModal(true)}
+          onOpenRateApp={() => setShowRateAppModal(true)}
+          onDismiss={handleDismissAppBanner}
         />
       )}
 
@@ -1338,6 +1533,8 @@ export function App() {
               <ViewRouter
                 key={project.activeProjectId}
                 registerNoteBack={registerNoteBack}
+                notesIntent={notesIntent}
+                onConsumeNotesIntent={handleConsumeNotesIntent}
                 onOpenMonteCarlo={() => setShowRisk(true)}
                 remotePresence={remotePresence}
                 onInspectTask={setInspectedTaskId}
@@ -1348,8 +1545,10 @@ export function App() {
                 parsedData={editor.parsedData}
                 ganttDisplayData={ganttDisplayData}
                 handleGanttCommit={handleGanttCommit}
-                viewport={viewport}
+                onApplyTaskSortOrder={handleApplyTaskSortOrder}
+                viewport={viewportWithAutoColor}
                 dateFilter={dateFilter}
+                categoryFilter={worksheetCategoryFilter}
                 tasks={tasks}
                 people={people}
                 taskDetail={taskDetail}
@@ -1388,8 +1587,16 @@ export function App() {
           onCapture={milestone => { setCaptureExpanded(false); setCapture({ milestone }); }} />
       )}
 
-      {capture && !isReadOnly && <QuickCapture milestone={capture.milestone} onClose={() => setCapture(null)}
-        onCreate={draft => tasks.createTask({ ...draft, status: capture.status })} />}
+      {capture && !isReadOnly && <QuickCapture
+        milestone={capture.milestone}
+        defaultColor={(() => {
+          const cats = editor.parsedData?.categories;
+          const firstKey = cats ? Object.keys(cats)[0] : undefined;
+          return firstKey ? cats?.[firstKey]?.color : undefined;
+        })()}
+        onClose={() => setCapture(null)}
+        onCreate={draft => tasks.createTask({ ...draft, status: capture.status })}
+      />}
       {/* Modals & Popups */}
       <ModalHost
         showPromptModal={showPromptModal}
@@ -1418,6 +1625,9 @@ export function App() {
         showShareRoomModal={showShareRoomModal}
         setShowShareRoomModal={setShowShareRoomModal}
         shareModalRoomId={shareModalRoomId}
+        showAgentApiModal={showAgentApiModal}
+        setShowAgentApiModal={setShowAgentApiModal}
+        apiAccess={apiAccess}
       />
 
       <ReadOnlyForkModal
@@ -1471,6 +1681,21 @@ export function App() {
       <ShortcutsModal
         show={showShortcutsModal}
         onClose={() => setShowShortcutsModal(false)}
+      />
+
+      <AndroidTestingModal
+        show={showAndroidTestingModal}
+        onClose={handleCloseAndroidTestingModal}
+      />
+
+      <WebAccessModal
+        show={showWebAccessModal}
+        onClose={() => setShowWebAccessModal(false)}
+      />
+
+      <RateAppModal
+        show={showRateAppModal}
+        onClose={() => setShowRateAppModal(false)}
       />
 
       {pendingConfirm && <ConfirmDialog {...pendingConfirm} onCancel={() => setPendingConfirm(null)} />}

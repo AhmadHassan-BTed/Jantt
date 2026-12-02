@@ -7,19 +7,42 @@
  * Drawing happens in CSS pixels and is scaled to the backing store (`devicePixelRatio`).
  */
 
-import type { JanttData, Task, DependencyType, HorizontalVirtualWindow, VerticalVirtualWindow } from "@jantt/core";
+import type {
+  AutoColorConfig,
+  AutoColorPlanContext,
+  DayShadingConfig,
+  JanttData,
+  NormalizedDayShadingConfig,
+  Task,
+  DependencyType,
+  HorizontalVirtualWindow,
+  VerticalVirtualWindow,
+  TimeFormat
+} from "@jantt/core";
 import {
+  buildAutoColorPlanContext,
   calculateCriticalPath,
   computeVerticalVirtualWindow,
   computeHorizontalVirtualWindow,
+  formatTimeOfDay,
+  getSubDayTickStepMinutes,
   getTaskDependencyRelations,
-  isValidISODate
+  hasTimeComponent,
+  isEpochDayShaded,
+  isValidISODate,
+  MINUTES_PER_DAY,
+  normalizeAutoColorConfig,
+  normalizeDayShadingConfig,
+  toEpochDay,
+  toEpochMinutes,
+  toTaskEndEpochMinutes
 } from "@jantt/core";
 import { SpatialGanttGrid, type HitTestResult } from "./spatial-grid.js";
 
 export interface CanvasColorConfig {
   background: string;
   rowAlt: string;
+  shadedDay?: string;
   border: string;
   text: string;
   textMuted: string;
@@ -33,6 +56,10 @@ export interface CanvasRendererOptions {
   dayWidth?: number;
   headerHeight?: number;
   showCriticalPath?: boolean;
+  showWeekends?: boolean;
+  dayShading?: DayShadingConfig;
+  timeFormat?: TimeFormat;
+  autoColor?: AutoColorConfig;
   /** Base color preset; `colors` overrides individual entries ("custom" uses the dark preset as base). */
   theme?: "swiss-dark" | "swiss-light" | "custom";
   colors?: Partial<CanvasColorConfig>;
@@ -41,6 +68,8 @@ export interface CanvasRendererOptions {
 export interface ViewportState {
   /** The local or remote selections to outline in this frame. */
   highlightedTaskIds?: ReadonlySet<string>;
+  /** Tasks dimmed by active filters (category, date, person, completed) in Dim mode. */
+  dimmedTaskIds?: ReadonlySet<string>;
   scrollX: number;
   scrollY: number;
   /** Viewport size in CSS pixels. */
@@ -53,6 +82,7 @@ export interface ViewportState {
 const DEFAULT_DARK_COLORS: CanvasColorConfig = {
   background: "#080D18",
   rowAlt: "rgba(255, 255, 255, 0.02)",
+  shadedDay: "rgba(255, 255, 255, 0.115)",
   border: "#1E293B",
   text: "#F8FAFC",
   textMuted: "#64748B",
@@ -64,6 +94,7 @@ const DEFAULT_DARK_COLORS: CanvasColorConfig = {
 const DEFAULT_LIGHT_COLORS: CanvasColorConfig = {
   background: "#FFFFFF",
   rowAlt: "rgba(0, 0, 0, 0.02)",
+  shadedDay: "rgba(15, 23, 42, 0.068)",
   border: "#E2E8F0",
   text: "#0F172A",
   textMuted: "#64748B",
@@ -97,6 +128,11 @@ export class CanvasTimelineRenderer {
   private dayWidth: number;
   private headerHeight: number;
   private showCriticalPath: boolean;
+  private dayShading: NormalizedDayShadingConfig;
+  private timeFormat: TimeFormat;
+  private autoColor: Required<AutoColorConfig>;
+  private autoColorContext: AutoColorPlanContext | null = null;
+  private autoColorCacheKey = "";
   private theme: string;
   private colorOverrides: Partial<CanvasColorConfig>;
   private colors: CanvasColorConfig;
@@ -109,9 +145,10 @@ export class CanvasTimelineRenderer {
   private indexedTasks: Task[] | undefined;
   private indexedTaskCount = 0;
   private rows: Task[] = [];
-  private startDays = new Float64Array(0); // day offset from timelineStart; NaN when undated
-  private spanDays = new Float64Array(0); // inclusive duration in days (>= 1)
+  private startDays = new Float64Array(0); // day offset from timelineStart (fractional for sub-day tasks); NaN when undated
+  private spanDays = new Float64Array(0); // duration in days (fractional for sub-day tasks)
   private milestones = new Uint8Array(0);
+  private timedStarts = new Uint8Array(0); // 1 when milestone/task has explicit time component
   private edges: DependencyEdge[] = [];
   private timelineStartDay = DEFAULT_START_DAY; // days since the Unix epoch
   private criticalIds: Set<string> | null = null;
@@ -128,6 +165,9 @@ export class CanvasTimelineRenderer {
     this.dayWidth = options.dayWidth || 40;
     this.headerHeight = options.headerHeight || 48;
     this.showCriticalPath = options.showCriticalPath ?? true;
+    this.dayShading = normalizeDayShadingConfig(options.dayShading, options.showWeekends);
+    this.timeFormat = options.timeFormat === "24h" ? "24h" : "12h";
+    this.autoColor = normalizeAutoColorConfig(options.autoColor ?? plan.meta?.autoColor);
     this.theme = options.theme || "swiss-dark";
     this.colorOverrides = { ...(options.colors || {}) };
     this.colors = this.resolveColors();
@@ -145,6 +185,7 @@ export class CanvasTimelineRenderer {
       return;
     }
     this.plan = plan;
+    this.autoColorContext = null;
     this.indexPlan();
     this.spatialGrid.update(this.rows, this.timelineStart, this.rowHeight, this.dayWidth);
   }
@@ -154,13 +195,37 @@ export class CanvasTimelineRenderer {
     if (options.dayWidth !== undefined && options.dayWidth > 0) this.dayWidth = options.dayWidth;
     if (options.headerHeight !== undefined && options.headerHeight >= 0) this.headerHeight = options.headerHeight;
     if (options.showCriticalPath !== undefined) this.showCriticalPath = options.showCriticalPath;
+    if ("dayShading" in options || "showWeekends" in options) {
+      if (options.dayShading !== undefined) {
+        this.dayShading = normalizeDayShadingConfig(options.dayShading, options.showWeekends);
+      } else if (options.showWeekends !== undefined) {
+        this.dayShading = { ...this.dayShading, enabled: Boolean(options.showWeekends) };
+      }
+    }
+    if (options.timeFormat !== undefined) this.timeFormat = options.timeFormat === "24h" ? "24h" : "12h";
+    if ("autoColor" in options) {
+      this.autoColor = normalizeAutoColorConfig(options.autoColor ?? this.plan.meta?.autoColor);
+      this.autoColorContext = null;
+    }
     if (options.theme !== undefined) this.theme = options.theme;
     if (options.colors) this.colorOverrides = { ...this.colorOverrides, ...options.colors };
     if (options.theme !== undefined || options.colors) {
       this.colors = this.resolveColors();
+      this.autoColorContext = null;
       this.labelColorCache.clear(); // unparseable bar colors fall back to the theme text color
     }
     this.spatialGrid.update(this.rows, this.timelineStart, this.rowHeight, this.dayWidth);
+  }
+
+  private getAutoColorContext(): AutoColorPlanContext {
+    const key = `${this.planVersion}|${this.autoColor.strategy}|${this.autoColor.muteCompleted}|${this.autoColor.soonDays}|${this.colors.primary}`;
+    if (!this.autoColorContext || this.autoColorCacheKey !== key) {
+      this.autoColorContext = buildAutoColorPlanContext(this.plan, this.autoColor, {
+        fallbackColor: this.colors.primary
+      });
+      this.autoColorCacheKey = key;
+    }
+    return this.autoColorContext;
   }
 
   private resolveColors(): CanvasColorConfig {
@@ -180,22 +245,35 @@ export class CanvasTimelineRenderer {
     const startDays = new Float64Array(count);
     const spanDays = new Float64Array(count);
     const milestones = new Uint8Array(count);
+    const timedStarts = new Uint8Array(count);
 
     let minDay = dayNumber(this.plan.meta?.start);
     let maxDay = dayNumber(this.plan.meta?.end);
     for (let i = 0; i < count; i++) {
-      const start = dayNumber(rows[i].start);
-      const end = dayNumber(rows[i].end);
-      if (Number.isNaN(start) || Number.isNaN(end)) {
+      const task = rows[i];
+      const startDayInt = dayNumber(task.start);
+      const endDayInt = dayNumber(task.end);
+      if (Number.isNaN(startDayInt) || Number.isNaN(endDayInt)) {
         startDays[i] = NaN;
         continue;
       }
-      startDays[i] = start;
-      spanDays[i] = Math.max(1, end - start + 1);
+      const isMilestone = task.milestone === true;
+      const startTimed = hasTimeComponent(task.start);
+      const hasSubDay = startTimed || (!isMilestone && hasTimeComponent(task.end));
+      timedStarts[i] = startTimed ? 1 : 0;
+      if (hasSubDay) {
+        const sMin = toEpochMinutes(task.start);
+        const eMin = isMilestone ? sMin : toTaskEndEpochMinutes(task.end);
+        startDays[i] = sMin / MINUTES_PER_DAY;
+        spanDays[i] = isMilestone ? 0 : Math.max(0, eMin - sMin) / MINUTES_PER_DAY;
+      } else {
+        startDays[i] = startDayInt;
+        spanDays[i] = Math.max(1, endDayInt - startDayInt + 1);
+      }
       // Only flagged tasks are diamonds; a single-day task is a one-day bar (MS Project / P6 semantics).
-      milestones[i] = rows[i].milestone === true ? 1 : 0;
-      if (!(start >= minDay)) minDay = start;
-      if (!(end <= maxDay)) maxDay = end;
+      milestones[i] = isMilestone ? 1 : 0;
+      if (!(startDayInt >= minDay)) minDay = startDayInt;
+      if (!(endDayInt <= maxDay)) maxDay = endDayInt;
     }
 
     if (Number.isNaN(minDay)) minDay = Number.isNaN(maxDay) ? DEFAULT_START_DAY : Math.min(maxDay, DEFAULT_START_DAY);
@@ -230,6 +308,7 @@ export class CanvasTimelineRenderer {
     this.startDays = startDays;
     this.spanDays = spanDays;
     this.milestones = milestones;
+    this.timedStarts = timedStarts;
     this.edges = edges;
     this.criticalIds = null;
     this.minimapLayer = null;
@@ -322,10 +401,10 @@ export class CanvasTimelineRenderer {
     this.drawGrid(ctx, vertWindow, horizWindow);
 
     // 5. Draw visible task bars and milestones
-    this.drawTaskBars(ctx, vertWindow, horizWindow, critical, viewport.highlightedTaskIds);
+    this.drawTaskBars(ctx, vertWindow, horizWindow, critical, viewport.highlightedTaskIds, viewport.dimmedTaskIds);
 
     // 6. Draw dependencies
-    this.drawDependencies(ctx, vertWindow, horizWindow, critical);
+    this.drawDependencies(ctx, vertWindow, horizWindow, critical, viewport.dimmedTaskIds);
 
     ctx.restore();
 
@@ -342,29 +421,48 @@ export class CanvasTimelineRenderer {
     const top = vert.startIndex * rowHeight;
     const bottom = vert.endIndex * rowHeight;
 
-    // Alternating row stripes and weekend columns share the subtle stripe tint
+    // Alternating row stripes
     ctx.fillStyle = colors.rowAlt;
     for (let i = vert.startIndex; i < vert.endIndex; i++) {
       if (i % 2 === 1) {
         ctx.fillRect(gridLeft, i * rowHeight, gridRight - gridLeft, rowHeight);
       }
     }
-    if (dayWidth >= 8) {
+    // Composable shaded day columns (weekends, odd/even days, month ends, custom weekdays)
+    if (this.dayShading.enabled && dayWidth >= 8) {
+      ctx.fillStyle = colors.shadedDay || colors.rowAlt;
       for (let d = horiz.startDayOffset; d <= horiz.endDayOffset; d++) {
-        const dow = dayOfWeek(this.timelineStartDay + d);
-        if (dow === 0 || dow === 6) ctx.fillRect(d * dayWidth, top, dayWidth, bottom - top);
+        if (isEpochDayShaded(this.timelineStartDay + d, this.dayShading)) {
+          ctx.fillRect(d * dayWidth, top, dayWidth, bottom - top);
+        }
       }
     }
 
-    // Vertical day grid lines
+    // Vertical grid lines (day columns or adaptive sub-day ticks when zoomed to hour/minute)
     ctx.strokeStyle = colors.gridLine;
     ctx.lineWidth = 1;
     ctx.beginPath();
 
-    for (let d = horiz.startDayOffset; d <= horiz.endDayOffset; d++) {
-      const x = d * dayWidth;
-      ctx.moveTo(x, top);
-      ctx.lineTo(x, bottom);
+    if (dayWidth >= 180) {
+      const subScale = dayWidth >= 1440 ? "minute" : "hour";
+      const stepMin = getSubDayTickStepMinutes(subScale, dayWidth);
+      const pxPerMin = dayWidth / MINUTES_PER_DAY;
+      const firstStep = Math.max(0, Math.floor((horiz.startDayOffset * MINUTES_PER_DAY) / stepMin));
+      const lastStep = Math.min(
+        Math.ceil(((horiz.endDayOffset + 1) * MINUTES_PER_DAY) / stepMin),
+        firstStep + 400
+      );
+      for (let s = firstStep; s <= lastStep; s++) {
+        const x = s * stepMin * pxPerMin;
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bottom);
+      }
+    } else {
+      for (let d = horiz.startDayOffset; d <= horiz.endDayOffset; d++) {
+        const x = d * dayWidth;
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bottom);
+      }
     }
     ctx.stroke();
 
@@ -391,10 +489,11 @@ export class CanvasTimelineRenderer {
     vert: VerticalVirtualWindow,
     horiz: HorizontalVirtualWindow,
     critical: Set<string> | null,
-    highlighted?: ReadonlySet<string>
+    highlighted?: ReadonlySet<string>,
+    dimmed?: ReadonlySet<string>
   ) {
     const { rows, startDays, spanDays, milestones, rowHeight, dayWidth, colors } = this;
-    const categories = this.plan.categories || {};
+    const autoColorContext = this.getAutoColorContext();
 
     const BAR_HEIGHT = Math.max(16, rowHeight - 12);
     const BAR_Y_OFFSET = (rowHeight - BAR_HEIGHT) / 2;
@@ -414,21 +513,25 @@ export class CanvasTimelineRenderer {
         continue;
       }
 
+      const isDimmed = Boolean(dimmed && dimmed.has(t.id));
+      if (isDimmed) ctx.globalAlpha = 0.24;
+
       const barX = startDay * dayWidth;
       const barY = i * rowHeight + BAR_Y_OFFSET;
-      const barW = durationDays * dayWidth;
+      const barW = Math.max(durationDays * dayWidth, this.timedStarts[i] || hasTimeComponent(t.end) ? 4 : 0);
       const textY = barY + BAR_HEIGHT / 2;
       const label = String(t.label || t.name || t.id);
       const isSelected = highlighted?.has(t.id);
       const isCritical = critical !== null && critical.has(t.id);
 
-      // Task color, then category color, then the theme primary (matches the DOM renderer)
-      const barColor = (typeof t.color === "string" && t.color) || categories[t.category]?.color || colors.primary;
+      // Resolved visual color: Auto-Color lens (non-destructive) or manual custom color / category color
+      const resolvedVisual = autoColorContext.resolve(t, colors.primary);
+      const barColor = resolvedVisual.fillColor;
 
       if (milestones[i]) {
         // Draw Milestone Diamond
         const size = BAR_HEIGHT * 0.8;
-        const cx = barX + dayWidth / 2;
+        const cx = this.timedStarts[i] ? barX : barX + dayWidth / 2;
 
         ctx.save();
         ctx.translate(cx, textY);
@@ -491,13 +594,14 @@ export class CanvasTimelineRenderer {
 
         // Label: inside wide bars (truncated with an ellipsis, contrast-aware), otherwise after the bar
         if (barW > 60) {
-          ctx.fillStyle = this.labelColorOn(barColor);
+          ctx.fillStyle = resolvedVisual.textColor || this.labelColorOn(barColor);
           ctx.fillText(this.fitLabel(ctx, label, barW - 16), barX + 8, textY);
         } else {
           ctx.fillStyle = colors.text;
           ctx.fillText(label, barX + barW + 6, textY);
         }
       }
+      if (isDimmed) ctx.globalAlpha = 1;
     }
   }
 
@@ -505,7 +609,7 @@ export class CanvasTimelineRenderer {
   private anchorX(row: number, atEnd: boolean, halfDiamond: number): number {
     const x = this.startDays[row] * this.dayWidth;
     if (this.milestones[row]) {
-      const cx = x + this.dayWidth / 2;
+      const cx = this.timedStarts[row] ? x : x + this.dayWidth / 2;
       return atEnd ? cx + halfDiamond : cx - halfDiamond;
     }
     return atEnd ? x + this.spanDays[row] * this.dayWidth : x;
@@ -515,11 +619,13 @@ export class CanvasTimelineRenderer {
     ctx: CanvasRenderingContext2D,
     vert: VerticalVirtualWindow,
     horiz: HorizontalVirtualWindow,
-    critical: Set<string> | null
+    critical: Set<string> | null,
+    dimmed?: ReadonlySet<string>
   ) {
-    const { edges, startDays, dayWidth, rowHeight, colors } = this;
+    const { edges, rows, startDays, dayWidth, rowHeight, colors } = this;
     if (edges.length === 0 || vert.endIndex <= vert.startIndex) return;
     const criticalEdges = critical !== null ? this.criticalEdges : null;
+    const hasDimmed = Boolean(dimmed && dimmed.size > 0);
 
     const firstRow = vert.startIndex;
     const lastRow = vert.endIndex - 1;
@@ -531,6 +637,8 @@ export class CanvasTimelineRenderer {
     // that pass through the viewport are drawn too.
     const normal: number[] = [];
     const criticalLinks: number[] = [];
+    const dimmedNormal: number[] = [];
+    const dimmedCritical: number[] = [];
     for (let k = 0; k < edges.length; k++) {
       const { pred, succ, type } = edges[k];
       if ((pred < succ ? succ : pred) < firstRow || (pred < succ ? pred : succ) > lastRow) continue;
@@ -538,7 +646,23 @@ export class CanvasTimelineRenderer {
       const fromX = this.anchorX(pred, type === "FS" || type === "FF", halfDiamond);
       const toX = this.anchorX(succ, type === "FF" || type === "SF", halfDiamond);
       if (Math.max(fromX, toX) + LINK_STUB < minX || Math.min(fromX, toX) - LINK_STUB > maxX) continue;
-      (criticalEdges !== null && criticalEdges[k] === 1 ? criticalLinks : normal).push(k);
+      const isCrit = criticalEdges !== null && criticalEdges[k] === 1;
+      const isEdgeDimmed =
+        hasDimmed &&
+        Boolean((rows[pred] && dimmed!.has(rows[pred].id)) || (rows[succ] && dimmed!.has(rows[succ].id)));
+      if (isEdgeDimmed) {
+        (isCrit ? dimmedCritical : dimmedNormal).push(k);
+      } else {
+        (isCrit ? criticalLinks : normal).push(k);
+      }
+    }
+
+    if (dimmedNormal.length > 0 || dimmedCritical.length > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      this.strokeLinks(ctx, dimmedNormal, colors.primary, halfDiamond);
+      this.strokeLinks(ctx, dimmedCritical, colors.critical, halfDiamond);
+      ctx.restore();
     }
 
     this.strokeLinks(ctx, normal, colors.primary, halfDiamond);
@@ -631,6 +755,75 @@ export class CanvasTimelineRenderer {
     ctx.strokeStyle = colors.border;
     ctx.beginPath();
 
+    if (dayWidth >= 180) {
+      const isMinuteScale = dayWidth >= 1440;
+      const subScale = isMinuteScale ? "minute" : "hour";
+      const stepMin = getSubDayTickStepMinutes(subScale, dayWidth);
+      const pxPerMin = dayWidth / MINUTES_PER_DAY;
+      const firstVisMin = Math.max(0, Math.floor(scrollX / pxPerMin));
+      const lastVisMin = Math.min(this.totalDays * MINUTES_PER_DAY, Math.ceil((scrollX + width) / pxPerMin));
+
+      if (isMinuteScale) {
+        const hourW = dayWidth / 24;
+        const firstHour = Math.max(0, Math.floor(firstVisMin / 60));
+        const lastHour = Math.min(this.totalDays * 24 - 1, Math.ceil(lastVisMin / 60), firstHour + 80);
+        for (let hIdx = firstHour; hIdx <= lastHour; hIdx++) {
+          const day = this.timelineStartDay + Math.floor(hIdx / 24);
+          const hour24 = hIdx % 24;
+          const x = hIdx * hourW;
+          const nextX = x + hourW;
+          const dObj = new Date(day * DAY_MS);
+          const text = `${MONTH_LABELS[dObj.getUTCMonth()]} ${dObj.getUTCDate()} · ${formatTimeOfDay(hour24, 0, this.timeFormat, true)}`;
+          const pinnedX = x < scrollX ? Math.min(scrollX + 6, nextX - 96) : x + 6;
+          ctx.fillText(text, pinnedX, tierY / 2 + 1);
+          if (x >= scrollX) {
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, tierY);
+          }
+        }
+      } else {
+        for (let d = horiz.startDayOffset; d <= horiz.endDayOffset; d++) {
+          const day = this.timelineStartDay + d;
+          const dObj = new Date(day * DAY_MS);
+          const x = d * dayWidth;
+          const nextX = x + dayWidth;
+          const text = `${MONTH_LABELS[dObj.getUTCMonth()]} ${dObj.getUTCDate()}, ${dObj.getUTCFullYear()}`;
+          const pinnedX = x < scrollX ? Math.min(scrollX + 6, nextX - 104) : x + 6;
+          ctx.fillText(text, pinnedX, tierY / 2 + 1);
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, tierY);
+        }
+      }
+      ctx.stroke();
+
+      ctx.font = DAY_FONT;
+      ctx.textAlign = "center";
+      ctx.fillStyle = colors.textMuted;
+      const tickY = tierY + (headerHeight - tierY) / 2;
+      const firstTick = Math.max(0, Math.floor(firstVisMin / stepMin));
+      const lastTick = Math.min(
+        Math.ceil((this.totalDays * MINUTES_PER_DAY) / stepMin) - 1,
+        Math.ceil(lastVisMin / stepMin),
+        firstTick + 300
+      );
+      for (let s = firstTick; s <= lastTick; s++) {
+        const mStart = s * stepMin;
+        const dayMin = mStart % MINUTES_PER_DAY;
+        const hour24 = Math.floor(dayMin / 60);
+        const minOfHour = dayMin % 60;
+        const slotW = stepMin * pxPerMin;
+        const label =
+          subScale === "hour"
+            ? formatTimeOfDay(hour24, 0, this.timeFormat, true)
+            : slotW >= 54
+              ? formatTimeOfDay(hour24, minOfHour, this.timeFormat, minOfHour === 0)
+              : `:${String(minOfHour).padStart(2, "0")}`;
+        ctx.fillText(label, mStart * pxPerMin + slotW / 2, tickY);
+      }
+      ctx.restore();
+      return;
+    }
+
     const first = new Date((this.timelineStartDay + firstVisible) * DAY_MS);
     let year = first.getUTCFullYear();
     let month = first.getUTCMonth();
@@ -686,6 +879,14 @@ export class CanvasTimelineRenderer {
 
     // Bottom tier: every day number when there is room, otherwise Mondays only
     const everyDay = dayWidth >= 18;
+    if (this.dayShading.enabled && dayWidth >= 8) {
+      ctx.fillStyle = colors.shadedDay || colors.rowAlt;
+      for (let d = horiz.startDayOffset; d <= horiz.endDayOffset; d++) {
+        if (isEpochDayShaded(this.timelineStartDay + d, this.dayShading)) {
+          ctx.fillRect(d * dayWidth, tierY, dayWidth, headerHeight - tierY);
+        }
+      }
+    }
     if (everyDay || dayWidth * 7 >= 28) {
       ctx.font = DAY_FONT;
       ctx.textAlign = "center";
@@ -832,7 +1033,19 @@ export class CanvasTimelineRenderer {
       return;
     }
 
-    const key = [this.planVersion, width, height, pixelRatio, this.rowHeight, this.colors.primary, this.colors.critical, critical ? 1 : 0].join("|");
+    const key = [
+      this.planVersion,
+      width,
+      height,
+      pixelRatio,
+      this.rowHeight,
+      this.colors.primary,
+      this.colors.critical,
+      critical ? 1 : 0,
+      this.autoColor.strategy,
+      this.autoColor.muteCompleted ? 1 : 0,
+      this.autoColor.soonDays
+    ].join("|");
     if (!this.minimapLayer || this.minimapLayer.key !== key) {
       const canvas = new OffscreenCanvas(Math.max(1, Math.round(width * pixelRatio)), Math.max(1, Math.round(height * pixelRatio)));
       const layerCtx = canvas.getContext("2d");
@@ -857,6 +1070,16 @@ export class CanvasTimelineRenderer {
     const xPerDay = width / this.totalDays;
     const yPerRow = height / rows.length;
     const barHeight = Math.max(1.5, (yPerRow * (rowHeight - 8)) / rowHeight);
+
+    if (this.autoColor.strategy !== "off" && rows.length <= 2000) {
+      const ctxColors = this.getAutoColorContext();
+      for (let i = 0; i < rows.length; i++) {
+        if (Number.isNaN(startDays[i])) continue;
+        ctx.fillStyle = ctxColors.resolve(rows[i], this.colors.primary).fillColor;
+        ctx.fillRect(startDays[i] * xPerDay, i * yPerRow, Math.max(2, spanDays[i] * xPerDay), barHeight);
+      }
+      return;
+    }
 
     // One pass per color keeps fillStyle changes to two per paint.
     for (const pass of critical ? [false, true] : [false]) {

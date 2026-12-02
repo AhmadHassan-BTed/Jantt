@@ -2,6 +2,7 @@ import { Task } from "@jantt/core";
 import { ITaskFilterStage, ITaskSorter, TaskQueryContext } from "./contracts";
 import { DateFilterStage } from "./filters/date-filter-stage";
 import { AssigneeFilterStage } from "./filters/assignee-filter-stage";
+import { CategoryFilterStage } from "./filters/category-filter-stage";
 import { CompletionFilterStage } from "./filters/completion-filter-stage";
 import { SearchQueryFilterStage } from "./filters/search-query-filter-stage";
 
@@ -25,6 +26,7 @@ export class TaskQueryPipeline {
     return new TaskQueryPipeline([
       new DateFilterStage(),
       new AssigneeFilterStage(),
+      new CategoryFilterStage(),
       new CompletionFilterStage(),
       new SearchQueryFilterStage()
     ]);

@@ -25,7 +25,9 @@ import {
   Loader2,
   Palette,
   PanelLeft,
-  Download
+  Download,
+  Smartphone,
+  Globe
 } from "lucide-react";
 import { themeManager } from "@jantt/core";
 import type { User as FirebaseUser } from "firebase/auth";
@@ -513,6 +515,8 @@ interface NavbarProps {
   /** A GitHub sign-in popup is open: the sign-in button is disabled until it settles. */
   isSigningIn?: boolean;
   onOpenUserHub?: () => void;
+  onOpenAgentApi?: () => void;
+  isAgentApiEnabled?: boolean;
   isGitHubVerified?: boolean;
   onOpenVerificationModal?: () => void;
   onLogin?: () => void;
@@ -526,7 +530,10 @@ interface NavbarProps {
   /** Chromium install prompt availability; the button disappears once installed. */
   canInstall?: boolean;
   isStandalone?: boolean;
+  isTwa?: boolean;
   onInstall?: () => void;
+  onOpenAndroidTesting?: () => void;
+  onOpenWebAccess?: () => void;
 
   /* Plans */
   activeProjectId: string;
@@ -579,6 +586,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   isLoadingAuth = false,
   isSigningIn = false,
   onOpenUserHub,
+  onOpenAgentApi,
+  isAgentApiEnabled = false,
   isGitHubVerified = false,
   onOpenVerificationModal,
   onLogin,
@@ -591,7 +600,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenShortcuts,
   canInstall = false,
   isStandalone = false,
+  isTwa = false,
   onInstall,
+  onOpenAndroidTesting,
+  onOpenWebAccess,
   activeProjectId,
   activePlanName,
   customProjects,
@@ -831,6 +843,34 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
+          {isStandalone || isTwa ? (
+            onOpenWebAccess && (
+              <button
+                type="button"
+                className="btn-nav nav-icon-btn nav-app-context-btn"
+                onClick={onOpenWebAccess}
+                title="Open or share the Jantt Web Version"
+                aria-label="Open Jantt Web Version"
+              >
+                <Globe size={13} style={{ color: "#38BDF8" }} aria-hidden="true" />
+                <span className="nav-label">Web</span>
+              </button>
+            )
+          ) : (
+            onOpenAndroidTesting && (
+              <button
+                type="button"
+                className="btn-nav nav-icon-btn nav-app-context-btn"
+                onClick={onOpenAndroidTesting}
+                title="Support releasing the free Jantt Android app (Early Testing)"
+                aria-label="Get Jantt Android App (Early Testing)"
+              >
+                <Smartphone size={13} style={{ color: "#22C55E" }} aria-hidden="true" />
+                <span className="nav-label">Android</span>
+              </button>
+            )
+          )}
+
           <button
             type="button"
             className="btn-nav nav-icon-btn"
@@ -938,6 +978,23 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
               <span className="nav-account-name nav-label">{userProfile ? accountName : "Signing in..."}</span>
             </button>
+
+            {onOpenAgentApi && userProfile && (
+              <button
+                type="button"
+                className={`nav-verify-badge ${isAgentApiEnabled ? "is-verified" : ""}`}
+                onClick={onOpenAgentApi}
+                title={
+                  isAgentApiEnabled
+                    ? "Cloud Agent API active: manage API keys, Remote MCP, and cloud endpoints."
+                    : "Cloud Agent API: view your UID or manage agent endpoint access."
+                }
+                aria-label="Cloud Agent API"
+              >
+                <KeyRound size={11} aria-hidden="true" />
+                <span className="nav-label">Agent API</span>
+              </button>
+            )}
 
             {onOpenVerificationModal && userProfile && (
               <button

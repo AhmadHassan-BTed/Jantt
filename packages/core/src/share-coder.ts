@@ -80,6 +80,7 @@ export function cleanPlanForSharing(data: JanttData): JanttData {
         if (copy.milestone === false) delete copy.milestone;
         if (copy.urgent === false) delete copy.urgent;
         if (copy.locked === false) delete copy.locked;
+        if (Array.isArray(copy.tags) && copy.tags.length === 0) delete copy.tags;
 
         return copy as Task;
       });
@@ -92,6 +93,7 @@ export function cleanPlanForSharing(data: JanttData): JanttData {
       .map((n) => {
         const copy: any = withoutInternalKeys(n as unknown as Record<string, unknown>);
         for (const key of SYNC_RECORD_KEYS) delete copy[key];
+        if (Array.isArray(copy.tags) && copy.tags.length === 0) delete copy.tags;
         return copy;
       });
   }

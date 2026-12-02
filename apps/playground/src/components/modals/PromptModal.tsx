@@ -32,7 +32,8 @@ Output ONLY raw, valid JSON conforming strictly to the Jantt JSON Schema (https:
     "start": "YYYY-MM-DD",
     "end": "YYYY-MM-DD",
     "defaultGapDays": 2,
-    "scale": "day" | "week" | "month" | "quarter" | "year",
+    "scale": "minute" | "hour" | "day" | "week" | "month" | "quarter" | "year",
+    "timeFormat": "12h" | "24h",
     "linkRouting": "orthogonal" | "curved" | "direct",
     "showCriticalPath": false,
     "showBaselines": true,
@@ -108,7 +109,7 @@ Output ONLY raw, valid JSON conforming strictly to the Jantt JSON Schema (https:
       "locked": false,
       "progress": 0.75,
       "milestone": false,
-      "status": "not-started" | "in-progress" | "submitted" | "completed" | "blocked",
+      "status": "not-started" | "in-progress" | "waiting" | "on-hold" | "attention-needed" | "blocked" | "submitted" | "completed" | "skipped" | "canceled" | "aborted",
       "urgent": false,
       "baseline": {
         "start": "YYYY-MM-DD",

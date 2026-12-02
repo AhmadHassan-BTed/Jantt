@@ -1,18 +1,36 @@
-import { Task, Category, TaskScheduleMetrics } from "../types";
-import { diffDays, formatHumanDate, isValidISODate, taskDurationDays } from "../date-math";
+import { Task, Category, TaskScheduleMetrics, TimeFormat } from "../types";
+import type { ResolvedTaskVisualColor } from "../auto-color";
+import {
+  diffDays,
+  formatDurationLabel,
+  formatHumanDate,
+  hasTimeComponent,
+  isValidISODate,
+  MINUTES_PER_DAY,
+  taskDurationMinutes,
+  toTaskEndEpochMinutes
+} from "../date-math";
 import { escapeHtml, getTaskDisplayName, sanitizeCssColor } from "../utils";
+import { normalizeTagsList } from "../tags";
 import { DEFAULT_CATEGORY } from "../constants";
 import { applyThemeVariables } from "../themes/manager";
 
 export interface TooltipOptions {
   theme?: Record<string, string>;
   themeClassName?: string;
+  timeFormat?: TimeFormat;
 }
 
 export interface TooltipController {
-  show: (task: Task, category: Category, e: MouseEvent, metrics?: TaskScheduleMetrics) => void;
+  show: (
+    task: Task,
+    category: Category,
+    e: MouseEvent,
+    metrics?: TaskScheduleMetrics,
+    visualColor?: ResolvedTaskVisualColor
+  ) => void;
   hide: () => void;
-  updateTheme: (theme?: Record<string, string>, themeClassName?: string) => void;
+  updateTheme: (theme?: Record<string, string>, themeClassName?: string, timeFormat?: TimeFormat) => void;
 }
 
 function formatDependsOn(dependsOn: Task["dependsOn"]): string {
@@ -37,10 +55,12 @@ export function createTooltipController(initialOptions: TooltipOptions = {}): To
   let activeCard: HTMLElement | null = null;
   let currentTheme = initialOptions.theme;
   let currentThemeClassName = initialOptions.themeClassName;
+  let currentTimeFormat: TimeFormat = initialOptions.timeFormat === "24h" ? "24h" : "12h";
 
-  const updateTheme = (theme?: Record<string, string>, themeClassName?: string) => {
+  const updateTheme = (theme?: Record<string, string>, themeClassName?: string, timeFormat?: TimeFormat) => {
     currentTheme = theme;
     currentThemeClassName = themeClassName;
+    if (timeFormat) currentTimeFormat = timeFormat;
   };
 
   const hide = () => {
@@ -50,11 +70,18 @@ export function createTooltipController(initialOptions: TooltipOptions = {}): To
     activeCard = null;
   };
 
-  const show = (task: Task, category: Category, e: MouseEvent, metrics?: TaskScheduleMetrics) => {
+  const show = (
+    task: Task,
+    category: Category,
+    e: MouseEvent,
+    metrics?: TaskScheduleMetrics,
+    visualColor?: ResolvedTaskVisualColor
+  ) => {
     hide();
     // Same rules as the layout/grid: only flagged tasks are milestones, durations are inclusive.
     const isMilestone = task.milestone === true;
-    const duration = taskDurationDays(task.start, task.end, isMilestone);
+    const durationMinutes = taskDurationMinutes(task.start, task.end, isMilestone);
+    const durationTag = isMilestone ? "0m" : formatDurationLabel(durationMinutes, "compact");
     const rawProgress = typeof task.progress === "number" && Number.isFinite(task.progress) ? task.progress : 0;
     const progressPercent = Math.max(0, Math.min(100, Math.round(rawProgress * 100)));
 
@@ -67,13 +94,30 @@ export function createTooltipController(initialOptions: TooltipOptions = {}): To
     const catColor = sanitizeCssColor(category.color, DEFAULT_CATEGORY.color);
     const cost = formatCost(task.estimatedCost);
     const dependsOnText = task.dependsOn ? formatDependsOn(task.dependsOn) : "";
+    const tags = normalizeTagsList(task.tags);
+    const tagsHtml = tags.length > 0
+      ? `<div class="jantt-hover-stat-row" style="align-items: flex-start;">
+          <span class="jantt-hover-stat-label">Tags</span>
+          <span class="jantt-hover-stat-value" style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px;">
+            ${tags.map((tag) => `<span class="jantt-hover-tag-pill">#${escapeHtml(tag)}</span>`).join("")}
+          </span>
+        </div>`
+      : "";
 
     let baselineHtml = "";
     if (task.baseline && isValidISODate(task.baseline.start) && isValidISODate(task.baseline.end)) {
-      const variance = diffDays(task.baseline.end, task.end);
+      const subDayBaseline =
+        hasTimeComponent(task.baseline.end) || hasTimeComponent(task.end);
+      const diffM = subDayBaseline
+        ? toTaskEndEpochMinutes(task.end) - toTaskEndEpochMinutes(task.baseline.end)
+        : diffDays(task.baseline.end, task.end) * MINUTES_PER_DAY;
+      const absLabel =
+        diffM % MINUTES_PER_DAY === 0
+          ? `${Math.abs(diffM) / MINUTES_PER_DAY}d`
+          : formatDurationLabel(Math.abs(diffM), "compact");
       const varianceText =
-        variance > 0 ? `+${variance}d slip` : variance < 0 ? `${variance}d ahead` : "on plan";
-      const varianceColor = variance > 0 ? "#F59E0B" : variance < 0 ? "#10B981" : "var(--jantt-text-muted)";
+        diffM > 0 ? `+${absLabel} slip` : diffM < 0 ? `-${absLabel} ahead` : "on plan";
+      const varianceColor = diffM > 0 ? "#F59E0B" : diffM < 0 ? "#10B981" : "var(--jantt-text-muted)";
       baselineHtml = `
         <div class="jantt-hover-stat-row">
           <span class="jantt-hover-stat-label">Baseline Plan</span>
@@ -101,9 +145,38 @@ export function createTooltipController(initialOptions: TooltipOptions = {}): To
 
     const priorityColor =
       task.priority === "urgent" ? "#E11D48" : task.priority === "high" ? "#D97706" : "var(--jantt-accent)";
+    const lensColor = visualColor?.isAutoColored ? sanitizeCssColor(visualColor.fillColor, catColor) : undefined;
+    const savedCustomColor = visualColor?.savedManualColor ?? sanitizeCssColor(task.color);
     card.style.setProperty("--jantt-hover-cat", catColor);
     card.style.setProperty("--jantt-hover-buffer", bufferColor);
     card.style.setProperty("--jantt-hover-priority", priorityColor);
+    if (lensColor) card.style.setProperty("--jantt-hover-lens", lensColor);
+    if (savedCustomColor) card.style.setProperty("--jantt-hover-manual", savedCustomColor);
+
+    const colorInfoHtml = visualColor?.isAutoColored
+      ? `
+        <div class="jantt-hover-stat-row">
+          <span class="jantt-hover-stat-label">Sheet Coloring</span>
+          <span class="jantt-hover-stat-value" style="display: inline-flex; align-items: center; gap: 5px; justify-content: flex-end;">
+            <span class="jantt-hover-dot" style="background: var(--jantt-hover-lens);"></span>
+            <span>${escapeHtml(visualColor.reason)}</span>
+            ${
+              savedCustomColor
+                ? `<span class="jantt-hover-saved-color" title="Saved custom color preserved"><span class="jantt-hover-dot" style="background: var(--jantt-hover-manual);"></span>saved</span>`
+                : ""
+            }
+          </span>
+        </div>`
+      : savedCustomColor && savedCustomColor.toLowerCase() !== catColor.toLowerCase()
+      ? `
+        <div class="jantt-hover-stat-row">
+          <span class="jantt-hover-stat-label">Custom Color</span>
+          <span class="jantt-hover-stat-value" style="display: inline-flex; align-items: center; gap: 5px; justify-content: flex-end;">
+            <span class="jantt-hover-dot" style="background: var(--jantt-hover-manual);"></span>
+            <span style="font-family: var(--jantt-font-mono);">${escapeHtml(savedCustomColor)}</span>
+          </span>
+        </div>`
+      : "";
 
     card.innerHTML = `
       <div class="jantt-hover-card-header">
@@ -125,12 +198,14 @@ export function createTooltipController(initialOptions: TooltipOptions = {}): To
         <div class="jantt-hover-stat-row">
           <span class="jantt-hover-stat-label">Timeline</span>
           <span class="jantt-hover-stat-value">
-            ${escapeHtml(formatHumanDate(task.start))} → ${escapeHtml(formatHumanDate(task.end))}
-            <span class="jantt-hover-duration-tag">(${escapeHtml(duration)}d)</span>
+            ${escapeHtml(formatHumanDate(task.start, true, currentTimeFormat))} → ${escapeHtml(formatHumanDate(task.end, true, currentTimeFormat))}
+            <span class="jantt-hover-duration-tag">(${escapeHtml(durationTag)})</span>
           </span>
         </div>
 
         ${baselineHtml}
+
+        ${colorInfoHtml}
 
         ${
           !isMilestone
@@ -212,6 +287,8 @@ export function createTooltipController(initialOptions: TooltipOptions = {}): To
         `
             : ""
         }
+
+        ${tagsHtml}
 
         ${
           task.notes

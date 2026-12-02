@@ -44,6 +44,10 @@ export class ProgressGestureStrategy implements IGestureStrategy {
         pHandle.title = `Drag progress (${Math.round(progress * 100)}%)`;
         pHandle.classList.add("is-active");
       }
+      const barPercent = barEl.querySelector<HTMLElement>(".jantt-bar-percent");
+      if (barPercent) {
+        barPercent.textContent = `${Math.round(progress * 100)}%`;
+      }
       barEl.classList.add("is-dragging-progress");
       barEl.classList.toggle("is-done", progress >= 1);
     }

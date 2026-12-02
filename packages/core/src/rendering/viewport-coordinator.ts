@@ -1,7 +1,7 @@
-import { Task, TimeScale, LinkRoutingStyle, RowHeightMode, JanttData, JanttOptions, ViewportOptions } from "../types";
+import { Task, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, JanttData, JanttOptions, ViewportOptions, AutoColorConfig, NormalizedDayShadingConfig, TaskSortConfig } from "../types";
 import { diffDays, isTaskOnDate } from "../date-math";
-import { buildViewportSnapshot, getTaskDisplayName } from "../utils";
-import { computeChartBounds, resolveHeaderHeight } from "../layout";
+import { buildViewportSnapshot, getTaskDisplayName, isTaskMatchingCategories } from "../utils";
+import { ChartBounds, computeChartBounds, resolveHeaderHeight } from "../layout";
 import {
   TOOLBAR_HEIGHT,
   ADD_ROW_HEIGHT,
@@ -12,14 +12,19 @@ import {
 export interface ViewportCoordinationState {
   currentScale: TimeScale;
   currentDayWidth: number;
+  timeFormat: TimeFormat;
   currentRouting: LinkRoutingStyle;
   rowHeightMode: RowHeightMode;
   customRowHeight: number;
   showCritical: boolean;
   showBaselines: boolean;
+  dayShading: NormalizedDayShadingConfig;
+  autoColor: Required<AutoColorConfig>;
   labelWidth: number;
   filterQuery: string;
   selectedDateFilter: string | null;
+  selectedCategories: string[];
+  taskSort: TaskSortConfig | null;
   renderedDayWidth: number;
   renderedStartDate: string;
   /**
@@ -40,9 +45,14 @@ export class ViewportCoordinator {
     allTasks: Task[],
     filterQuery: string,
     selectedDateFilter: string | null,
-    options: JanttOptions
+    options: JanttOptions,
+    selectedCategories?: readonly string[]
   ): Task[] {
     let displayTasks = allTasks.some((t) => t._deleted) ? allTasks.filter((t) => !t._deleted) : allTasks;
+
+    if (selectedCategories && selectedCategories.length > 0) {
+      displayTasks = displayTasks.filter((t) => isTaskMatchingCategories(t, selectedCategories));
+    }
 
     if (filterQuery.trim()) {
       const q = filterQuery.toLowerCase();
@@ -85,7 +95,8 @@ export class ViewportCoordinator {
     layoutOptions: ViewportOptions,
     rowHeightMode: RowHeightMode,
     customRowHeight: number,
-    readOnly?: boolean
+    readOnly?: boolean,
+    precomputedBounds?: ChartBounds
   ): number {
     if (rowHeightMode !== "fit") {
       return customRowHeight;
@@ -93,13 +104,15 @@ export class ViewportCoordinator {
 
     const toolbar = root.querySelector<HTMLElement>(".jantt-toolbar");
     const toolbarH = toolbar ? toolbar.offsetHeight : TOOLBAR_HEIGHT;
+    const legend = root.querySelector<HTMLElement>(".jantt-autocolor-legend");
+    const legendH = legend ? legend.offsetHeight : 0;
     const body = root.querySelector<HTMLElement>(".jantt-body-wrap");
     const horizontalScrollbarH = body ? Math.max(0, body.offsetHeight - body.clientHeight) : 0;
     const innerH = root.clientHeight || container.clientHeight;
 
-    const bounds = computeChartBounds(layoutData, layoutOptions);
+    const bounds = precomputedBounds ?? computeChartBounds(layoutData, layoutOptions);
     const headerH = resolveHeaderHeight(bounds.spansMultipleYears, layoutOptions.headerHeight);
-    const availH = innerH - toolbarH - horizontalScrollbarH - headerH;
+    const availH = innerH - toolbarH - legendH - horizontalScrollbarH - headerH;
     const count = Math.max(layoutData.tasks.length, 1);
 
     if (availH < MIN_ROW_HEIGHT) {
@@ -162,13 +175,19 @@ export class ViewportCoordinator {
       buildViewportSnapshot({
         scale: state.currentScale,
         dayWidth: state.currentDayWidth,
+        timeFormat: state.timeFormat,
         linkRouting: state.currentRouting,
         rowHeight: effectiveRowHeight,
         rowHeightMode: state.rowHeightMode,
         showCriticalPath: state.showCritical,
         showBaselines: state.showBaselines,
+        showWeekends: state.dayShading.enabled,
+        dayShading: state.dayShading,
         autoCascade: isAutoCascade,
+        autoColor: state.autoColor,
         selectedDate: state.selectedDateFilter,
+        selectedCategories: state.selectedCategories,
+        taskSort: state.taskSort,
         showDateFilterBadge: options.showDateFilterBadge ?? options.viewport?.showDateFilterBadge,
         filterTasksByDate: options.filterTasksByDate ?? options.viewport?.filterTasksByDate,
         labelWidth: state.labelWidth

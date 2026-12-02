@@ -19,19 +19,34 @@ describe("Kanban / Tasks status helpers", () => {
     expect(getKanbanColumn(task({ status: "blocked" }))).toBe("blocked");
     expect(getKanbanColumn(task({ status: "done" }))).toBe("completed");
     expect(getKanbanColumn(task({ status: "in-progress", progress: 1 }))).toBe("completed");
-    expect(getKanbanColumn(task({ status: "on-hold" }))).toBe("not-started");
+    expect(getKanbanColumn(task({ status: "waiting" }))).toBe("waiting");
+    expect(getKanbanColumn(task({ status: "on-hold" }))).toBe("on-hold");
+    expect(getKanbanColumn(task({ status: "attention-needed" }))).toBe("attention-needed");
+    expect(getKanbanColumn(task({ status: "skipped" }))).toBe("skipped");
+    expect(getKanbanColumn(task({ status: "canceled" }))).toBe("canceled");
+    expect(getKanbanColumn(task({ status: "cancelled" }))).toBe("canceled");
+    expect(getKanbanColumn(task({ status: "aborted" }))).toBe("aborted");
+    expect(getKanbanColumn(task({ status: "archived" }))).toBe("not-started");
     expect(getKanbanColumn(task({}))).toBe("not-started");
   });
 
   it("normalises select values but keeps unknown statuses visible", () => {
     expect(getStatusValue(task({ status: "done" }))).toBe("completed");
+    expect(getStatusValue(task({ status: "in-progress", progress: 1 }))).toBe("completed");
+    expect(getStatusValue(task({ status: "waiting" }))).toBe("waiting");
     expect(getStatusValue(task({ status: "on-hold" }))).toBe("on-hold");
+    expect(getStatusValue(task({ status: "attention-needed" }))).toBe("attention-needed");
+    expect(getStatusValue(task({ status: "skipped" }))).toBe("skipped");
+    expect(getStatusValue(task({ status: "canceled" }))).toBe("canceled");
+    expect(getStatusValue(task({ status: "cancelled" }))).toBe("canceled");
+    expect(getStatusValue(task({ status: "aborted" }))).toBe("aborted");
+    expect(getStatusValue(task({ status: "archived" }))).toBe("archived");
     expect(getStatusValue(task({ status: "" }))).toBe("not-started");
   });
 
   it("re-opening a completed task really re-opens it", () => {
     const done = task({ id: "A", status: "completed", progress: 1 });
-    for (const status of ["in-progress", "submitted", "blocked"]) {
+    for (const status of ["in-progress", "waiting", "on-hold", "attention-needed", "submitted", "blocked", "skipped", "canceled", "aborted"]) {
       const [moved] = applyTaskStatus([done], "A", status);
       expect(moved.status).toBe(status);
       expect(moved.progress).toBeLessThan(1);

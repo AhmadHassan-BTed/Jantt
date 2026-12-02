@@ -30,16 +30,17 @@ import {
   diffDays,
   getTodayISODate,
   isValidISODate,
+  normalizeSelectedCategories,
   sanitizeCssColor
 } from "@jantt/core";
 import type { SummarySortConfig, CompletedFilterMode, EffectivePerson } from "../../types";
-import { isTaskMatchingPersonFilter } from "../../utils";
+import { isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter } from "../../utils";
 import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
 import "./health.css";
 import { EvmKpiCards, formatMoney, getPlanCurrency } from "./EvmKpiCards";
 import { ScheduleHealthCard } from "./ScheduleHealthCard";
 import { EvmSCurveChart, computePlannedValueSeries } from "./EvmSCurveChart";
-import { tintColor } from "./KanbanView";
+import { getStatusValue, tintColor } from "./KanbanView";
 const MonteCarloModal = React.lazy(() =>
   import("../modals/MonteCarloModal").then(module => ({ default: module.MonteCarloModal }))
 );
@@ -56,6 +57,7 @@ interface BudgetKpiViewProps {
   effectivePeople: EffectivePerson[];
   teams: Team[];
   selectedPersonFilter?: string;
+  selectedCategoryFilter?: string | readonly string[];
   dateFilterBehavior?: "dim" | "hide";
   completedFilterMode?: CompletedFilterMode;
   /**
@@ -119,6 +121,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
   effectivePeople,
   teams,
   selectedPersonFilter = "all",
+  selectedCategoryFilter = "all",
   dateFilterBehavior = "dim",
   completedFilterMode = "show",
   onCommit,
@@ -693,7 +696,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
                   <div className="summary-mobile-card-top">
                     <span className="kanban-wbs-badge">{task.wbs || "-"}</span>
                     <span className="summary-mobile-card-title">{task.label || task.name || task.id}</span>
-                    <span className={`kanban-prio-badge is-status-${(task.status || "not-started").replace("-", "")}`}>
+                    <span className={`kanban-prio-badge is-status-${getStatusValue(task).replace(/-/g, "")}`}>
                       {completed ? "Done" : critical ? "Critical" : blocked ? "Blocked" : "Ready"}
                     </span>
                   </div>
@@ -751,15 +754,18 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
               const isCompleted = isTaskDone(t);
               const effectiveProgress = isCompleted ? 1.0 : Math.min(1, Math.max(0, Number(t.progress) || 0));
               const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
+              const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
               const isDateMatch = isTaskMatchingDateFilter(t);
               const isPersonFiltering = selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
+              const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
               const isFilterDimmed =
-                dateFilterBehavior === "dim" && ((!isDateMatch) || (isPersonFiltering && !isPersonMatch));
+                dateFilterBehavior === "dim" &&
+                ((!isDateMatch) || (isPersonFiltering && !isPersonMatch) || (isCategoryFiltering && !isCategoryMatch));
               const isCompletedDimmed = completedFilterMode === "dim" && isCompleted;
               const isDimmed = isFilterDimmed || isCompletedDimmed;
               const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);
               const teamColor = sanitizeCssColor(assigneeInfo.team?.color, "var(--jantt-accent)");
-              const status = typeof t.status === "string" && t.status ? t.status : "not-started";
+              const status = getStatusValue(t);
 
               // CPM & Float metrics
               const scheduleMetrics = cpm.metrics.get(t.id);
@@ -909,7 +915,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
                       : "-"}
                   </td>
                   <td>
-                    <span className={`kanban-prio-badge is-status-${status.replace("-", "")}`}>
+                    <span className={`kanban-prio-badge is-status-${status.replace(/-/g, "")}`}>
                       {status}
                     </span>
                   </td>

@@ -6,16 +6,20 @@
 import type { DependencyType, DependencyItem, DependencyObject } from "./dependencies";
 import type { WorkingCalendar, CalendarPreset } from "./calendar";
 import type { ProjectBaselineSnapshot } from "./baselines";
+import type { DayShadingConfig, NormalizedDayShadingConfig } from "./day-shading";
+import type { TaskSortConfig } from "./task-sort";
 
 export type { DependencyType, DependencyRelation, DependencyItem, DependencyObject, DependsOnValue } from "./dependencies";
 export type { DayOfWeek, CalendarPreset, RegionCode, HolidayDefinition, WorkingCalendar } from "./calendar";
 export type { ProjectBaselineSnapshot, TaskBaselineEntry, TaskVarianceMetric, BaselineVarianceSummary } from "./baselines";
+export type { DayShadingConfig, NormalizedDayShadingConfig } from "./day-shading";
+export type { TaskSortColumn, TaskSortDirection, TaskSortConfig } from "./task-sort";
 
 export interface JanttMeta {
   title?: string;
   person?: string;
-  start?: string; // YYYY-MM-DD
-  end?: string; // YYYY-MM-DD
+  start?: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm
+  end?: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm
   chartStart?: string; // Backwards-compatible alias for start
   chartEnd?: string; // Backwards-compatible alias for end
   defaultGapDays?: number;
@@ -28,6 +32,8 @@ export interface JanttMeta {
   showCriticalPath?: boolean;
   showBaselines?: boolean;
   autoCascade?: boolean;
+  autoColor?: AutoColorConfig;
+  timeFormat?: TimeFormat;
   calendar?: WorkingCalendar | CalendarPreset;
   useWorkingDays?: boolean;
   /** Contractual completion deadline (YYYY-MM-DD) used for float and on-time probability. */
@@ -114,6 +120,7 @@ export interface NoteItem {
   content: string; // Markdown or plaintext body
   createdAt?: string; // ISO 8601 string
   updatedAt?: string; // ISO 8601 string
+  timestamp?: string; // Optional explicit ISO 8601 date/time stamp for log or event time
   color?: string; // Hex tint / accent (e.g. #3B82F6, #10B981, #F59E0B, #8B5CF6, #EF4444)
   pinned?: boolean;
   category?: string;
@@ -149,8 +156,8 @@ export interface Person {
 }
 
 export interface TaskBaseline {
-  start: string; // YYYY-MM-DD
-  end: string; // YYYY-MM-DD
+  start: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm
+  end: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm
 }
 
 export interface Task {
@@ -158,8 +165,8 @@ export interface Task {
   label?: string;
   name?: string; // Backwards-compatible alias for label
   category: string;
-  start: string; // YYYY-MM-DD
-  end: string; // YYYY-MM-DD
+  start: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm
+  end: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm
   dependsOn?: string | DependencyItem[] | DependencyObject | null;
   gapDays?: number | null;
   minGapDays?: number | null; // Backwards-compatible alias for gapDays
@@ -167,7 +174,19 @@ export interface Task {
   progress?: number | null; // 0.0 to 1.0
   milestone?: boolean;
   baseline?: TaskBaseline;
-  status?: "not-started" | "in-progress" | "submitted" | "completed" | "blocked" | string;
+  status?:
+    | "not-started"
+    | "in-progress"
+    | "waiting"
+    | "on-hold"
+    | "attention-needed"
+    | "blocked"
+    | "submitted"
+    | "completed"
+    | "skipped"
+    | "canceled"
+    | "aborted"
+    | string;
   urgent?: boolean;
   priority?: "low" | "medium" | "high" | "urgent" | string;
   assignee?: string; // Person.id or Person.name
@@ -184,6 +203,7 @@ export interface Task {
   actualCost?: number;
   notes?: string;
   description?: string;
+  tags?: string[];
   fields?: Record<string, unknown>;
   fieldTimestamps?: Record<string, string>;
   updatedAt?: string;
@@ -247,7 +267,25 @@ export interface ValidationResult {
   warnings?: ValidationError[];
 }
 
-export type TimeScale = "day" | "week" | "month" | "quarter" | "year";
+export type TimeScale = "minute" | "hour" | "day" | "week" | "month" | "quarter" | "year";
+export type TimeFormat = "12h" | "24h";
+
+export type AutoColorStrategy =
+  | "off"
+  | "category"
+  | "dependency"
+  | "time"
+  | "importance"
+  | "status"
+  | "assignee";
+
+export interface AutoColorConfig {
+  strategy: AutoColorStrategy;
+  /** Keep completed tasks muted slate/grey when Auto-Color is active (default: true). */
+  muteCompleted?: boolean;
+  /** Day horizon treated as "Due / Starting Soon" in `time` mode (default: 7). */
+  soonDays?: number;
+}
 
 export interface GridColumn {
   id: string;
@@ -267,16 +305,22 @@ export interface ViewportOptions {
   headerHeight?: number; // Default 58px
   startDate?: string;
   endDate?: string;
-  scale?: TimeScale; // "day" | "week" | "month" | "quarter" | "year"
+  scale?: TimeScale; // "minute" | "hour" | "day" | "week" | "month" | "quarter" | "year"
+  timeFormat?: TimeFormat; // "12h" (default AM/PM) or "24h"
+  visibleXRange?: { startX: number; endX: number }; // Optional horizontal viewport window (px) to keep sub-day DOM bounded
   linkRouting?: LinkRoutingStyle; // "orthogonal" | "curved" | "direct"
   showToday?: boolean;
   showTodayTag?: boolean;
   showWeekends?: boolean;
+  dayShading?: DayShadingConfig;
   showCriticalPath?: boolean;
   showBaselines?: boolean;
   autoCascade?: boolean;
+  autoColor?: AutoColorConfig;
   currentTime?: Date;
   selectedDate?: string | null;
+  selectedCategories?: string[];
+  taskSort?: TaskSortConfig | null;
   showDateFilterBadge?: boolean;
   filterTasksByDate?: boolean;
   columns?: GridColumn[];
@@ -431,6 +475,8 @@ export interface TaskLayout {
   category: Category;
   displayLabel: string;
   durationDays: number;
+  durationMinutes?: number;
+  durationLabel?: string;
   isMilestone: boolean;
   isCritical: boolean;
   scheduleMetrics?: TaskScheduleMetrics;
@@ -489,8 +535,19 @@ export interface HeaderDay {
   x: number;
   width: number;
   isWeekend: boolean;
+  isShaded?: boolean;
   isToday: boolean;
   isTaskBoundary?: boolean;
+}
+
+export interface HeaderSubTick {
+  label: string;
+  title: string;
+  x: number;
+  width: number;
+  isMajor: boolean;
+  isHourStart?: boolean;
+  isDayStart?: boolean;
 }
 
 export interface GridHeader {
@@ -498,6 +555,7 @@ export interface GridHeader {
   months: HeaderMonth[];
   weeks: HeaderWeek[];
   days: HeaderDay[];
+  subTicks?: HeaderSubTick[];
   spansMultipleYears: boolean;
   todayX: number | null;
   totalWidth: number;
@@ -506,19 +564,25 @@ export interface GridHeader {
   endDate: string;
   totalDays: number;
   scale: TimeScale;
+  timeFormat?: TimeFormat;
 }
 
 export interface JanttLayoutResult {
   tasks: TaskLayout[];
   dependencies: DependencyLine[];
   header: GridHeader;
-  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate">> & {
+  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "selectedCategories" | "taskSort" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor" | "dayShading">> & {
     columns?: GridColumn[];
     currentTime?: Date;
     selectedDate?: string | null;
+    selectedCategories?: string[];
+    taskSort?: TaskSortConfig | null;
     showDateFilterBadge?: boolean;
     filterTasksByDate?: boolean;
+    visibleXRange?: { startX: number; endX: number };
     criticalResult?: CriticalPathResult;
+    autoColor?: AutoColorConfig;
+    dayShading: NormalizedDayShadingConfig;
   };
   canvasWidth: number;
   canvasHeight: number;
@@ -537,8 +601,12 @@ export interface JanttOptions {
   mobileDoubleTapToOpen?: boolean;
   /** Hides the left Task & Category column so the timeline expands full-width with inline bar and milestone labels. Default: false. */
   hideLabelColumn?: boolean;
+  /** Controls whether the built-in Auto-Color legend banner renders inside standalone @jantt/core charts. Defaults to `showToolbar !== false`. */
+  showAutoColorLegend?: boolean;
   searchQuery?: string;
   selectedDate?: string | null;
+  selectedCategories?: string[];
+  taskSort?: TaskSortConfig | null;
   showDateFilterBadge?: boolean;
   filterTasksByDate?: boolean;
   autoCascade?: boolean;

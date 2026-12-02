@@ -167,8 +167,9 @@ describe("share-coder", () => {
   });
 
   it("rejects decompression bombs and oversized payloads quickly", () => {
-    // 50 MB of zeros (ten times the 5 MB cap) deflates to about 50 KB
-    const bomb = `z~${uint8ToBase64Url(deflateSync(new Uint8Array(50 * 1024 * 1024)))}`;
+    // 10 MB of zeros (twice the 5 MB cap) is enough to exercise the bounded
+    // inflater without turning this safety check into a heavyweight benchmark.
+    const bomb = `z~${uint8ToBase64Url(deflateSync(new Uint8Array(10 * 1024 * 1024)))}`;
     const started = Date.now();
     expect(decompressPlanFromUrlPayload(bomb)).toBeNull();
     expect(Date.now() - started).toBeLessThan(2000);

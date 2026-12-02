@@ -27,6 +27,7 @@ export const PM_TASK_FIELDS: Array<keyof Task> = [
   "milestone",
   "wbs",
   "phase",
+  "tags",
   "estimatedCost",
   "actualCost"
 ];

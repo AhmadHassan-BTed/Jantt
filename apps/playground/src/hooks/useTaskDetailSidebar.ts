@@ -1,9 +1,14 @@
 import { useRef, useEffect, useCallback, useState } from "react";
 import {
+  type AutoColorConfig,
   type Task,
   type JanttData,
+  type Person,
+  type Team,
   type ThemeDefinition,
+  collectPlanTags,
   createTaskSidebar,
+  ensureCategoryInMap,
   isTaskDone,
   TaskScheduleCoordinator,
   resolveSchedule
@@ -23,6 +28,12 @@ interface UseTaskDetailSidebarOptions {
   onPromptFork?: () => void;
   /** Auto-Cascade toggle. When omitted, the persisted preference is used. */
   autoCascade?: boolean;
+  autoColor?: AutoColorConfig;
+  timeFormat?: "12h" | "24h";
+  people?: Person[];
+  teams?: Team[];
+  onAddTaskNote?: (task: Task) => void;
+  onOpenTaskNotes?: (task: Task, noteId?: string) => void;
 }
 
 /** Keys the sidebar never edits; ignored when diffing the edited task. */
@@ -61,7 +72,13 @@ export function useTaskDetailSidebar({
   handleChartCommit,
   readOnly = false,
   onPromptFork,
-  autoCascade
+  autoCascade,
+  autoColor,
+  timeFormat = "12h",
+  people,
+  teams,
+  onAddTaskNote,
+  onOpenTaskNotes
 }: UseTaskDetailSidebarOptions) {
   const inspectRef = useRef(onInspectTask);
   inspectRef.current = onInspectTask;
@@ -80,6 +97,18 @@ export function useTaskDetailSidebar({
   handleChartCommitRef.current = handleChartCommit;
   const autoCascadeRef = useRef(autoCascade);
   autoCascadeRef.current = autoCascade;
+  const autoColorRef = useRef(autoColor);
+  autoColorRef.current = autoColor;
+  const timeFormatRef = useRef(timeFormat);
+  timeFormatRef.current = timeFormat;
+  const peopleRef = useRef(people);
+  peopleRef.current = people;
+  const teamsRef = useRef(teams);
+  teamsRef.current = teams;
+  const addTaskNoteRef = useRef(onAddTaskNote);
+  addTaskNoteRef.current = onAddTaskNote;
+  const openTaskNotesRef = useRef(onOpenTaskNotes);
+  openTaskNotesRef.current = onOpenTaskNotes;
 
   const closeSidebar = useCallback(() => {
     const sidebar = activeSidebarRef.current;
@@ -127,11 +156,21 @@ export function useTaskDetailSidebar({
       const sidebarInstance = createTaskSidebar({
         task,
         allTasks: openedWith.tasks,
+        allTags: collectPlanTags(openedWith),
+        people: peopleRef.current ?? openedWith.people,
+        teams: teamsRef.current ?? openedWith.teams,
         scheduleOptions: TaskScheduleCoordinator.scheduleOptions(openedWith),
         categories: openedWith.categories || {},
         theme: activeThemeRef.current.vars,
         themeClassName: activeThemeRef.current.className,
         readOnly: readOnlyRef.current,
+        timeFormat: timeFormatRef.current,
+        autoColor: autoColorRef.current,
+        taskNotes: Array.isArray(openedWith.notes)
+          ? openedWith.notes.filter((n) => n && !n._deleted && Array.isArray(n.task_ids) && n.task_ids.includes(task.id))
+          : [],
+        onAddNote: addTaskNoteRef.current ? (t) => addTaskNoteRef.current?.(t) : undefined,
+        onOpenTaskNotes: openTaskNotesRef.current ? (t, nid) => openTaskNotesRef.current?.(t, nid) : undefined,
         onClose: () => {
           if (activeSidebarRef.current === sidebarInstance) activeSidebarRef.current = null;
           inspectRef.current?.(null);
@@ -152,7 +191,15 @@ export function useTaskDetailSidebar({
           // (including collaborators) since the drawer opened are kept
           if (!currentData.tasks.some((t) => t.id === updatedTask.id && !t._deleted)) return;
           const nextTasks = currentData.tasks.map((t) => (t.id === updatedTask.id ? { ...t, ...patch } : t));
-          handleChartCommitRef.current({ ...currentData, tasks: reschedule(nextTasks, currentData) });
+          const nextCategories =
+            typeof patch.category === "string" && patch.category.trim()
+              ? ensureCategoryInMap(currentData.categories, patch.category, nextTasks)
+              : currentData.categories;
+          handleChartCommitRef.current({
+            ...currentData,
+            ...(nextCategories !== currentData.categories ? { categories: nextCategories } : {}),
+            tasks: reschedule(nextTasks, currentData)
+          });
           if (updatedTask.status !== before.status || isTaskDone(updatedTask) !== isTaskDone(before)) {
             triggerHaptic(updatedTask.milestone && isTaskDone(updatedTask) ? "success" : "light");
           }

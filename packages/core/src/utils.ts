@@ -1,5 +1,6 @@
-import { Task, ViewportOptions, TimeScale, LinkRoutingStyle, RowHeightMode } from "./types";
+import { Task, ViewportOptions, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, AutoColorConfig, DayShadingConfig, TaskSortConfig } from "./types";
 import { DAY_WIDTH_MIN, DAY_WIDTH_MAX, DEFAULT_GAP_DAYS, SCALE_DAY_WIDTHS } from "./constants";
+import { MINUTES_PER_DAY } from "./date-math";
 
 /**
  * Escapes HTML characters to prevent XSS. Safe for element text and quoted attribute values.
@@ -67,16 +68,61 @@ export function clampDayWidth(width: number, fallback: number = SCALE_DAY_WIDTHS
   return Math.max(DAY_WIDTH_MIN, Math.min(DAY_WIDTH_MAX, Math.round(safe * 10) / 10));
 }
 
+/**
+ * Returns the interactive drag/resize/keyboard snap increment in minutes for a given `dayWidth`.
+ * Day..year scales stay on 1440-minute (whole day) steps so existing date-only ergonomics remain unchanged.
+ */
+export function getDragStepMinutes(dayWidth: number): number {
+  if (dayWidth >= 11520) return 1;
+  if (dayWidth >= 2880) return 5;
+  if (dayWidth >= 1440) return 15;
+  if (dayWidth >= 540) return 30;
+  if (dayWidth >= 180) return 60;
+  return MINUTES_PER_DAY;
+}
+
+const SLIDER_LOG_RATIO = Math.log(DAY_WIDTH_MAX / DAY_WIDTH_MIN);
+
+/** Converts `dayWidth` into a normalized [0..1000] logarithmic zoom slider position. */
+export function dayWidthToSlider(dayWidth: number): number {
+  const clamped = clampDayWidth(dayWidth);
+  return Math.round((Math.log(clamped / DAY_WIDTH_MIN) / SLIDER_LOG_RATIO) * 1000);
+}
+
+/** Converts a [0..1000] logarithmic zoom slider position back to a clamped `dayWidth`. */
+export function sliderToDayWidth(sliderVal: number): number {
+  const t = Math.max(0, Math.min(1, (Number.isFinite(sliderVal) ? sliderVal : 0) / 1000));
+  return clampDayWidth(DAY_WIDTH_MIN * Math.exp(t * SLIDER_LOG_RATIO));
+}
+
+/** Formats a compact human readout for the current zoom density (`2px/d`, `20px/h`, `2px/m`). */
+export function formatZoomReadout(dayWidth: number): string {
+  if (dayWidth >= 1440) {
+    const pxMin = dayWidth / MINUTES_PER_DAY;
+    return `${pxMin >= 10 ? Math.round(pxMin) : Math.round(pxMin * 10) / 10}px/m`;
+  }
+  if (dayWidth >= 180) {
+    return `${Math.round(dayWidth / 24)}px/h`;
+  }
+  return `${dayWidth < 10 ? Math.round(dayWidth * 10) / 10 : Math.round(dayWidth)}px/d`;
+}
+
 export interface ViewportSnapshotState {
   scale: TimeScale;
   dayWidth: number;
+  timeFormat?: TimeFormat;
   linkRouting: LinkRoutingStyle;
   rowHeight: number;
   rowHeightMode: RowHeightMode;
   showCriticalPath: boolean;
   showBaselines: boolean;
+  showWeekends?: boolean;
+  dayShading?: DayShadingConfig;
   autoCascade?: boolean;
+  autoColor?: AutoColorConfig;
   selectedDate: string | null;
+  selectedCategories?: string[];
+  taskSort?: TaskSortConfig | null;
   showDateFilterBadge?: boolean;
   filterTasksByDate?: boolean;
   labelWidth?: number;
@@ -90,13 +136,19 @@ export function buildViewportSnapshot(state: ViewportSnapshotState): ViewportOpt
   return {
     scale: state.scale,
     dayWidth: state.dayWidth,
+    ...(state.timeFormat ? { timeFormat: state.timeFormat } : {}),
     linkRouting: state.linkRouting,
     rowHeight: state.rowHeight,
     rowHeightMode: state.rowHeightMode,
     showCriticalPath: state.showCriticalPath,
     showBaselines: state.showBaselines,
+    ...(state.showWeekends !== undefined ? { showWeekends: state.showWeekends } : {}),
+    ...(state.dayShading !== undefined ? { dayShading: state.dayShading } : {}),
     autoCascade: state.autoCascade,
+    ...(state.autoColor !== undefined ? { autoColor: state.autoColor } : {}),
     selectedDate: state.selectedDate,
+    ...(state.selectedCategories !== undefined ? { selectedCategories: state.selectedCategories } : {}),
+    ...(state.taskSort !== undefined ? { taskSort: state.taskSort } : {}),
     ...(state.showDateFilterBadge !== undefined ? { showDateFilterBadge: state.showDateFilterBadge } : {}),
     ...(state.filterTasksByDate !== undefined ? { filterTasksByDate: state.filterTasksByDate } : {}),
     ...(state.labelWidth !== undefined ? { labelWidth: state.labelWidth } : {}),
@@ -137,7 +189,7 @@ export function syncTaskProgressAndStatus(
 
   // Case 1: Status explicitly provided in patch
   if (patch.status !== undefined) {
-    if (patch.status === "completed") {
+    if (patch.status === "completed" || patch.status === "done") {
       result.progress = 1.0;
     } else if (patch.status === "not-started") {
       result.progress = 0.0;
@@ -151,6 +203,12 @@ export function syncTaskProgressAndStatus(
       }
     } else if (patchProg !== undefined) {
       result.progress = patchProg;
+    } else if (currentProg >= 1.0) {
+      // Skipped / Canceled tasks moved from 100% Completed reset to 0%; paused/blocked states re-open at 75%.
+      result.progress =
+        patch.status === "skipped" || patch.status === "canceled" || patch.status === "cancelled"
+          ? 0.0
+          : 0.75;
     }
   }
   // Case 2: Progress explicitly provided in patch (and status was not explicitly updated)
@@ -164,7 +222,7 @@ export function syncTaskProgressAndStatus(
       result.status = "not-started";
     } else {
       // 0 < p < 1.0
-      if (currentStatus === "completed" || currentStatus === "not-started") {
+      if (currentStatus === "completed" || currentStatus === "done" || currentStatus === "not-started") {
         result.status = "in-progress";
       } else if (currentStatus === "submitted" && p < 0.75) {
         result.status = "in-progress";
@@ -178,6 +236,37 @@ export function syncTaskProgressAndStatus(
 }
 
 /**
+ * Reconciles a full task snapshot (`{ status, progress }`) so 100% progress always
+ * adjusts `status` to `"completed"` (unless already `"done"`/`"completed"`), and
+ * `"completed"`/`"done"` tasks ensure `progress: 1.0`.
+ */
+export function reconcileTaskStatusAndProgress(task: Partial<Task>): Partial<Task> {
+  const progress = normalizeProgress(task.progress);
+  const rawStatus = typeof task.status === "string" ? task.status.trim() : "";
+
+  if (rawStatus === "completed" || rawStatus === "done") {
+    const next: Partial<Task> = {};
+    if (progress !== 1.0) next.progress = 1.0;
+    if (task.status !== rawStatus) next.status = rawStatus;
+    return next;
+  }
+
+  if (progress !== undefined && progress >= 1.0) {
+    return { status: "completed", progress: 1.0 };
+  }
+
+  if (progress !== undefined && progress > 0 && (!rawStatus || rawStatus === "not-started")) {
+    return { status: "in-progress", progress };
+  }
+
+  if (rawStatus === "not-started" && progress !== undefined && progress !== 0) {
+    return { progress: 0.0 };
+  }
+
+  return {};
+}
+
+/**
  * Checks if a task is completed or done, either via status ("completed" or "done")
  * or via progress reaching 100% (1.0 or >= 1).
  */
@@ -186,4 +275,55 @@ export function isTaskDone(task?: { status?: string; progress?: number | null } 
   if (task.status === "completed" || task.status === "done") return true;
   if (typeof task.progress === "number" && task.progress >= 1) return true;
   return false;
+}
+
+/** Sentinel category key matching tasks that have no assigned category. */
+export const UNCATEGORIZED_CATEGORY_KEY = "__uncategorized__";
+
+/** Deduplicates, trims, and stably sorts a list of selected category filter keys (empty = all). */
+export function normalizeSelectedCategories(input: unknown): string[] {
+  if (!input) return [];
+  if (typeof input === "string") {
+    const trimmed = input.trim();
+    return !trimmed || trimmed === "all" ? [] : [trimmed];
+  }
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of input) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (!trimmed || trimmed === "all" || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+export function selectedCategoriesEquals(
+  a: readonly string[] | null | undefined,
+  b: readonly string[] | null | undefined
+): boolean {
+  const na = normalizeSelectedCategories(a);
+  const nb = normalizeSelectedCategories(b);
+  if (na.length !== nb.length) return false;
+  const setA = new Set(na);
+  return nb.every((k) => setA.has(k));
+}
+
+export function selectedCategoriesKey(categories: readonly string[] | null | undefined): string {
+  const norm = normalizeSelectedCategories(categories);
+  return norm.length === 0 ? "all" : [...norm].sort().join("\0");
+}
+
+/** Returns true when `task` matches the active category filter (empty / "all" matches everything). */
+export function isTaskMatchingCategories(
+  task: Pick<Task, "category">,
+  selectedCategories: string | readonly string[] | null | undefined
+): boolean {
+  const keys = normalizeSelectedCategories(selectedCategories);
+  if (keys.length === 0) return true;
+  const raw = typeof task.category === "string" ? task.category.trim() : "";
+  if (!raw) return keys.includes(UNCATEGORIZED_CATEGORY_KEY);
+  return keys.includes(raw);
 }

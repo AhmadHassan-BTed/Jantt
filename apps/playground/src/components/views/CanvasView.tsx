@@ -1,5 +1,23 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
-import { calculateCriticalPath, diffDays, getTodayISODate, getTodayProgressFraction, type JanttData, type Task, type ThemeDefinition } from "@jantt/core";
+import {
+  buildAutoColorPlanContext,
+  calculateCriticalPath,
+  DAY_WIDTH_MAX,
+  DAY_WIDTH_MIN,
+  diffDays,
+  formatHumanDate,
+  formatZoomReadout,
+  getTodayISODate,
+  getTodayProgressFraction,
+  sortTasks,
+  type AutoColorConfig,
+  type DayShadingConfig,
+  type JanttData,
+  type Task,
+  type TaskSortConfig,
+  type ThemeDefinition,
+  type TimeFormat
+} from "@jantt/core";
 import { CanvasTimelineRenderer, type CanvasColorConfig, type ViewportState } from "@jantt/render-canvas";
 import {
   Zap,
@@ -48,6 +66,11 @@ export interface CanvasViewProps {
   onInspectTask?: (id: string | null) => void;
   onTaskClick?: (task: Task) => void;
   activeTheme?: ThemeDefinition;
+  timeFormat?: TimeFormat;
+  autoColor?: AutoColorConfig;
+  dayShading?: DayShadingConfig;
+  taskSort?: TaskSortConfig | null;
+  dimmedTaskIds?: ReadonlySet<string>;
   /** Read-only room viewers get no mutating controls. */
   isViewer?: boolean;
   /**
@@ -61,10 +84,9 @@ export interface CanvasViewProps {
 
 const ROW_HEIGHT = 34;
 const HEADER_HEIGHT = 44;
-const MIN_DAY_WIDTH = 1.2;
-const MAX_DAY_WIDTH = 140;
+const MIN_DAY_WIDTH = DAY_WIDTH_MIN;
+const MAX_DAY_WIDTH = DAY_WIDTH_MAX;
 const DEFAULT_DAY_WIDTH = 36;
-const ZOOM_STEP = 6;
 const MINIMAP_WIDTH = 220;
 const MINIMAP_HEIGHT = 110;
 const DRAG_THRESHOLD_PX = 3;
@@ -83,6 +105,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 const DARK_COLORS: CanvasColorConfig = {
   background: "#080D18",
   rowAlt: "rgba(255, 255, 255, 0.02)",
+  shadedDay: "rgba(255, 255, 255, 0.115)",
   border: "#1E293B",
   text: "#F8FAFC",
   textMuted: "#64748B",
@@ -94,6 +117,7 @@ const DARK_COLORS: CanvasColorConfig = {
 const LIGHT_COLORS: CanvasColorConfig = {
   background: "#FFFFFF",
   rowAlt: "rgba(0, 0, 0, 0.02)",
+  shadedDay: "rgba(15, 23, 42, 0.068)",
   border: "#E2E8F0",
   text: "#0F172A",
   textMuted: "#64748B",
@@ -113,6 +137,7 @@ function resolveCanvasColors(theme?: ThemeDefinition): CanvasColorConfig {
   return {
     ...base,
     background: pick("--jantt-bg", base.background),
+    shadedDay: pick("--jantt-shaded-day-bg", base.shadedDay || base.rowAlt),
     border: pick("--jantt-border", base.border),
     text: pick("--jantt-text", base.text),
     textMuted: pick("--jantt-text-muted", base.textMuted),
@@ -128,6 +153,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onInspectTask,
   onTaskClick,
   activeTheme,
+  timeFormat = "12h",
+  autoColor,
+  dayShading,
+  taskSort,
+  dimmedTaskIds,
   isViewer = false,
   onOpenScratchPlan,
   scrollToTodayTrigger
@@ -165,6 +195,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   }, [previewId, inspectingUsers]);
   const highlightedRef = useRef(highlightedIds);
   highlightedRef.current = highlightedIds;
+  const dimmedRef = useRef(dimmedTaskIds);
+  dimmedRef.current = dimmedTaskIds;
 
   const showCriticalRef = useRef(showCritical);
   showCriticalRef.current = showCritical;
@@ -208,16 +240,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     [liveTasks, targetDate, defaultGapDays, parsedData.meta, parsedData.calendars, parsedData.people]
   );
 
-  const renderPlan = useMemo<JanttData>(
-    () => ({
+  const renderPlan = useMemo<JanttData>(() => {
+    const ordered = sortTasks(liveTasks, taskSort);
+    return {
       ...parsedData,
-      tasks: liveTasks.map((t) => {
+      tasks: ordered.map((t) => {
         const critical = criticalTaskIds.has(t.id);
         return Boolean(t.critical) === critical ? t : { ...t, critical };
       })
-    }),
-    [parsedData, liveTasks, criticalTaskIds]
-  );
+    };
+  }, [parsedData, liveTasks, taskSort, criticalTaskIds]);
 
   const colors = useMemo(() => resolveCanvasColors(activeTheme), [activeTheme]);
 
@@ -230,6 +262,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       width: container.clientWidth,
       height: container.clientHeight,
       ...(highlightedRef.current.size ? { highlightedTaskIds: highlightedRef.current } : {}),
+      ...(dimmedRef.current && dimmedRef.current.size > 0 ? { dimmedTaskIds: dimmedRef.current } : {}),
       devicePixelRatio: window.devicePixelRatio || 1
     };
   }, []);
@@ -335,6 +368,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         rowHeight: ROW_HEIGHT,
         headerHeight: HEADER_HEIGHT,
         showCriticalPath: showCritical,
+        timeFormat,
+        autoColor,
+        dayShading,
         colors
       });
     } else {
@@ -346,13 +382,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   // Visual option changes
   useEffect(() => {
-    rendererRef.current?.updateOptions({ showCriticalPath: showCritical, colors });
+    rendererRef.current?.updateOptions({ showCriticalPath: showCritical, timeFormat, colors, autoColor, dayShading });
     scheduleRender();
-  }, [showCritical, colors, scheduleRender]);
+  }, [showCritical, timeFormat, colors, autoColor, dayShading, scheduleRender]);
 
   useEffect(() => {
     if (showMinimap) scheduleRender();
   }, [showMinimap, scheduleRender]);
+
+  useEffect(() => {
+    scheduleRender();
+  }, [dimmedTaskIds, scheduleRender]);
 
   // Repaint on container resize (layout changes, browser zoom / DPR changes)
   useEffect(() => {
@@ -578,11 +618,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           return true;
         case "+":
         case "=":
-          zoomTo(viewRef.current.dayWidth + ZOOM_STEP);
+          zoomTo(viewRef.current.dayWidth * 1.25);
           return true;
         case "-":
         case "_":
-          zoomTo(viewRef.current.dayWidth - ZOOM_STEP);
+          zoomTo(viewRef.current.dayWidth / 1.25);
           return true;
         case "0":
           resetView();
@@ -755,7 +795,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             type="button"
             className="btn-nav"
             style={{ fontSize: "11px", padding: "4px 8px" }}
-            onClick={() => zoomTo(viewRef.current.dayWidth + ZOOM_STEP)}
+            onClick={() => zoomTo(viewRef.current.dayWidth * 1.25)}
             title="Zoom In (Scale Day Width)"
           >
             <ZoomIn size={12} style={{ color: "#38BDF8" }} />
@@ -765,12 +805,23 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             type="button"
             className="btn-nav"
             style={{ fontSize: "11px", padding: "4px 8px" }}
-            onClick={() => zoomTo(viewRef.current.dayWidth - ZOOM_STEP)}
+            onClick={() => zoomTo(viewRef.current.dayWidth / 1.25)}
             title="Zoom Out"
           >
             <ZoomOut size={12} style={{ color: "#818CF8" }} />
             <span>Zoom Out</span>
           </button>
+          <span
+            style={{
+              fontSize: "11px",
+              fontFamily: "monospace",
+              color: "var(--jantt-text-muted, #94A3B8)",
+              padding: "0 4px"
+            }}
+            title="Current zoom density"
+          >
+            {formatZoomReadout(viewRef.current.dayWidth)}
+          </span>
           <button
             type="button"
             className="btn-nav"
@@ -908,7 +959,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               {hoveredTask.task.label || hoveredTask.task.name || hoveredTask.task.id}
             </div>
             <div style={{ color: "var(--jantt-text-muted, #94A3B8)" }}>
-              Dates: {hoveredTask.task.start} &rarr; {hoveredTask.task.end}
+              Dates: {formatHumanDate(hoveredTask.task.start, true, timeFormat)} &rarr; {formatHumanDate(hoveredTask.task.end, true, timeFormat)}
             </div>
             <div style={{ color: "var(--jantt-text-muted, #94A3B8)" }}>
               Progress: {Math.round(clamp(Number(hoveredTask.task.progress) || 0, 0, 1) * 100)}%
@@ -921,6 +972,26 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 Category: {hoveredTask.task.category}
               </div>
             )}
+            {(() => {
+              const vc = buildAutoColorPlanContext(renderPlan, autoColor).resolve(hoveredTask.task);
+              if (vc.isAutoColored) {
+                return (
+                  <div style={{ display: "flex", alignItems: "center", gap: "5px", marginTop: "2px", color: "var(--jantt-text, #F8FAFC)" }}>
+                    <span style={{ width: 8, height: 8, borderRadius: "999px", background: vc.fillColor, flexShrink: 0 }} />
+                    <span>{vc.reason}</span>
+                  </div>
+                );
+              }
+              if (vc.savedManualColor) {
+                return (
+                  <div style={{ display: "flex", alignItems: "center", gap: "5px", marginTop: "2px", color: "var(--jantt-text-muted, #94A3B8)" }}>
+                    <span style={{ width: 8, height: 8, borderRadius: "999px", background: vc.savedManualColor, flexShrink: 0 }} />
+                    <span>Custom color: {vc.savedManualColor}</span>
+                  </div>
+                );
+              }
+              return null;
+            })()}
             <div style={{ fontSize: "10px", color: "var(--jantt-text-dim, #64748B)", marginTop: "4px" }}>
               Click to open activity details
             </div>

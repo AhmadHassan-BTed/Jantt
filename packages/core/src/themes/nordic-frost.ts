@@ -25,6 +25,8 @@ export const nordicFrostTheme: ThemeDefinition = {
     "--jantt-critical": "#FBBF24",
     "--jantt-critical-glow": "rgba(251, 191, 36, 0.4)",
     "--jantt-weekend-bg": "transparent",
+    "--jantt-shaded-day-bg": "rgba(224, 242, 254, 0.12)",
+    "--jantt-shaded-header-bg": "rgba(224, 242, 254, 0.19)",
     "--jantt-grid-line": "rgba(56, 189, 248, 0.15)",
     "--jantt-grid-row-line": "rgba(56, 189, 248, 0.10)",
     "--jantt-dep-line": "#0284C7",

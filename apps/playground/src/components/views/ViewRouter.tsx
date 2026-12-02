@@ -1,10 +1,19 @@
 import React from "react";
 import { PhoneTimeline as Jantt } from "./PhoneTimeline";
 import type { RoomPresence } from "../../firebase/types";
-import { getTodayISODate, type JanttData } from "@jantt/core";
-import type { ActiveView } from "../../types";
-import type { useGanttViewport } from "../../hooks/useGanttViewport";
+import {
+  buildAutoColorPlanContext,
+  dayShadingEquals,
+  getTodayISODate,
+  SCALE_DAY_WIDTHS,
+  taskSortEquals,
+  type JanttData
+} from "@jantt/core";
+import type { ActiveView, NotesNavigationIntent } from "../../types";
+import type { ViewportWithAutoColor } from "../layout/ViewToolbar";
+import { AutoColorLegendBar } from "../common/AutoColorLegendBar";
 import type { useDateFilter } from "../../hooks/useDateFilter";
+import type { WorksheetCategoryFilterControls } from "../../hooks/useWorksheetCategoryFilter";
 import type { useTaskActions } from "../../hooks/useTaskActions";
 import type { usePeopleTeams } from "../../hooks/usePeopleTeams";
 import type { useTaskDetailSidebar } from "../../hooks/useTaskDetailSidebar";
@@ -36,6 +45,8 @@ const viewLoadingFallback = (
 export interface ViewRouterProps {
   remotePresence?: RoomPresence[];
   registerNoteBack?: (close: (() => void) | null) => void;
+  notesIntent?: NotesNavigationIntent | null;
+  onConsumeNotesIntent?: () => void;
   onInspectTask?: (id: string | null) => void;
   onQuickTask?: (status: string) => void;
   activeView: ActiveView;
@@ -49,6 +60,8 @@ export interface ViewRouterProps {
    * into the full plan.
    */
   handleGanttCommit: (updated: JanttData) => void;
+  /** Commits the currently active Gantt column sort order into `data.tasks`. */
+  onApplyTaskSortOrder?: () => void;
   /**
    * The guarded, authoritative commit for views that always edit the full plan (Kanban, Tasks,
    * Notes). Unlike `handleGanttCommit`, it never merges the result back into a filtered subset,
@@ -58,8 +71,9 @@ export interface ViewRouterProps {
   commitPlan?: (updated: JanttData) => void;
   /** Opens the shell-hosted Monte Carlo dialog; without it the dashboard hosts its own. */
   onOpenMonteCarlo?: () => void;
-  viewport: ReturnType<typeof useGanttViewport>;
+  viewport: ViewportWithAutoColor;
   dateFilter: ReturnType<typeof useDateFilter>;
+  categoryFilter?: WorksheetCategoryFilterControls;
   tasks: ReturnType<typeof useTaskActions>;
   people: ReturnType<typeof usePeopleTeams>;
   taskDetail: ReturnType<typeof useTaskDetailSidebar>;
@@ -121,6 +135,8 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
   activeView,
   onQuickTask,
   registerNoteBack,
+  notesIntent,
+  onConsumeNotesIntent,
   remotePresence = [],
   onInspectTask,
   setActiveView,
@@ -128,10 +144,12 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
   parsedData,
   ganttDisplayData,
   handleGanttCommit,
+  onApplyTaskSortOrder,
   commitPlan,
   onOpenMonteCarlo,
   viewport,
   dateFilter,
+  categoryFilter,
   tasks,
   people,
   taskDetail,
@@ -161,12 +179,29 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
 
   const inspectingUsers = React.useMemo(() => remotePresence.flatMap(user =>
     user.inspectedTaskId ? [{ taskId: user.inspectedTaskId, name: user.displayName }] : []), [remotePresence]);
+  const [dismissedLegendStrategy, setDismissedLegendStrategy] = React.useState<string | null>(null);
+  const autoColorStrategy = viewport.autoColor?.strategy || "off";
+  React.useEffect(() => {
+    setDismissedLegendStrategy(null);
+  }, [autoColorStrategy, project.activeProjectId]);
+  const autoColorCtx = React.useMemo(
+    () => (parsedData ? buildAutoColorPlanContext(parsedData, viewport.autoColor) : null),
+    [parsedData, viewport.autoColor]
+  );
 
   if (!parsedData) {
     return <EmptyChartState />;
   }
 
   const commitFullPlan = commitPlan ?? handleGanttCommit;
+  const liveTaskCount = React.useMemo(
+    () => (parsedData.tasks || []).filter((t) => !t._deleted).length,
+    [parsedData.tasks]
+  );
+  const availableCategoryKeys = React.useMemo(
+    () => categoryFilter?.categoryOptions.map((c) => c.key) || [],
+    [categoryFilter?.categoryOptions]
+  );
 
   return (
     <>
@@ -186,10 +221,11 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
         <ViewToolbar
           isMobile={Boolean(isMobile)}
           activeView={activeView}
-          taskCount={parsedData.tasks.length}
+          taskCount={liveTaskCount}
           onAddTask={!isViewer ? tasks.handleAddNewTask : undefined}
           dateFilter={dateFilter}
           people={people}
+          categoryFilter={categoryFilter}
           tasks={parsedData.tasks}
           cpmOptions={{
             defaultGapDays: parsedData.meta?.defaultGapDays,
@@ -200,6 +236,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
             people: parsedData.people
           }}
           viewport={viewport}
+          onApplyTaskSortOrder={onApplyTaskSortOrder}
           searchQuery={tasks.tasksSearchQuery}
           onSearchChange={tasks.setTasksSearchQuery}
           onOpenAutoSave={() => autoSave?.setShowAutoSaveModal?.(true)}
@@ -211,6 +248,19 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           onJumpToToday={handleJumpToToday}
           showTaskSidebar={showMobileTaskList}
           onToggleTaskSidebar={isMobile ? handleToggleMobileTaskList : undefined}
+        />
+      )}
+      {activeView !== "notes" && autoColorCtx && (
+        <AutoColorLegendBar
+          context={autoColorCtx}
+          dismissed={dismissedLegendStrategy === autoColorCtx.config.strategy}
+          onDismiss={() => setDismissedLegendStrategy(autoColorCtx.config.strategy)}
+          onTurnOff={() => viewport.setAutoColorStrategy?.("off")}
+          selectedCategories={categoryFilter?.selectedCategories}
+          availableCategoryKeys={availableCategoryKeys}
+          uncategorizedCount={categoryFilter?.uncategorizedCount}
+          onToggleCategory={categoryFilter?.toggleCategoryFilter}
+          onClearCategories={categoryFilter?.clearCategoryFilter}
         />
       )}
 
@@ -252,15 +302,55 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
                 viewport.setCurrentDayWidth(dw);
               }}
               onViewportChange={(vp) => {
-                if (vp.scale) viewport.setCurrentScale(vp.scale);
-                if (vp.dayWidth !== undefined) viewport.setCurrentDayWidth(vp.dayWidth);
-                if (vp.linkRouting) viewport.setLinkRouting(vp.linkRouting);
-                if (vp.rowHeight !== undefined) viewport.setRowHeight(vp.rowHeight);
-                if (vp.rowHeightMode !== undefined) viewport.setRowHeightMode(vp.rowHeightMode);
-                if (vp.showCriticalPath !== undefined) viewport.setShowCriticalPath(vp.showCriticalPath);
-                if (vp.showBaselines !== undefined) viewport.setShowBaselines(vp.showBaselines);
-                if (vp.autoCascade !== undefined) viewport.setAutoCascade(vp.autoCascade);
-                if (vp.selectedDate !== undefined) {
+                if (vp.scale && vp.scale !== viewport.currentScale) {
+                  viewport.setCurrentScale(vp.scale);
+                }
+                const expectedDayWidth = viewport.currentDayWidth ?? SCALE_DAY_WIDTHS[viewport.currentScale];
+                if (vp.dayWidth !== undefined && vp.dayWidth !== expectedDayWidth) {
+                  viewport.setCurrentDayWidth(vp.dayWidth);
+                }
+                if (vp.linkRouting && vp.linkRouting !== viewport.linkRouting) {
+                  viewport.setLinkRouting(vp.linkRouting);
+                }
+                if (vp.rowHeightMode !== undefined && vp.rowHeightMode !== viewport.rowHeightMode) {
+                  viewport.setRowHeightMode(vp.rowHeightMode);
+                }
+                if (vp.rowHeightMode !== "fit" && vp.rowHeight !== undefined && vp.rowHeight !== viewport.rowHeight) {
+                  viewport.setRowHeight(vp.rowHeight);
+                }
+                if (vp.showCriticalPath !== undefined && vp.showCriticalPath !== viewport.showCriticalPath) {
+                  viewport.setShowCriticalPath(vp.showCriticalPath);
+                }
+                if (vp.showBaselines !== undefined && vp.showBaselines !== viewport.showBaselines) {
+                  viewport.setShowBaselines(vp.showBaselines);
+                }
+                if (vp.autoCascade !== undefined && vp.autoCascade !== viewport.autoCascade) {
+                  viewport.setAutoCascade(vp.autoCascade);
+                }
+                if (vp.dayShading !== undefined && !dayShadingEquals(vp.dayShading, viewport.dayShading)) {
+                  viewport.setDayShading(vp.dayShading);
+                }
+                if ("taskSort" in vp && vp.taskSort !== undefined && !taskSortEquals(vp.taskSort, viewport.taskSort)) {
+                  viewport.setTaskSort(vp.taskSort);
+                  if (vp.taskSort && people.selectedPersonFilter === "sort:assignee") {
+                    people.setSelectedPersonFilter("all");
+                  }
+                }
+                if (vp.autoColor !== undefined) {
+                  const cur = viewport.autoColor;
+                  if (
+                    !cur ||
+                    cur.strategy !== vp.autoColor.strategy ||
+                    cur.muteCompleted !== vp.autoColor.muteCompleted ||
+                    cur.soonDays !== vp.autoColor.soonDays
+                  ) {
+                    viewport.setAutoColor?.(vp.autoColor);
+                  }
+                }
+                // Only update host date filter when the engine's selectedDate actually diverged from
+                // dateFilterActiveDate — prevents non-date viewport broadcasts (e.g. column sort)
+                // from wiping out "This Week" or "Custom Date Range" filters.
+                if (vp.selectedDate !== undefined && vp.selectedDate !== dateFilter.dateFilterActiveDate) {
                   if (vp.selectedDate === null) {
                     dateFilter.setDateFilterMode("all");
                   } else if (vp.selectedDate === getTodayISODate()) {
@@ -274,12 +364,17 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               viewport={{
                 scale: viewport.currentScale,
                 dayWidth: viewport.currentDayWidth,
+                timeFormat: viewport.timeFormat,
                 linkRouting: viewport.linkRouting,
                 rowHeight: viewport.rowHeight,
                 rowHeightMode: viewport.rowHeightMode,
                 showCriticalPath: viewport.showCriticalPath,
                 showBaselines: viewport.showBaselines,
+                showWeekends: viewport.dayShading.enabled,
+                dayShading: viewport.dayShading,
+                taskSort: viewport.taskSort,
                 autoCascade: viewport.autoCascade,
+                autoColor: viewport.autoColor,
                 selectedDate: dateFilter.dateFilterActiveDate,
                 showDateFilterBadge: false,
                 filterTasksByDate: false
@@ -304,6 +399,11 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               inspectingUsers={inspectingUsers}
               onTaskClick={taskDetail.openTaskDetailSidebar}
               activeTheme={viewport.activeTheme}
+              timeFormat={viewport.timeFormat}
+              autoColor={viewport.autoColor}
+              dayShading={viewport.dayShading}
+              taskSort={viewport.taskSort}
+              dimmedTaskIds={dateFilter.dimmedTaskIds}
               isViewer={isViewer}
               onOpenScratchPlan={project.handleCreateLocalCopyFromData}
               scrollToTodayTrigger={jumpToTodayCount}
@@ -326,7 +426,10 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               effectivePeople={people.effectivePeople}
               teams={people.teams}
               selectedPersonFilter={people.selectedPersonFilter}
+              selectedCategoryFilter={categoryFilter?.selectedCategories}
               openTaskDetailSidebar={taskDetail.openTaskDetailSidebar}
+              timeFormat={viewport.timeFormat}
+              autoColor={viewport.autoColor}
               remotePresence={remotePresence}
               handleChartCommit={commitFullPlan}
               isViewer={isViewer}
@@ -348,12 +451,17 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               setTasksViewMode={tasks.setTasksViewMode}
               selectedPersonFilter={people.selectedPersonFilter}
               setSelectedPersonFilter={people.setSelectedPersonFilter}
+              selectedCategoryFilter={categoryFilter?.selectedCategories}
+              setSelectedCategoryFilter={categoryFilter?.setSelectedCategoryFilter}
               teams={people.teams}
               effectivePeople={people.effectivePeople}
               handleAddNewTask={tasks.handleAddNewTask}
               setDateFilterMode={dateFilter.setDateFilterMode}
               setCompletedFilterMode={dateFilter.setCompletedFilterMode}
               openTaskDetailSidebar={taskDetail.openTaskDetailSidebar}
+              timeFormat={viewport.timeFormat}
+              autoColor={viewport.autoColor}
+              taskSort={viewport.taskSort}
               remotePresence={remotePresence}
               handleChartCommit={commitFullPlan}
               isViewer={isViewer}
@@ -375,6 +483,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               effectivePeople={people.effectivePeople}
               teams={people.teams}
               selectedPersonFilter={people.selectedPersonFilter}
+              selectedCategoryFilter={categoryFilter?.selectedCategories}
               dateFilterBehavior={dateFilter.dateFilterBehavior}
               completedFilterMode={dateFilter.completedFilterMode}
               onOpenMonteCarlo={onOpenMonteCarlo}
@@ -391,6 +500,9 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               isViewer={isViewer}
               onPromptFork={onPromptFork}
               activeProjectId={project.activeProjectId}
+              timeFormat={viewport.timeFormat}
+              notesIntent={notesIntent}
+              onConsumeNotesIntent={onConsumeNotesIntent}
             />
           )}
         </React.Suspense>

@@ -5,7 +5,8 @@ import {
   type Team,
   type TimeScale,
   getTodayISODate,
-  isTaskDone
+  isTaskDone,
+  normalizeSelectedCategories
 } from "@jantt/core";
 import type { DateFilterMode, CompletedFilterMode, ActiveView, EffectivePerson } from "../types";
 import { STORAGE_KEYS } from "../constants";
@@ -40,8 +41,8 @@ function loadDateFilterDetails(): DateFilterDetails {
   }
 }
 
-/** Gantt elements that carry a task id (bars, label rows, grid rows). */
-const TASK_ELEMENT_SELECTOR = "[data-task-id], [data-row-id], [data-grid-row-id]";
+/** Gantt elements that carry a task id (bars, baseline ghost bars, label rows, grid rows). */
+const TASK_ELEMENT_SELECTOR = "[data-task-id], [data-baseline-task-id], [data-row-id], [data-grid-row-id]";
 const DIMMED_CLASS = "jantt-task-dimmed";
 
 interface UseDateFilterOptions {
@@ -52,14 +53,16 @@ interface UseDateFilterOptions {
   currentScale?: TimeScale;
   currentDayWidth?: number;
   selectedPersonFilter?: string;
+  selectedCategoryFilter?: string | readonly string[];
   effectivePeople?: EffectivePerson[];
   teams?: Team[];
 }
 
-import { DateFilterStage, AssigneeFilterStage } from "../services/query";
+import { DateFilterStage, AssigneeFilterStage, CategoryFilterStage } from "../services/query";
 
 const dateFilterStage = new DateFilterStage();
 const assigneeFilterStage = new AssigneeFilterStage();
+const categoryFilterStage = new CategoryFilterStage();
 
 export function useDateFilter({
   initialMode,
@@ -69,6 +72,7 @@ export function useDateFilter({
   currentScale,
   currentDayWidth,
   selectedPersonFilter = "all",
+  selectedCategoryFilter = "all",
   effectivePeople = [],
   teams = []
 }: UseDateFilterOptions) {
@@ -121,7 +125,12 @@ export function useDateFilter({
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
-  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering;
+  const normalizedCategoryKeys = useMemo(
+    () => normalizeSelectedCategories(selectedCategoryFilter),
+    [selectedCategoryFilter]
+  );
+  const isCategoryFiltering = normalizedCategoryKeys.length > 0;
+  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering;
 
   const isTaskMatchingDateFilter = useCallback(
     (task: Task): boolean => {
@@ -150,11 +159,23 @@ export function useDateFilter({
     [selectedPersonFilter, effectivePeople, teams, dateFilterMode, completedFilterMode]
   );
 
+  const isTaskMatchingCategory = useCallback(
+    (task: Task): boolean => {
+      return categoryFilterStage.matches(task, {
+        dateFilterMode,
+        selectedPersonFilter,
+        selectedCategoryFilter,
+        completedFilterMode
+      });
+    },
+    [selectedCategoryFilter, dateFilterMode, selectedPersonFilter, completedFilterMode]
+  );
+
   const isTaskMatchingActiveFilter = useCallback(
     (task: Task): boolean => {
-      return isTaskMatchingDateFilter(task) && isTaskMatchingPerson(task);
+      return isTaskMatchingDateFilter(task) && isTaskMatchingPerson(task) && isTaskMatchingCategory(task);
     },
-    [isTaskMatchingDateFilter, isTaskMatchingPerson]
+    [isTaskMatchingDateFilter, isTaskMatchingPerson, isTaskMatchingCategory]
   );
 
   const matchingTasksCount = useMemo(() => {
@@ -274,7 +295,7 @@ export function useDateFilter({
 
     const applyGanttDimming = () => {
       root.querySelectorAll<HTMLElement>(TASK_ELEMENT_SELECTOR).forEach((el) => {
-        const taskId = el.dataset.taskId || el.dataset.rowId || el.dataset.gridRowId;
+        const taskId = el.dataset.taskId || el.dataset.baselineTaskId || el.dataset.rowId || el.dataset.gridRowId;
         el.classList.toggle(DIMMED_CLASS, isDimmed(taskId));
       });
       root.querySelectorAll<SVGElement>(".jantt-dep-path").forEach((path) => {
@@ -283,6 +304,8 @@ export function useDateFilter({
       });
     };
 
+    // Apply immediately so newly sorted or re-rendered rows never flash undimmed for a frame.
+    applyGanttDimming();
     let frame = 0;
     const schedule = () => {
       if (frame) return;
@@ -291,10 +314,15 @@ export function useDateFilter({
         applyGanttDimming();
       });
     };
-    schedule();
     // childList only: our own class toggles are attribute mutations and cannot retrigger this.
+    // Applying synchronously in the MutationObserver microtask runs before browser paint (zero flicker).
     const observer =
-      typeof MutationObserver !== "undefined" && root !== document ? new MutationObserver(schedule) : null;
+      typeof MutationObserver !== "undefined" && root !== document
+        ? new MutationObserver(() => {
+            applyGanttDimming();
+            schedule();
+          })
+        : null;
     observer?.observe(root as Node, { childList: true, subtree: true });
 
     return () => {
@@ -312,6 +340,22 @@ export function useDateFilter({
     isTaskMatchingActiveFilter
   ]);
 
+  const dimmedTaskIds = useMemo<ReadonlySet<string>>(() => {
+    const isFilterDimActive = hasActiveFilter && dateFilterBehavior === "dim";
+    const isCompletedDimActive = completedFilterMode === "dim";
+    if (!parsedData || (!isFilterDimActive && !isCompletedDimActive)) {
+      return new Set<string>();
+    }
+    const dimmed = new Set<string>();
+    for (const task of parsedData.tasks || []) {
+      if (task._deleted) continue;
+      if ((isFilterDimActive && !isTaskMatchingActiveFilter(task)) || (isCompletedDimActive && isTaskDone(task))) {
+        dimmed.add(task.id);
+      }
+    }
+    return dimmed;
+  }, [parsedData, hasActiveFilter, dateFilterBehavior, completedFilterMode, isTaskMatchingActiveFilter]);
+
   return {
     dateFilterMode,
     setDateFilterMode,
@@ -328,11 +372,13 @@ export function useDateFilter({
     dateFilterActiveDate,
     isTaskMatchingDateFilter,
     isTaskMatchingPerson,
+    isTaskMatchingCategory,
     isTaskMatchingActiveFilter,
     hasActiveFilter,
     matchingTasksCount,
     summaryKpiTasks,
     ganttFilteredTasks,
+    dimmedTaskIds,
     dateFilterActiveSummary
   };
 }

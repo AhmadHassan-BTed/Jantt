@@ -1,6 +1,6 @@
 import { triggerHaptic } from "../../services/platform";
 import { Modal } from "../modals/ModalHost";
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import {
   Plus,
   Calendar,
@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   Users,
+  Tag,
   CheckCircle2,
   SlidersHorizontal,
   RotateCcw,
@@ -26,11 +27,27 @@ import {
   StickyNote,
   Crosshair,
   PanelLeftOpen,
-  PanelLeftClose
+  PanelLeftClose,
+  Check,
+  ArrowUpDown
 } from "lucide-react";
 import {
+  AUTO_COLOR_STRATEGIES,
+  WEEKDAY_OPTIONS,
+  areWeekendsSelected,
+  describeDayShading,
+  describeTaskSort,
   getTodayISODate,
+  isAutoColorActive,
+  normalizeAutoColorConfig,
+  normalizeDayShadingConfig,
+  toggleWeekdayInConfig,
+  toggleWeekendsInConfig,
   calculateCriticalPath,
+  dayWidthToSlider,
+  sliderToDayWidth,
+  formatZoomReadout,
+  type AutoColorStrategy,
   type CriticalPathOptions,
   type TimeScale,
   DAY_WIDTH_MIN,
@@ -41,14 +58,19 @@ import {
 } from "@jantt/core";
 import type { ActiveView } from "../../types";
 import type { useGanttViewport } from "../../hooks/useGanttViewport";
+import type { WorksheetAutoColorControls } from "../../hooks/useWorksheetAutoColor";
 import type { useDateFilter } from "../../hooks/useDateFilter";
 import type { usePeopleTeams } from "../../hooks/usePeopleTeams";
+import type { WorksheetCategoryFilterControls } from "../../hooks/useWorksheetCategoryFilter";
+import { UNCATEGORIZED_CATEGORY_FILTER } from "../../utils";
+
+export type ViewportWithAutoColor = ReturnType<typeof useGanttViewport> & Partial<WorksheetAutoColorControls>;
 
 export interface ViewNavBarProps {
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
   notesCount?: number;
-  viewport?: ReturnType<typeof useGanttViewport>;
+  viewport?: ViewportWithAutoColor;
   onJumpToToday?: () => void;
 }
 
@@ -119,7 +141,7 @@ export const ViewNavBar: React.FC<ViewNavBarProps> = ({
           )}
           {activeView === "gantt" && (
             <div className="toolbar-scale-group" role="group" aria-label="Timeline scale presets">
-              {(["day", "week", "month", "quarter", "year"] as TimeScale[]).map((s) => (
+              {(["minute", "hour", "day", "week", "month", "quarter", "year"] as TimeScale[]).map((s) => (
                 <button
                   key={s}
                   type="button"
@@ -149,9 +171,11 @@ export interface ViewToolbarProps {
   onAddTask?: () => void;
   dateFilter: ReturnType<typeof useDateFilter>;
   people: ReturnType<typeof usePeopleTeams>;
+  categoryFilter?: WorksheetCategoryFilterControls;
   tasks?: Task[];
   cpmOptions?: CriticalPathOptions;
-  viewport?: ReturnType<typeof useGanttViewport>;
+  viewport?: ViewportWithAutoColor;
+  onApplyTaskSortOrder?: () => void;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   onOpenAutoSave?: () => void;
@@ -188,9 +212,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   onAddTask,
   dateFilter,
   people,
+  categoryFilter,
   tasks = [],
   cpmOptions,
   viewport,
+  onApplyTaskSortOrder,
   searchQuery = "",
   onSearchChange,
   onOpenAutoSave,
@@ -203,14 +229,72 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   showTaskSidebar = false,
   onToggleTaskSidebar
 }) => {
+  const [isCategoryPopoverOpen, setIsCategoryPopoverOpen] = useState(false);
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
   const [isSettingsPopoverOpen, setIsSettingsPopoverOpen] = useState(false);
+
+  const categoryPopoverRef = useRef<HTMLDivElement>(null);
+  const categoryTriggerRef = useRef<HTMLButtonElement>(null);
 
   const filterPopoverRef = useRef<HTMLDivElement>(null);
   const filterTriggerRef = useRef<HTMLButtonElement>(null);
 
   const settingsPopoverRef = useRef<HTMLDivElement>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement>(null);
+
+  // Keep desktop Category, Filter & Settings popovers strictly inside the viewport height.
+  useLayoutEffect(() => {
+    if (isMobile) return;
+    const activePairs: Array<[boolean, React.RefObject<HTMLDivElement>, React.RefObject<HTMLButtonElement>]> = [
+      [isCategoryPopoverOpen, categoryPopoverRef, categoryTriggerRef],
+      [isFilterPopoverOpen, filterPopoverRef, filterTriggerRef],
+      [isSettingsPopoverOpen, settingsPopoverRef, settingsTriggerRef]
+    ];
+    if (!activePairs.some(([open]) => open)) return;
+
+    const updateMaxHeights = () => {
+      const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      for (const [open, popRef, trigRef] of activePairs) {
+        if (!open || !popRef.current) continue;
+        const triggerBottom = trigRef.current?.getBoundingClientRect().bottom ?? popRef.current.getBoundingClientRect().top;
+        const available = Math.max(220, Math.floor(vh - triggerBottom - 18));
+        popRef.current.style.setProperty("--toolbar-popover-max-h", `${available}px`);
+      }
+    };
+
+    updateMaxHeights();
+    window.addEventListener("resize", updateMaxHeights);
+    return () => {
+      window.removeEventListener("resize", updateMaxHeights);
+    };
+  }, [isCategoryPopoverOpen, isFilterPopoverOpen, isSettingsPopoverOpen, isMobile]);
+
+  // Close category popover on outside click or Escape
+  useEffect(() => {
+    if (!isCategoryPopoverOpen || isMobile) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        categoryPopoverRef.current &&
+        !categoryPopoverRef.current.contains(e.target as Node) &&
+        categoryTriggerRef.current &&
+        !categoryTriggerRef.current.contains(e.target as Node)
+      ) {
+        setIsCategoryPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsCategoryPopoverOpen(false);
+        categoryTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isCategoryPopoverOpen, isMobile]);
 
   // Close filter popover on outside click or Escape
   useEffect(() => {
@@ -295,21 +379,34 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     cpmOptions?.people
   ]);
 
+  // Live non-deleted task count (falls back to taskCount prop when tasks list isn't passed)
+  const liveTaskCount = useMemo(
+    () => (tasks.length > 0 ? tasks.filter((t) => !t._deleted).length : taskCount),
+    [tasks, taskCount]
+  );
+
   // Active filter state calculations
-  const isDateActive = dateFilter.dateFilterMode !== "all" || Boolean(dateFilter.dateFilterActiveSummary);
+  const isDateActive = dateFilter.dateFilterMode !== "all";
   const isPersonActive = Boolean(people.selectedPersonFilter && people.selectedPersonFilter !== "all");
+  const isCategoryActive = Boolean(categoryFilter?.isCategoryFiltering);
   const isCompletedActive = Boolean(dateFilter.completedFilterMode && dateFilter.completedFilterMode !== "show");
   const isBehaviorActive = dateFilter.dateFilterBehavior === "hide";
   const isCriticalPathActive = Boolean(activeView === "gantt" && viewport?.showCriticalPath);
+  const activeTaskSortLabel =
+    (activeView === "gantt" || activeView === "canvas" || activeView === "tasks") && viewport?.taskSort
+      ? describeTaskSort(viewport.taskSort)
+      : null;
 
   const totalActiveFiltersCount =
     (isDateActive ? 1 : 0) +
     (isPersonActive ? 1 : 0) +
+    (isCategoryActive ? 1 : 0) +
     (isCompletedActive ? 1 : 0) +
     (isBehaviorActive ? 1 : 0) +
     (isCriticalPathActive ? 1 : 0);
 
   const hasAnyActiveFilter = totalActiveFiltersCount > 0;
+  const hasAnyActiveChip = hasAnyActiveFilter || Boolean(activeTaskSortLabel);
 
   const clearAllFilters = () => {
     dateFilter.setDateFilterMode("all");
@@ -319,6 +416,9 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     dateFilter.setDateFilterBehavior("dim");
     if (people.selectedPersonFilter !== "all") {
       people.setSelectedPersonFilter?.("all");
+    }
+    if (categoryFilter && categoryFilter.isCategoryFiltering) {
+      categoryFilter.clearCategoryFilter();
     }
     if (viewport?.showCriticalPath) {
       viewport.setShowCriticalPath(false);
@@ -344,15 +444,21 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         <div className="toolbar-filter-chip" title="Active date filter - click to clear">
           <Calendar size={10} style={{ color: "#38BDF8" }} />
           <span>
-            {dateFilter.dateFilterActiveSummary?.label
-              ? `${dateFilter.dateFilterActiveSummary.label} (${dateFilter.dateFilterActiveSummary.countText})`
-              : dateFilter.dateFilterMode === "today"
-              ? "Today"
-              : dateFilter.dateFilterMode === "week"
-              ? "This Week"
-              : dateFilter.dateFilterMode === "range"
-              ? `${dateFilter.dateFilterRangeStart || "Start"} → ${dateFilter.dateFilterRangeEnd || "End"}`
-              : "Date"}
+            {(() => {
+              const scope =
+                dateFilter.dateFilterMode === "today"
+                  ? `Today (${getTodayISODate()})`
+                  : dateFilter.dateFilterMode === "week"
+                  ? "This Week"
+                  : dateFilter.dateFilterMode === "date"
+                  ? dateFilter.dateFilterValue || "Selected Date"
+                  : dateFilter.dateFilterMode === "range"
+                  ? `${dateFilter.dateFilterRangeStart || "Start"} → ${dateFilter.dateFilterRangeEnd || "End"}`
+                  : "Date";
+              return typeof dateFilter.matchingTasksCount === "number"
+                ? `${scope} (${dateFilter.matchingTasksCount} of ${liveTaskCount})`
+                : scope;
+            })()}
           </span>
           <button
             type="button"
@@ -390,6 +496,48 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             type="button"
             onClick={() => people.setSelectedPersonFilter?.("all")}
             aria-label="Remove person filter"
+          >
+            <X size={10} />
+          </button>
+        </div>
+      )}
+
+      {categoryFilter && categoryFilter.activeCategoriesMeta.length > 0 && categoryFilter.activeCategoriesMeta.map((meta) => (
+        <div key={meta.key} className="toolbar-filter-chip" title={`Active worksheet category filter (${meta.label}) - click to clear`}>
+          <Tag size={10} style={{ color: meta.color }} />
+          <span>Category: {meta.label}</span>
+          <button
+            type="button"
+            onClick={() => categoryFilter.toggleCategoryFilter(meta.key)}
+            aria-label={
+              categoryFilter.activeCategoriesMeta.length === 1
+                ? "Remove category filter"
+                : `Remove category filter: ${meta.label}`
+            }
+          >
+            <X size={10} />
+          </button>
+        </div>
+      ))}
+
+      {activeTaskSortLabel && viewport && (
+        <div className="toolbar-filter-chip is-sort" title="Active row sort — save into plan or clear to return to plan order">
+          <ArrowUpDown size={10} style={{ color: "var(--jantt-accent)" }} />
+          <span>Sorted: {activeTaskSortLabel}</span>
+          {!readOnly && onApplyTaskSortOrder && (
+            <button
+              type="button"
+              className="toolbar-filter-chip-action"
+              onClick={onApplyTaskSortOrder}
+              title="Permanently save this sorted row order into the plan"
+            >
+              Apply order
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => viewport.setTaskSort(null)}
+            aria-label="Clear row sort"
           >
             <X size={10} />
           </button>
@@ -465,7 +613,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     title="Jump to today"
                     aria-label="Jump to today"
                   >
-                    <Crosshair size={16} aria-hidden="true" />
+                    <Crosshair size={16} style={{ color: "#EF4444" }} aria-hidden="true" />
                     <span className="mobile-today-label">Today</span>
                   </button>
                 )}
@@ -475,7 +623,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       viewport.setCurrentDayWidth(undefined);
                       viewport.setCurrentScale(event.target.value as TimeScale);
                     }}>
-                    {(["day", "week", "month", "quarter", "year"] as const).map(scale =>
+                    {(["minute", "hour", "day", "week", "month", "quarter", "year"] as const).map(scale =>
                       <option key={scale} value={scale}>{scale[0].toUpperCase() + scale.slice(1)}</option>)}
                   </select>
                 )}
@@ -492,7 +640,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     <Filter size={16} /><span className="phone-toolbar-label">Filter</span>
                     {totalActiveFiltersCount > 0 && <span className="mobile-toolbar-badge">{totalActiveFiltersCount}</span>}
                   </button>
-                  {activeView === "gantt" && viewport && (
+                  {viewport && (
                     <button
                       ref={settingsTriggerRef}
                       type="button"
@@ -553,7 +701,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             {activeView === "summary" && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "8px" }}>
                 <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--jantt-text-muted)" }}>
-                  Project Health ({taskCount} tasks)
+                  Project Health ({liveTaskCount} tasks)
                 </span>
                 <button
                   ref={filterTriggerRef}
@@ -572,7 +720,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             )}
           </div>
 
-          {hasAnyActiveFilter && <div className="mobile-toolbar-chips-row">{activeFilterChips}</div>}
+          {hasAnyActiveChip && <div className="mobile-toolbar-chips-row">{activeFilterChips}</div>}
         </>
       )}
 
@@ -599,7 +747,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             <input
               type="text"
               className="toolbar-search-input"
-              placeholder={`Search ${taskCount} tasks...`}
+              placeholder={`Search ${liveTaskCount} tasks...`}
               aria-label="Search tasks in current view"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
@@ -638,7 +786,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
           )}
           {activeView === "gantt" && (
             <div className="toolbar-scale-group" role="group" aria-label="Timeline scale presets">
-              {(["day", "week", "month", "quarter", "year"] as TimeScale[]).map((s) => (
+              {(["minute", "hour", "day", "week", "month", "quarter", "year"] as TimeScale[]).map((s) => (
                 <button
                   key={s}
                   type="button"
@@ -659,10 +807,181 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
-          ZONE 3: RIGHT (Grouped Filters & Viewport Settings)
+          ZONE 3: RIGHT (Quick Category Filter, Grouped Filters & Viewport Settings)
           ───────────────────────────────────────────────────────────────────────────── */}
       <div className="view-toolbar-right">
         <div className="toolbar-action-cluster">
+        {/* Quick Multi-Select Category Filter Popover (desktop) */}
+        {!isMobile && categoryFilter && (categoryFilter.categoryOptions.length > 0 || categoryFilter.uncategorizedCount > 0) && (
+          <div className="toolbar-popover-container">
+            <button
+              ref={categoryTriggerRef}
+              type="button"
+              className={`toolbar-btn toolbar-category-btn ${isCategoryActive ? "is-active" : ""}`}
+              onClick={() => {
+                setIsFilterPopoverOpen(false);
+                setIsSettingsPopoverOpen(false);
+                setIsCategoryPopoverOpen((prev) => !prev);
+              }}
+              aria-label="Filter by category"
+              aria-expanded={isCategoryPopoverOpen}
+              aria-haspopup="dialog"
+              title="Filter tasks by one or more categories"
+            >
+              {categoryFilter.activeCategoriesMeta.length === 1 ? (
+                <>
+                  <span
+                    className="toolbar-cat-dot"
+                    style={{ background: categoryFilter.activeCategoriesMeta[0].color }}
+                    aria-hidden="true"
+                  />
+                  <span className="toolbar-cat-btn-label">{categoryFilter.activeCategoriesMeta[0].label}</span>
+                </>
+              ) : (
+                <>
+                  <Tag size={12} />
+                  <span>Category</span>
+                  {categoryFilter.selectedCategories.length > 1 && (
+                    <span className="toolbar-badge-count">{categoryFilter.selectedCategories.length}</span>
+                  )}
+                </>
+              )}
+              <ChevronDown size={11} className={`toolbar-chevron ${isCategoryPopoverOpen ? "is-open" : ""}`} />
+            </button>
+
+            {isCategoryPopoverOpen && (
+              <div
+                ref={categoryPopoverRef}
+                className="toolbar-popover-card toolbar-category-popover"
+                role="dialog"
+                aria-label="Category Filter"
+              >
+                <div className="toolbar-popover-header">
+                  <div className="toolbar-popover-title">
+                    <Tag size={13} style={{ color: categoryFilter.activeCategoryMeta?.color || "#A855F7" }} />
+                    <span>Filter by Category</span>
+                  </div>
+                  <div className="toolbar-popover-header-actions">
+                    {isCategoryActive && (
+                      <button
+                        type="button"
+                        className="toolbar-popover-clear-btn"
+                        onClick={categoryFilter.clearCategoryFilter}
+                        title="Show all categories"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="toolbar-popover-close"
+                      onClick={() => setIsCategoryPopoverOpen(false)}
+                      aria-label="Close category filter"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="toolbar-popover-body">
+                  <div className="toolbar-category-list" role="group" aria-label="Worksheet categories">
+                    <button
+                      type="button"
+                      className={`toolbar-category-row${!isCategoryActive ? " is-selected" : ""}`}
+                      aria-pressed={!isCategoryActive}
+                      onClick={categoryFilter.clearCategoryFilter}
+                    >
+                      <span className="toolbar-category-row-main">
+                        <span className="toolbar-cat-dot is-all" aria-hidden="true" />
+                        <span className="toolbar-category-row-label">All Categories</span>
+                      </span>
+                      <span className="toolbar-category-row-right">
+                        <span className="toolbar-category-row-count">{liveTaskCount}</span>
+                        <span className="toolbar-category-check" aria-hidden="true">
+                          {!isCategoryActive && <Check size={12} strokeWidth={2.5} />}
+                        </span>
+                      </span>
+                    </button>
+
+                    {categoryFilter.categoryOptions.map((cat) => {
+                      const active = categoryFilter.selectedCategories.includes(cat.key);
+                      return (
+                        <button
+                          key={cat.key}
+                          type="button"
+                          className={`toolbar-category-row${active ? " is-selected" : ""}`}
+                          aria-pressed={active}
+                          onClick={() => categoryFilter.toggleCategoryFilter(cat.key)}
+                        >
+                          <span className="toolbar-category-row-main">
+                            <span className="toolbar-cat-dot" style={{ background: cat.color }} aria-hidden="true" />
+                            <span className="toolbar-category-row-label">{cat.label}</span>
+                          </span>
+                          <span className="toolbar-category-row-right">
+                            <span className="toolbar-category-row-count">{cat.count}</span>
+                            <span className="toolbar-category-check" aria-hidden="true">
+                              {active && <Check size={12} strokeWidth={2.5} />}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {categoryFilter.uncategorizedCount > 0 && (
+                      <button
+                        type="button"
+                        className={`toolbar-category-row${categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) ? " is-selected" : ""}`}
+                        aria-pressed={categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER)}
+                        onClick={() => categoryFilter.toggleCategoryFilter(UNCATEGORIZED_CATEGORY_FILTER)}
+                      >
+                        <span className="toolbar-category-row-main">
+                          <span className="toolbar-cat-dot" style={{ background: "#64748B" }} aria-hidden="true" />
+                          <span className="toolbar-category-row-label">Uncategorized</span>
+                        </span>
+                        <span className="toolbar-category-row-right">
+                          <span className="toolbar-category-row-count">{categoryFilter.uncategorizedCount}</span>
+                          <span className="toolbar-category-check" aria-hidden="true">
+                            {categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) && (
+                              <Check size={12} strokeWidth={2.5} />
+                            )}
+                          </span>
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="toolbar-popover-divider" />
+
+                  <div className="toolbar-popover-section">
+                    <div className="toolbar-popover-label">
+                      <EyeOff size={12} style={{ color: "#818CF8" }} />
+                      <span>Non-Matching Tasks</span>
+                    </div>
+                    <div className="toolbar-segmented-control" role="group" aria-label="Category non-matching mode">
+                      <Segment
+                        active={dateFilter.dateFilterBehavior === "dim"}
+                        onClick={() => dateFilter.setDateFilterBehavior("dim")}
+                        title="Dim other categories in context"
+                      >
+                        <EyeOff size={11} style={{ color: "#F59E0B" }} />
+                        <span>Dim</span>
+                      </Segment>
+                      <Segment
+                        active={dateFilter.dateFilterBehavior === "hide"}
+                        onClick={() => dateFilter.setDateFilterBehavior("hide")}
+                        title="Hide non-matching categories completely"
+                      >
+                        <Filter size={11} style={{ color: "#818CF8" }} />
+                        <span>Hide</span>
+                      </Segment>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Filters Popover Trigger (desktop only; mobile trigger sits in .mobile-toolbar-row) */}
         <div className="toolbar-popover-container">
           {!isMobile && (
@@ -670,10 +989,14 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             ref={filterTriggerRef}
             type="button"
             className={`toolbar-btn ${totalActiveFiltersCount > 0 ? "is-active" : ""}`}
-            onClick={() => setIsFilterPopoverOpen((prev) => !prev)}
+            onClick={() => {
+              setIsCategoryPopoverOpen(false);
+              setIsSettingsPopoverOpen(false);
+              setIsFilterPopoverOpen((prev) => !prev);
+            }}
             aria-expanded={isFilterPopoverOpen}
             aria-haspopup="dialog"
-            title="Configure task filters (Date scope, Assignee, Critical path, Completed visibility)"
+            title="Configure task filters (Date scope, Assignee, Category, Critical path, Completed visibility)"
           >
             <Filter size={12} />
             <span>Filters</span>
@@ -708,6 +1031,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 </button>
               </div>
 
+              <div className="toolbar-popover-body">
               {/* Group 1: Time Scope / Date Presets */}
               <div className="toolbar-popover-section">
                 <div className="toolbar-popover-label">
@@ -783,7 +1107,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     <select
                       className="toolbar-select"
                       value={people.selectedPersonFilter || "all"}
-                      onChange={(e) => people.setSelectedPersonFilter(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        people.setSelectedPersonFilter(val);
+                        if (val === "sort:assignee") viewport?.setTaskSort?.(null);
+                      }}
                       aria-label="Select assignee or team filter"
                     >
                       <option value="all">All People &amp; Teams</option>
@@ -812,6 +1140,100 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       )}
                     </select>
                   </div>
+                </div>
+              )}
+
+              {/* Group 3: Category (Worksheet-scoped, multi-select) */}
+              {categoryFilter && (
+                <div className="toolbar-popover-section">
+                  <div className="toolbar-popover-label">
+                    <Tag size={12} style={{ color: categoryFilter.activeCategoryMeta?.color || "#A855F7" }} />
+                    <span>Category</span>
+                    {categoryFilter.selectedCategories.length > 1 && (
+                      <span className="toolbar-category-subbadge">{categoryFilter.selectedCategories.length} selected</span>
+                    )}
+                    {isCategoryActive && (
+                      <button
+                        type="button"
+                        className="toolbar-popover-clear-btn"
+                        style={{ marginLeft: categoryFilter.selectedCategories.length > 1 ? "4px" : "auto" }}
+                        onClick={categoryFilter.clearCategoryFilter}
+                        title="Show all categories"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div className="toolbar-select-wrap">
+                    <select
+                      className="toolbar-select"
+                      value={categoryFilter.selectedCategoryFilter}
+                      onChange={(e) => {
+                        if (e.target.value !== "__multi__") {
+                          categoryFilter.setSelectedCategoryFilter(e.target.value);
+                        }
+                      }}
+                      aria-label="Select category filter"
+                    >
+                      <option value="all">All Categories</option>
+                      {categoryFilter.selectedCategories.length > 1 && (
+                        <option value="__multi__" hidden>
+                          {categoryFilter.selectedCategories.length} Categories selected
+                        </option>
+                      )}
+                      {categoryFilter.categoryOptions.length > 0 && (
+                        <optgroup label="Worksheet Categories">
+                          {categoryFilter.categoryOptions.map((cat) => (
+                            <option key={cat.key} value={cat.key}>
+                              {cat.label}{cat.count > 0 ? ` (${cat.count === 1 ? "1 task" : `${cat.count} tasks`})` : ""}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {categoryFilter.uncategorizedCount > 0 && (
+                        <option value={UNCATEGORIZED_CATEGORY_FILTER}>
+                          Uncategorized ({categoryFilter.uncategorizedCount === 1 ? "1 task" : `${categoryFilter.uncategorizedCount} tasks`})
+                        </option>
+                      )}
+                    </select>
+                  </div>
+                  {(categoryFilter.categoryOptions.length > 0 || categoryFilter.uncategorizedCount > 0) && (
+                    <div className="toolbar-category-pills" role="group" aria-label="Toggle categories">
+                      {categoryFilter.categoryOptions.map((cat) => {
+                        const active = categoryFilter.selectedCategories.includes(cat.key);
+                        return (
+                          <button
+                            key={cat.key}
+                            type="button"
+                            className={`toolbar-category-pill${active ? " is-active" : ""}`}
+                            aria-pressed={active}
+                            onClick={() => categoryFilter.toggleCategoryFilter(cat.key)}
+                            title={active ? `Remove ${cat.label} filter` : `Add ${cat.label} to category filter`}
+                          >
+                            <span className="toolbar-cat-dot" style={{ background: cat.color }} aria-hidden="true" />
+                            <span>{cat.label}</span>
+                            <span className="toolbar-category-pill-count">{cat.count}</span>
+                            {active && <Check size={10} strokeWidth={2.5} aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                      {categoryFilter.uncategorizedCount > 0 && (
+                        <button
+                          type="button"
+                          className={`toolbar-category-pill${categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) ? " is-active" : ""}`}
+                          aria-pressed={categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER)}
+                          onClick={() => categoryFilter.toggleCategoryFilter(UNCATEGORIZED_CATEGORY_FILTER)}
+                        >
+                          <span className="toolbar-cat-dot" style={{ background: "#64748B" }} aria-hidden="true" />
+                          <span>Uncategorized</span>
+                          <span className="toolbar-category-pill-count">{categoryFilter.uncategorizedCount}</span>
+                          {categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) && (
+                            <Check size={10} strokeWidth={2.5} aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -896,6 +1318,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   </Segment>
                 </div>
               </div>
+              </div>
 
               {/* Popover Footer: Quick Reset */}
               {totalActiveFiltersCount > 0 && (
@@ -915,21 +1338,28 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
           )}
         </div>
 
-        {/* Settings Popover (Gantt View) */}
-        {activeView === "gantt" && viewport && (
+        {/* Settings Popover */}
+        {viewport && (
           <div className="toolbar-popover-container">
             {!isMobile && (
             <button
               ref={settingsTriggerRef}
               type="button"
               className={`toolbar-btn ${isSettingsPopoverOpen ? "is-active" : ""}`}
-              onClick={() => setIsSettingsPopoverOpen((prev) => !prev)}
+              onClick={() => {
+                setIsCategoryPopoverOpen(false);
+                setIsFilterPopoverOpen(false);
+                setIsSettingsPopoverOpen((prev) => !prev);
+              }}
               aria-expanded={isSettingsPopoverOpen}
               aria-haspopup="dialog"
-              title="Chart Settings (Zoom, Row height, Link routing, Auto-cascade)"
+              title="Chart Settings (Task coloring, Zoom, Row height, Link routing, Auto-cascade)"
             >
               <SettingsIcon size={13} />
               <span>Settings</span>
+              {isAutoColorActive(viewport.autoColor) && (
+                <span className="toolbar-filter-dot" aria-label="Auto-Color active" />
+              )}
             </button>
             )}
 
@@ -957,184 +1387,408 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   </button>
                 </div>
 
-                {/* Section 1: Timeline Zoom & Row Sizing */}
+                <div className="toolbar-popover-body">
+                {/* Section 1: Time Clock (applies across timeline, tasks, and details) */}
                 <div className="toolbar-popover-section">
                   <div className="toolbar-popover-label">
-                    <span>Timeline Zoom &amp; Row Height</span>
+                    <span>Time Display</span>
                   </div>
-
-                  {/* Day Width Slider */}
                   <div className="toolbar-setting-row">
-                    <span className="toolbar-setting-label">Day Width</span>
-                    <div className="toolbar-slider-wrap">
+                    <span className="toolbar-setting-label">Time Clock</span>
+                    <div className="toolbar-segmented-control" role="group" aria-label="Time display format">
+                      <Segment active={viewport.timeFormat === "12h"}
+                        onClick={() => viewport.setTimeFormat("12h")}
+                        title="Use 12-hour clock with AM and PM"
+                      >
+                        12h AM/PM
+                      </Segment>
+                      <Segment active={viewport.timeFormat === "24h"}
+                        onClick={() => viewport.setTimeFormat("24h")}
+                        title="Use 24-hour clock"
+                      >
+                        24h
+                      </Segment>
+                    </div>
+                  </div>
+                </div>
+
+                {viewport.setAutoColorStrategy && (() => {
+                  const ac = normalizeAutoColorConfig(viewport.autoColor);
+                  const activeMeta = AUTO_COLOR_STRATEGIES.find((s) => s.id === ac.strategy);
+                  return (
+                    <>
+                      <div className="toolbar-popover-divider" />
+                      <div className="toolbar-popover-section">
+                        <div className="toolbar-popover-label">
+                          <span>Task Coloring (This Worksheet)</span>
+                        </div>
+                        <div className="toolbar-autocolor-grid" role="group" aria-label="Auto-Color Mode">
+                          {AUTO_COLOR_STRATEGIES.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`toolbar-segmented-btn ${ac.strategy === opt.id ? "is-active" : ""}`}
+                              aria-pressed={ac.strategy === opt.id}
+                              title={opt.description}
+                              onClick={() => viewport.setAutoColorStrategy?.(opt.id as AutoColorStrategy)}
+                            >
+                              {opt.shortLabel}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="toolbar-autocolor-caption">
+                          {activeMeta?.description}{" "}
+                          {ac.strategy !== "off" && "Saved custom & category colors are preserved."}
+                        </p>
+                        {ac.strategy !== "off" && viewport.setAutoColorMuteCompleted && (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={ac.muteCompleted}
+                            aria-label="Keep Done tasks muted"
+                            className="toolbar-switch-row"
+                            onClick={() => viewport.setAutoColorMuteCompleted?.(!ac.muteCompleted)}
+                          >
+                            <span className="toolbar-switch-info">
+                              <span className="toolbar-switch-title">Keep Done Tasks Muted</span>
+                              <span className="toolbar-switch-desc">Completed tasks stay slate instead of lens color</span>
+                            </span>
+                            <span className={`toolbar-toggle-switch ${ac.muteCompleted ? "is-active" : ""}`} aria-hidden="true">
+                              <span className="toolbar-toggle-thumb" />
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+
+                {(activeView === "gantt" || activeView === "canvas") && (() => {
+                  const ds = normalizeDayShadingConfig(viewport.dayShading);
+                  const weekendsOn = areWeekendsSelected(ds);
+                  return (
+                    <>
+                      <div className="toolbar-popover-divider" />
+                      <div className="toolbar-popover-section">
+                        <div className="toolbar-popover-label">
+                          <span>Day Shading (Gray Out)</span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={ds.enabled}
+                          aria-label="Gray Out Days"
+                          className="toolbar-switch-row"
+                          onClick={() =>
+                            viewport.setDayShading((prev) => {
+                              const cur = normalizeDayShadingConfig(prev);
+                              return { ...cur, enabled: !cur.enabled };
+                            })
+                          }
+                          title="Shade selected calendar days across the timeline grid"
+                        >
+                          <span className="toolbar-switch-info">
+                            <span className="toolbar-switch-title">Gray Out Days</span>
+                            <span className="toolbar-switch-desc">Shade weekends, odd/even days, month ends, or custom weekdays</span>
+                          </span>
+                          <span className={`toolbar-toggle-switch ${ds.enabled ? "is-active" : ""}`} aria-hidden="true">
+                            <span className="toolbar-toggle-thumb" />
+                          </span>
+                        </button>
+
+                        {ds.enabled && (
+                          <>
+                            <div className="toolbar-dayshading-rules" role="group" aria-label="Day shading rules">
+                              <button
+                                type="button"
+                                className={`toolbar-segmented-btn ${weekendsOn ? "is-active" : ""}`}
+                                aria-pressed={weekendsOn}
+                                title="Shade Saturdays and Sundays"
+                                onClick={() => viewport.setDayShading((prev) => toggleWeekendsInConfig(prev))}
+                              >
+                                Weekends
+                              </button>
+                              <button
+                                type="button"
+                                className={`toolbar-segmented-btn ${ds.oddDays ? "is-active" : ""}`}
+                                aria-pressed={ds.oddDays}
+                                title="Shade odd-numbered days of the month (1, 3, 5...)"
+                                onClick={() =>
+                                  viewport.setDayShading((prev) => {
+                                    const cur = normalizeDayShadingConfig(prev);
+                                    return { ...cur, enabled: true, oddDays: !cur.oddDays };
+                                  })
+                                }
+                              >
+                                Odd Days
+                              </button>
+                              <button
+                                type="button"
+                                className={`toolbar-segmented-btn ${ds.evenDays ? "is-active" : ""}`}
+                                aria-pressed={ds.evenDays}
+                                title="Shade even-numbered days of the month (2, 4, 6...)"
+                                onClick={() =>
+                                  viewport.setDayShading((prev) => {
+                                    const cur = normalizeDayShadingConfig(prev);
+                                    return { ...cur, enabled: true, evenDays: !cur.evenDays };
+                                  })
+                                }
+                              >
+                                Even Days
+                              </button>
+                              <button
+                                type="button"
+                                className={`toolbar-segmented-btn ${ds.monthEnds ? "is-active" : ""}`}
+                                aria-pressed={ds.monthEnds}
+                                title="Shade the last day of every month (28/29 Feb, 30, 31)"
+                                onClick={() =>
+                                  viewport.setDayShading((prev) => {
+                                    const cur = normalizeDayShadingConfig(prev);
+                                    return { ...cur, enabled: true, monthEnds: !cur.monthEnds };
+                                  })
+                                }
+                              >
+                                Month Ends
+                              </button>
+                            </div>
+
+                            <div className="toolbar-weekday-strip" role="group" aria-label="Custom shaded weekdays">
+                              {WEEKDAY_OPTIONS.map((opt) => {
+                                const active = ds.weekdays.includes(opt.dow);
+                                return (
+                                  <button
+                                    key={opt.dow}
+                                    type="button"
+                                    className={`toolbar-weekday-pill ${active ? "is-active" : ""}`}
+                                    aria-pressed={active}
+                                    aria-label={`Shade ${opt.name}`}
+                                    title={opt.name}
+                                    onClick={() => viewport.setDayShading((prev) => toggleWeekdayInConfig(prev, opt.dow))}
+                                  >
+                                    {opt.letter}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+
+                        <p className="toolbar-autocolor-caption">{describeDayShading(ds)}</p>
+                      </div>
+                    </>
+                  );
+                })()}
+
+                {activeView === "gantt" && (
+                  <>
+                    <div className="toolbar-popover-divider" />
+
+                    {/* Section 2: Timeline Zoom & Row Sizing (Gantt view) */}
+                    <div className="toolbar-popover-section">
+                      <div className="toolbar-popover-label">
+                        <span>Timeline Zoom &amp; Row Height</span>
+                      </div>
+
+                      {/* Day Width Slider */}
+                      <div className="toolbar-setting-row">
+                        <span className="toolbar-setting-label">Day Width</span>
+                        <div className="toolbar-slider-wrap">
+                          <button
+                            type="button"
+                            className="toolbar-nudge-btn"
+                            aria-label="Decrease day width"
+                            onClick={() =>
+                              viewport.setCurrentDayWidth(
+                                Math.max(DAY_WIDTH_MIN, Math.round(((viewport.currentDayWidth || 26) / 1.25) * 10) / 10)
+                              )
+                            }
+                            title="Zoom out (-)"
+                          >
+                            −
+                          </button>
+                          <input
+                            type="range"
+                            className="toolbar-range-slider"
+                            min={0}
+                            max={1000}
+                            step={1}
+                            value={dayWidthToSlider(viewport.currentDayWidth || 26)}
+                            onChange={(e) => viewport.setCurrentDayWidth(sliderToDayWidth(parseFloat(e.target.value)))}
+                            aria-label="Timeline zoom density"
+                          />
+                          <button
+                            type="button"
+                            className="toolbar-nudge-btn"
+                            aria-label="Increase day width"
+                            onClick={() =>
+                              viewport.setCurrentDayWidth(
+                                Math.min(DAY_WIDTH_MAX, Math.round(((viewport.currentDayWidth || 26) * 1.25) * 10) / 10)
+                              )
+                            }
+                            title="Zoom in (+)"
+                          >
+                            +
+                          </button>
+                          <span className="toolbar-slider-readout">
+                            {formatZoomReadout(viewport.currentDayWidth || 26)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Row Height Slider */}
+                      <div className="toolbar-setting-row">
+                        <span className="toolbar-setting-label">Row Height</span>
+                        <div className="toolbar-slider-wrap">
+                          <button
+                            type="button"
+                            className="toolbar-nudge-btn"
+                            aria-label="Decrease row height"
+                            disabled={viewport.rowHeightMode === "fit" || viewport.rowHeight <= MIN_ROW_HEIGHT}
+                            onClick={() =>
+                              viewport.setRowHeight(Math.max(MIN_ROW_HEIGHT, viewport.rowHeight - 2))
+                            }
+                            title="Decrease row height (-2px)"
+                          >
+                            −
+                          </button>
+                          <input
+                            type="range"
+                            className="toolbar-range-slider"
+                            min={MIN_ROW_HEIGHT}
+                            max={MAX_ROW_HEIGHT}
+                            step={2}
+                            value={viewport.rowHeight}
+                            disabled={viewport.rowHeightMode === "fit"}
+                            onChange={(e) => viewport.setRowHeight(parseInt(e.target.value, 10))}
+                            aria-label="Task row height pixels"
+                          />
+                          <button
+                            type="button"
+                            className="toolbar-nudge-btn"
+                            aria-label="Increase row height"
+                            disabled={viewport.rowHeightMode === "fit" || viewport.rowHeight >= MAX_ROW_HEIGHT}
+                            onClick={() =>
+                              viewport.setRowHeight(Math.min(MAX_ROW_HEIGHT, viewport.rowHeight + 2))
+                            }
+                            title="Increase row height (+2px)"
+                          >
+                            +
+                          </button>
+                          <span className="toolbar-slider-readout">
+                            {viewport.rowHeightMode === "fit" ? "Fit" : `${viewport.rowHeight}px`}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Row Density Presets */}
+                      <div className="toolbar-segmented-control" role="group" aria-label="Row density presets">
+                        <Segment active={viewport.rowHeightMode === "custom" && viewport.rowHeight === 32}
+                          onClick={() => {
+                            viewport.setRowHeightMode("custom");
+                            viewport.setRowHeight(32);
+                          }}
+                          title="Compact task rows (32px)"
+                        >
+                          Compact
+                        </Segment>
+                        <Segment active={viewport.rowHeightMode === "custom" && viewport.rowHeight === 46}
+                          onClick={() => {
+                            viewport.setRowHeightMode("custom");
+                            viewport.setRowHeight(46);
+                          }}
+                          title="Default task rows (46px)"
+                        >
+                          Default
+                        </Segment>
+                        <Segment active={viewport.rowHeightMode === "custom" && viewport.rowHeight === 64}
+                          onClick={() => {
+                            viewport.setRowHeightMode("custom");
+                            viewport.setRowHeight(64);
+                          }}
+                          title="Spacious task rows (64px)"
+                        >
+                          Spacious
+                        </Segment>
+                        <Segment active={viewport.rowHeightMode === "fit"}
+                          onClick={() => viewport.setRowHeightMode("fit")}
+                          title="Fit mode: dynamically scale row heights so all tasks fit"
+                        >
+                          Fit
+                        </Segment>
+                      </div>
+                    </div>
+
+                    <div className="toolbar-popover-divider" />
+
+                    {/* Section 3: Dependencies & Routing */}
+                    <div className="toolbar-popover-section">
+                      <div className="toolbar-popover-label">
+                        <span>Dependencies &amp; Connectors</span>
+                      </div>
+                      <div className="toolbar-setting-row">
+                        <span className="toolbar-setting-label">Line Routing</span>
+                        <div className="toolbar-segmented-control" role="group" aria-label="Connector routing style">
+                          <Segment active={viewport.linkRouting === "orthogonal"}
+                            onClick={() => viewport.setLinkRouting("orthogonal")}
+                          >
+                            90° Turn
+                          </Segment>
+                          <Segment active={viewport.linkRouting === "curved"}
+                            onClick={() => viewport.setLinkRouting("curved")}
+                          >
+                            Curved
+                          </Segment>
+                          <Segment active={viewport.linkRouting === "direct"}
+                            onClick={() => viewport.setLinkRouting("direct")}
+                          >
+                            Direct
+                          </Segment>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="toolbar-popover-divider" />
+
+                    {/* Section 4: Scheduling Engine */}
+                    <div className="toolbar-popover-section">
+                      <div className="toolbar-popover-label">
+                        <span>Scheduling Engine</span>
+                      </div>
+
+                      {/* Auto-Cascade Toggle */}
                       <button
-                        type="button"
-                        className="toolbar-nudge-btn"
-                        onClick={() =>
-                          viewport.setCurrentDayWidth(
-                            Math.max(DAY_WIDTH_MIN, Math.round(((viewport.currentDayWidth || 26) / 1.25) * 10) / 10)
-                          )
-                        }
-                        title="Zoom out (−)"
+                        type="button" role="switch" aria-checked={viewport.autoCascade}
+                        aria-label="Toggle Auto-Cascade" disabled={readOnly}
+                        className="toolbar-switch-row"
+                        onClick={() => {
+                          if (!readOnly) viewport.setAutoCascade((prev: boolean) => !prev);
+                        }}
+                        title="Toggle auto-cascading dependencies"
                       >
-                        −
+                        <span className="toolbar-switch-info">
+                          <span className="toolbar-switch-title">Auto-Cascade Tasks</span>
+                          <span className="toolbar-switch-desc">Downstream tasks shift automatically when predecessor moves</span>
+                        </span>
+                        <span className={`toolbar-toggle-switch ${viewport.autoCascade ? "is-active" : ""}`} aria-hidden="true"><span className="toolbar-toggle-thumb" /></span>
                       </button>
-                      <input
-                        type="range"
-                        className="toolbar-range-slider"
-                        min={DAY_WIDTH_MIN}
-                        max={DAY_WIDTH_MAX}
-                        step={0.1}
-                        value={viewport.currentDayWidth || 26}
-                        onChange={(e) => viewport.setCurrentDayWidth(parseFloat(e.target.value))}
-                        aria-label="Timeline zoom pixels per day"
-                      />
+
+                      {/* Baselines Toggle */}
                       <button
-                        type="button"
-                        className="toolbar-nudge-btn"
-                        onClick={() =>
-                          viewport.setCurrentDayWidth(
-                            Math.min(DAY_WIDTH_MAX, Math.round(((viewport.currentDayWidth || 26) * 1.25) * 10) / 10)
-                          )
-                        }
-                        title="Zoom in (+)"
+                        type="button" role="switch" aria-checked={viewport.showBaselines}
+                        aria-label="Toggle Baselines"
+                        className="toolbar-switch-row"
+                        onClick={() => viewport.setShowBaselines((prev: boolean) => !prev)}
+                        title="Toggle baseline comparison bars"
                       >
-                        +
+                        <span className="toolbar-switch-info">
+                          <span className="toolbar-switch-title">Show Baselines</span>
+                          <span className="toolbar-switch-desc">Display original planned schedule bars beneath active tasks</span>
+                        </span>
+                        <span className={`toolbar-toggle-switch ${viewport.showBaselines ? "is-active" : ""}`} aria-hidden="true"><span className="toolbar-toggle-thumb" /></span>
                       </button>
-                      <span className="toolbar-slider-readout">
-                        {Math.round(viewport.currentDayWidth || 26)}px
-                      </span>
                     </div>
-                  </div>
-
-                  {/* Row Height Slider */}
-                  <div className="toolbar-setting-row">
-                    <span className="toolbar-setting-label">Row Height</span>
-                    <div className="toolbar-slider-wrap">
-                      <input
-                        type="range"
-                        className="toolbar-range-slider"
-                        min={MIN_ROW_HEIGHT}
-                        max={MAX_ROW_HEIGHT}
-                        step={2}
-                        value={viewport.rowHeight}
-                        disabled={viewport.rowHeightMode === "fit"}
-                        onChange={(e) => viewport.setRowHeight(parseInt(e.target.value, 10))}
-                        aria-label="Task row height pixels"
-                      />
-                      <span className="toolbar-slider-readout">
-                        {viewport.rowHeightMode === "fit" ? "Fit" : `${viewport.rowHeight}px`}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Row Density Presets */}
-                  <div className="toolbar-segmented-control" role="group" aria-label="Row density presets">
-                    <Segment active={viewport.rowHeightMode === "custom" && viewport.rowHeight === 32}
-                      onClick={() => {
-                        viewport.setRowHeightMode("custom");
-                        viewport.setRowHeight(32);
-                      }}
-                      title="Compact task rows (32px)"
-                    >
-                      Compact
-                    </Segment>
-                    <Segment active={viewport.rowHeightMode === "custom" && viewport.rowHeight === 46}
-                      onClick={() => {
-                        viewport.setRowHeightMode("custom");
-                        viewport.setRowHeight(46);
-                      }}
-                      title="Default task rows (46px)"
-                    >
-                      Default
-                    </Segment>
-                    <Segment active={viewport.rowHeightMode === "custom" && viewport.rowHeight === 64}
-                      onClick={() => {
-                        viewport.setRowHeightMode("custom");
-                        viewport.setRowHeight(64);
-                      }}
-                      title="Spacious task rows (64px)"
-                    >
-                      Spacious
-                    </Segment>
-                    <Segment active={viewport.rowHeightMode === "fit"}
-                      onClick={() => viewport.setRowHeightMode("fit")}
-                      title="Fit mode: dynamically scale row heights so all tasks fit"
-                    >
-                      Fit
-                    </Segment>
-                  </div>
-                </div>
-
-                <div className="toolbar-popover-divider" />
-
-                {/* Section 2: Dependencies & Routing */}
-                <div className="toolbar-popover-section">
-                  <div className="toolbar-popover-label">
-                    <span>Dependencies &amp; Connectors</span>
-                  </div>
-                  <div className="toolbar-setting-row">
-                    <span className="toolbar-setting-label">Line Routing</span>
-                    <div className="toolbar-segmented-control" role="group" aria-label="Connector routing style">
-                      <Segment active={viewport.linkRouting === "orthogonal"}
-                        onClick={() => viewport.setLinkRouting("orthogonal")}
-                      >
-                        90° Turn
-                      </Segment>
-                      <Segment active={viewport.linkRouting === "curved"}
-                        onClick={() => viewport.setLinkRouting("curved")}
-                      >
-                        Curved
-                      </Segment>
-                      <Segment active={viewport.linkRouting === "direct"}
-                        onClick={() => viewport.setLinkRouting("direct")}
-                      >
-                        Direct
-                      </Segment>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="toolbar-popover-divider" />
-
-                {/* Section 3: Scheduling Engine */}
-                <div className="toolbar-popover-section">
-                  <div className="toolbar-popover-label">
-                    <span>Scheduling Engine</span>
-                  </div>
-
-                  {/* Auto-Cascade Toggle */}
-                  <button
-                    type="button" role="switch" aria-checked={viewport.autoCascade}
-                    aria-label="Toggle Auto-Cascade" disabled={readOnly}
-                    className="toolbar-switch-row"
-                    onClick={() => {
-                      if (!readOnly) viewport.setAutoCascade((prev: boolean) => !prev);
-                    }}
-                    title="Toggle auto-cascading dependencies"
-                  >
-                    <span className="toolbar-switch-info">
-                      <span className="toolbar-switch-title">Auto-Cascade Tasks</span>
-                      <span className="toolbar-switch-desc">Downstream tasks shift automatically when predecessor moves</span>
-                    </span>
-                    <span className={`toolbar-toggle-switch ${viewport.autoCascade ? "is-active" : ""}`} aria-hidden="true"><span className="toolbar-toggle-thumb" /></span>
-                  </button>
-
-                  {/* Baselines Toggle */}
-                  <button
-                    type="button" role="switch" aria-checked={viewport.showBaselines}
-                    aria-label="Toggle Baselines"
-                    className="toolbar-switch-row"
-                    onClick={() => viewport.setShowBaselines((prev: boolean) => !prev)}
-                    title="Toggle baseline comparison bars"
-                  >
-                    <span className="toolbar-switch-info">
-                      <span className="toolbar-switch-title">Show Baselines</span>
-                      <span className="toolbar-switch-desc">Display original planned schedule bars beneath active tasks</span>
-                    </span>
-                    <span className={`toolbar-toggle-switch ${viewport.showBaselines ? "is-active" : ""}`} aria-hidden="true"><span className="toolbar-toggle-thumb" /></span>
-                  </button>
-                </div>
+                  </>
+                )}
 
                 {/* Section 4: Data & Persistence */}
                 {(onOpenAutoSave || onImportJson || onExportJson || onExportCsv) && (
@@ -1201,6 +1855,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     </div>
                   </>
                 )}
+                </div>
               </div>
               </ToolbarPanel>
             )}

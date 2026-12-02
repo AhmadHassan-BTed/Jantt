@@ -9,7 +9,9 @@ import {
   resolveSchedule,
   resolveTaskAssignee,
   validate,
-  syncTaskProgressAndStatus
+  reconcileTaskStatusAndProgress,
+  syncTaskProgressAndStatus,
+  compareWbsHierarchy
 } from "@jantt/core";
 import type {
   DateFilterMode,
@@ -100,10 +102,10 @@ export function useTaskActions({
         baseTasks = baseTasks.filter(isTaskMatchingDateFilter);
       }
     }
-    // Apply universal status <-> progress auto-sync
+    // Reconcile 100% progress / completed status without downgrading 1.0 -> 0.99
     let tasks = baseTasks.map((t) => {
-      const synced = syncTaskProgressAndStatus({ status: t.status, progress: t.progress }, t);
-      return { ...t, ...synced };
+      const synced = reconcileTaskStatusAndProgress(t);
+      return Object.keys(synced).length > 0 ? { ...t, ...synced } : t;
     });
     if (!summarySortConfig.column || !summarySortConfig.direction) return tasks;
     const { column, direction } = summarySortConfig;
@@ -111,7 +113,7 @@ export function useTaskActions({
     return [...tasks].sort((a, b) => {
       let va: any, vb: any;
       switch (column) {
-        case "wbs": va = a.wbs || ""; vb = b.wbs || ""; break;
+        case "wbs": return compareWbsHierarchy(a, b) * dir;
         case "name": va = (a.label || a.name || a.id).toLowerCase(); vb = (b.label || b.name || b.id).toLowerCase(); break;
         case "category": va = a.category; vb = b.category; break;
         case "assignee": {
@@ -157,7 +159,11 @@ export function useTaskActions({
               break;
             case "start": va = a.start; vb = b.start; break;
             case "end": va = a.end; vb = b.end; break;
-            case "wbs": va = a.wbs || "zzz"; vb = b.wbs || "zzz"; break;
+            case "wbs": {
+              const cmp = compareWbsHierarchy(a, b) * dir;
+              if (cmp !== 0) return cmp;
+              continue;
+            }
             case "assignee": {
               const aInfo = resolveTaskAssignee(a, effectivePeople, teams);
               const bInfo = resolveTaskAssignee(b, effectivePeople, teams);
@@ -178,7 +184,7 @@ export function useTaskActions({
     [kanbanSortRules, effectivePeople, teams]
   );
 
-  const createTask = useCallback((draft?: { title: string; start: string; milestone: boolean; status?: string }) => {
+  const createTask = useCallback((draft?: { title: string; start: string; milestone: boolean; status?: string; color?: string }) => {
     if (!parsedData) return;
     const allTasks = parsedData.tasks || [];
     const activeTasks = allTasks.filter((t) => !t._deleted);
@@ -190,6 +196,7 @@ export function useTaskActions({
     const catKeys = Object.keys(parsedData.categories || {});
     const defaultCat = catKeys.length > 0 ? catKeys[0] : "general";
     const nextIdx = activeTasks.length + 1;
+    const safeColor = typeof draft?.color === "string" ? draft.color.trim() : "";
     // Placed after the last task but not linked to it: dependencies are always explicit.
     // Field stamps are applied by the commit pipeline.
     const newTask: Task = {
@@ -200,6 +207,7 @@ export function useTaskActions({
       start: draft?.start || lastEnd,
       end: draft?.milestone ? draft.start : addDays(draft?.start || lastEnd, 7),
       ...(draft?.milestone ? { milestone: true } : {}),
+      ...(safeColor ? { color: safeColor } : {}),
       progress: 0,
       status: "not-started",
       gapDays: parsedData.meta?.defaultGapDays ?? 2

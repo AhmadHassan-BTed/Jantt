@@ -17,26 +17,35 @@ import {
   Check
 } from "lucide-react";
 import {
+  buildAutoColorPlanContext,
+  type AutoColorConfig,
   type JanttData,
   type Task,
   type Team,
+  normalizeTagsList,
+  normalizeSelectedCategories,
   resolveTaskAssignee,
   isTaskDone,
   filterDependsOn,
   sanitizeCssColor,
-  type TaskIdLookup
+  sortTasks,
+  type TaskIdLookup,
+  type TaskSortConfig
 } from "@jantt/core";
 import { STORAGE_KEYS } from "../../constants";
 import { storageService } from "../../services/storage";
 import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
 import type { DateFilterMode, CompletedFilterMode, EffectivePerson } from "../../types";
-import { deleteTasks, getPeerId, isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
+import { deleteTasks, getPeerId, isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
 import { TaskStatusSelect, applyTaskStatus, getStatusValue, tintColor, formatShortRange } from "./KanbanView";
 
 interface TasksViewProps {
   remotePresence?: RoomPresence[];
   isMobile?: boolean;
   selectedMobileTaskId?: string | null;
+  timeFormat?: "12h" | "24h";
+  autoColor?: AutoColorConfig;
+  taskSort?: TaskSortConfig | null;
   parsedData: JanttData;
   dateFilterMode: DateFilterMode;
   dateFilterBehavior: "dim" | "hide";
@@ -48,6 +57,8 @@ interface TasksViewProps {
   setTasksViewMode: (mode: "cards" | "todo") => void;
   selectedPersonFilter: string;
   setSelectedPersonFilter: (filter: string) => void;
+  selectedCategoryFilter?: string | readonly string[];
+  setSelectedCategoryFilter?: (filter: string) => void;
   teams: Team[];
   effectivePeople: EffectivePerson[];
   handleAddNewTask: () => void;
@@ -81,6 +92,9 @@ const asLower = (value: unknown) => (typeof value === "string" ? value : value =
 export const TasksView: React.FC<TasksViewProps> = ({
   isMobile = false,
   remotePresence,
+  timeFormat = "12h",
+  autoColor,
+  taskSort,
   parsedData,
   dateFilterMode,
   dateFilterBehavior,
@@ -92,6 +106,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   setTasksViewMode,
   selectedPersonFilter,
   setSelectedPersonFilter,
+  selectedCategoryFilter = "all",
+  setSelectedCategoryFilter,
   teams,
   effectivePeople,
   handleAddNewTask,
@@ -103,7 +119,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   isViewer = false,
   onPromptFork
 }) => {
-  const page = usePhoneListPage(JSON.stringify([tasksViewMode, tasksSearchQuery, dateFilterMode, selectedPersonFilter, completedFilterMode]), isMobile);
+  const page = usePhoneListPage(JSON.stringify([tasksViewMode, tasksSearchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, completedFilterMode, taskSort]), isMobile);
   const [selecting, setSelecting] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [selection, setSelection] = React.useState<TaskSelection | null>(null);
@@ -125,16 +141,67 @@ export const TasksView: React.FC<TasksViewProps> = ({
     storageService.setItem(STORAGE_KEYS.TASKS_VIEW_STATE, { ...prev, showResourceLeveling });
   }, [showResourceLeveling]);
   const activeTasks = (parsedData.tasks || []).filter((t) => !t._deleted);
-  const matchingDateFilterTasks = activeTasks.filter(isTaskMatchingDateFilter);
+  const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
 
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
+  const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
   const hasActiveConstraint =
     dateFilterMode !== "all" ||
     completedFilterMode === "filter" ||
     isPersonFiltering ||
+    isCategoryFiltering ||
     tasksSearchQuery.trim() !== "";
+
+  const normalizedSearchQuery = tasksSearchQuery.trim().toLowerCase();
+  const matchesSearch = (t: Task) =>
+    !normalizedSearchQuery ||
+    asLower(t.label || t.name || t.id).includes(normalizedSearchQuery) ||
+    asLower(t.id).includes(normalizedSearchQuery) ||
+    asLower(t.wbs).includes(normalizedSearchQuery) ||
+    asLower(t.category).includes(normalizedSearchQuery) ||
+    asLower(t.assignee).includes(normalizedSearchQuery) ||
+    (Array.isArray(t.tags) && t.tags.some((tag) => asLower(tag).includes(normalizedSearchQuery)));
+
+  const matchingFilteredTasks = activeTasks.filter((t) => {
+    if (completedFilterMode === "filter" && isTaskDone(t)) return false;
+    if (dateFilterMode !== "all" && !isTaskMatchingDateFilter(t)) return false;
+    if (isPersonFiltering && !isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams)) return false;
+    if (isCategoryFiltering && !isTaskMatchingCategoryFilter(t, selectedCategoryFilter)) return false;
+    return matchesSearch(t);
+  });
+
+  let tasksToDisplay =
+    dateFilterMode !== "all" && dateFilterBehavior === "hide"
+      ? activeTasks.filter(isTaskMatchingDateFilter)
+      : activeTasks;
+
+  if (isPersonFiltering && dateFilterBehavior === "hide") {
+    tasksToDisplay = tasksToDisplay.filter((t) =>
+      isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams)
+    );
+  }
+
+  if (isCategoryFiltering && dateFilterBehavior === "hide") {
+    tasksToDisplay = tasksToDisplay.filter((t) =>
+      isTaskMatchingCategoryFilter(t, selectedCategoryFilter)
+    );
+  }
+
+  if (completedFilterMode === "filter") {
+    tasksToDisplay = tasksToDisplay.filter((t) => !isTaskDone(t));
+  }
+
+  if (normalizedSearchQuery) {
+    tasksToDisplay = tasksToDisplay.filter(matchesSearch);
+  }
+
+  if (isPersonSorting) {
+    tasksToDisplay = sortTasksByAssignee(tasksToDisplay, effectivePeople, teams);
+  } else if (taskSort) {
+    tasksToDisplay = sortTasks(tasksToDisplay, taskSort);
+  }
 
   const requestEdit = () => {
     if (isViewer) {
@@ -174,6 +241,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setDateFilterMode("all");
     setCompletedFilterMode?.("show");
     if (isPersonFiltering) setSelectedPersonFilter("all");
+    if (isCategoryFiltering) setSelectedCategoryFilter?.("all");
     setTasksSearchQuery("");
   };
 
@@ -225,7 +293,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {/* Header with Title, Stats, Search, View Mode, Add Task (person filter lives in the filter bar) */}
       {isMobile ? (
         <div className="tasks-view-header is-mobile-compact">
-          <span className="tasks-mobile-stats">{matchingDateFilterTasks.length} tasks • {matchingDateFilterTasks.filter((t) => isTaskDone(t)).length} done</span>
+          <span className="tasks-mobile-stats">
+            {hasActiveConstraint
+              ? `${matchingFilteredTasks.length} of ${activeTasks.length} tasks`
+              : `${matchingFilteredTasks.length} tasks`}
+            {" • "}
+            {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} done
+          </span>
           <div className="tasks-mobile-controls">
             <div className="tasks-mode-group" role="group" aria-label="Task layout">
               <button type="button" className={`tasks-mode-btn ${tasksViewMode === "cards" ? "is-active" : ""}`} onClick={() => setTasksViewMode("cards")} aria-pressed={tasksViewMode === "cards"}>Cards</button>
@@ -243,12 +317,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <div>
             <h2 className="tasks-view-title">Tasks &amp; Detailed Todo</h2>
             <span className="tasks-view-subtitle">
-              {matchingDateFilterTasks.length} task{matchingDateFilterTasks.length === 1 ? "" : "s"}
-              {dateFilterMode !== "all" ? " matching active date filter" : " in project"}
+              {matchingFilteredTasks.length} task{matchingFilteredTasks.length === 1 ? "" : "s"}
+              {hasActiveConstraint ? ` of ${activeTasks.length} matching active filters` : " in project"}
               {" • "}
-              {matchingDateFilterTasks.filter((t) => isTaskDone(t)).length} completed
+              {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} completed
               {" • "}
-              {matchingDateFilterTasks.filter((t) => t.status === "in-progress").length} in progress
+              {matchingFilteredTasks.filter((t) => !isTaskDone(t) && t.status === "in-progress").length} in progress
             </span>
           </div>
         </div>
@@ -323,37 +397,6 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
       {/* Tasks Content: Checklist or Cards */}
       {(() => {
-        let tasksToDisplay =
-          dateFilterMode !== "all" && dateFilterBehavior === "hide"
-            ? activeTasks.filter(isTaskMatchingDateFilter)
-            : activeTasks;
-
-        if (isPersonFiltering && dateFilterBehavior === "hide") {
-          tasksToDisplay = tasksToDisplay.filter((t) =>
-            isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams)
-          );
-        }
-
-        if (isPersonSorting) {
-          tasksToDisplay = sortTasksByAssignee(tasksToDisplay, effectivePeople, teams);
-        }
-
-        if (completedFilterMode === "filter") {
-          tasksToDisplay = tasksToDisplay.filter((t) => !isTaskDone(t));
-        }
-
-        const q = tasksSearchQuery.trim().toLowerCase();
-        if (q) {
-          tasksToDisplay = tasksToDisplay.filter((t) =>
-            asLower(t.label || t.name || t.id).includes(q) ||
-            asLower(t.id).includes(q) ||
-            asLower(t.wbs).includes(q) ||
-            asLower(t.category).includes(q) ||
-            asLower(t.assignee).includes(q) ||
-            (Array.isArray(t.tags) && t.tags.some((tag) => asLower(tag).includes(q)))
-          );
-        }
-
         if (tasksToDisplay.length === 0) {
           return renderEmptyState();
         }
@@ -363,14 +406,24 @@ export const TasksView: React.FC<TasksViewProps> = ({
         const describeDim = (t: Task) => {
           const isCompleted = isTaskDone(t);
           const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
+          const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
           const isDateMatch = isTaskMatchingDateFilter(t);
           const isFilterDimmed =
-            dateFilterBehavior === "dim" && ((dateFilterMode !== "all" && !isDateMatch) || (isPersonFiltering && !isPersonMatch));
+            dateFilterBehavior === "dim" &&
+            ((dateFilterMode !== "all" && !isDateMatch) ||
+              (isPersonFiltering && !isPersonMatch) ||
+              (isCategoryFiltering && !isCategoryMatch));
           const isCompletedDimmed = completedFilterMode === "dim" && isCompleted;
           return {
             isCompleted,
             isDimmed: isFilterDimmed || isCompletedDimmed,
-            dimReason: isCompletedDimmed ? "Completed" : isPersonFiltering && !isPersonMatch ? "Other Assignee" : "Outside Date"
+            dimReason: isCompletedDimmed
+              ? "Completed"
+              : isCategoryFiltering && !isCategoryMatch
+                ? "Other Category"
+                : isPersonFiltering && !isPersonMatch
+                  ? "Other Assignee"
+                  : "Outside Date"
           };
         };
 
@@ -411,12 +464,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </div>}
               {pageTasks.map((t) => {
                 const cat = parsedData.categories?.[t.category];
-                const catColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+                const baseCatColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+                const visualColor = autoColorCtx.resolve(t, baseCatColor);
+                const catColor = visualColor.isAutoColored
+                  ? visualColor.fillColor
+                  : visualColor.savedManualColor || baseCatColor;
                 const { isCompleted, isDimmed, dimReason } = describeDim(t);
                 const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);
                 const title = t.label || t.name || t.id;
-                const dateLabel = formatShortRange(t.start, t.end);
+                const dateLabel = formatShortRange(t.start, t.end, timeFormat);
                 const assigneeLabel = t.assignee ? [assigneeInfo.initials, assigneeInfo.displayName].join(" ") : "Unassigned";
+                const taskTags = normalizeTagsList(t.tags);
                 if (isMobile) return <div key={t.id} role="group" aria-label={title}
                   className={`tasks-todo-row phone-task-line ${isCompleted ? "is-completed" : ""} ${isDimmed ? "is-dimmed" : ""}`}
                   style={{ borderLeftColor: catColor }}>
@@ -500,6 +558,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             {t.assignee ? <span className="task-person-avatar" style={{ borderColor: assigneeInfo.avatarColor }}>{assigneeInfo.initials}</span> : <UserRound size={13} />}
                             {t.assignee ? assigneeInfo.displayName : "Unassigned"}
                           </button>
+                          {taskTags.length > 0 && (
+                            <div className="task-tags-row is-inline">
+                              {taskTags.slice(0, 4).map((tag) => (
+                                <span key={tag} className="task-tag-pill">#{tag}</span>
+                              ))}
+                              {taskTags.length > 4 && (
+                                <span className="task-tag-pill is-overflow">+{taskTags.length - 4}</span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <TaskPresenceTag users={remotePresence} taskId={t.id} />
                       </div>
@@ -527,12 +595,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <div className="today-task-grid">
             {pageTasks.map((t) => {
               const cat = parsedData.categories?.[t.category];
-              const catColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+              const baseCatColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+              const visualColor = autoColorCtx.resolve(t, baseCatColor);
+              const catColor = visualColor.isAutoColored
+                ? visualColor.fillColor
+                : visualColor.savedManualColor || baseCatColor;
               const { isCompleted, isDimmed, dimReason } = describeDim(t);
               const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);
               const title = t.label || t.name || t.id;
               const teamColor = sanitizeCssColor(assigneeInfo.team?.color, "var(--jantt-accent)");
               const progressPct = Math.round(Math.min(1, Math.max(0, Number(t.progress) || 0)) * 100);
+              const taskTags = normalizeTagsList(t.tags);
               return (
                 <div
                   key={t.id}
@@ -554,7 +627,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     {t.priority && <span className={`kanban-prio-badge is-${t.priority}`}>{t.priority}</span>}
                   </div>
                   <div className="tasks-mobile-card-bottom">
-                    <span className="kanban-mobile-date">{formatShortRange(t.start, t.end)}</span>
+                    <span className="kanban-mobile-date">{formatShortRange(t.start, t.end, timeFormat)}</span>
                     {t.assignee && <span className="task-person-avatar" style={{ borderColor: assigneeInfo.avatarColor }}>{assigneeInfo.initials}</span>}
                     <span className="tasks-mobile-prog-chip">{progressPct}%</span>
                     <TaskStatusSelect task={t} value={getStatusValue(t)} disabled={isViewer} onStatusChange={(status) => handleStatusChange(t.id, status)} />
@@ -636,6 +709,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       <span className="today-prog-pct">{progressPct}%</span>
                     </div>
                   ))}
+                  {!isMobile && taskTags.length > 0 && (
+                    <div className="task-tags-row">
+                      {taskTags.slice(0, 4).map((tag) => (
+                        <span key={tag} className="task-tag-pill">#{tag}</span>
+                      ))}
+                      {taskTags.length > 4 && (
+                        <span className="task-tag-pill is-overflow">+{taskTags.length - 4}</span>
+                      )}
+                    </div>
+                  )}
                   <div className={isMobile ? "task-card-mobile-actions" : "today-card-actions"} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     {isMobile && <button type="button" className={`tasks-card-check-btn ${isCompleted ? "is-checked" : ""}`} disabled={isViewer} aria-pressed={isCompleted} aria-label={isCompleted ? "Mark as in progress" : "Mark as completed"} onClick={(e) => { e.stopPropagation(); handleToggleDone(t); }}>{isCompleted ? <Check size={11} /> : null}</button>}
                     <TaskStatusSelect

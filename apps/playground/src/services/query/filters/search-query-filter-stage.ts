@@ -15,7 +15,8 @@ export class SearchQueryFilterStage implements ITaskFilterStage {
       includes(task.id) ||
       includes(task.category) ||
       includes(task.assignee) ||
-      includes(task.wbs)
+      includes(task.wbs) ||
+      (Array.isArray(task.tags) && task.tags.some((tag) => includes(tag)))
     ) {
       return true;
     }

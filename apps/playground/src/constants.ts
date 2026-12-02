@@ -32,6 +32,7 @@ export const STORAGE_KEYS = {
   DEFAULT_PLAN: "jantt_default_plan",
   THEME: "jantt_saved_theme",
   SCALE: "jantt_saved_scale",
+  TIME_FORMAT: "jantt_saved_time_format",
   DAY_WIDTH: "jantt_saved_day_width",
   GANTT_SCROLL: "jantt_gantt_scroll",
   CANVAS_STATE: "jantt_canvas_state",
@@ -44,6 +45,8 @@ export const STORAGE_KEYS = {
   ROW_HEIGHT: "jantt_saved_row_height",
   CRITICAL: "jantt_saved_critical",
   BASELINES: "jantt_saved_baselines",
+  DAY_SHADING: "jantt_saved_day_shading",
+  TASK_SORT: "jantt_saved_task_sort",
   VIEW: "jantt_saved_view",
   SIDEBAR_COLLAPSED: "jantt_saved_sidebar_collapsed",
   SIDEBAR_WIDTH: "jantt_saved_sidebar_width",
@@ -57,6 +60,8 @@ export const STORAGE_KEYS = {
   PEER_ID: "jantt_peer_id",
   DATE_FILTER_DETAILS: "jantt_date_filter_details",
   DISMISS_ORIENTATION_BANNER: "jantt_dismiss_orientation_banner",
+  APP_BETA_POPUP_SEEN_AT: "jantt_app_beta_popup_seen_at",
+  APP_BANNER_DISMISSED_AT: "jantt_app_banner_dismissed_at",
   GH_ACCESS_TOKEN: "jantt_gh_access_token",
   AUTH_REDIRECT_PENDING: "jantt_auth_redirect_pending",
   COPILOT_PROVIDER: "jantt_copilot_provider",
@@ -72,7 +77,9 @@ export const AUTO_SAVE_SNAPSHOT_REASON = "Auto-Save";
 /** Per-project storage key prefixes; the project id is appended. Purged when a plan is removed. */
 export const PROJECT_SCOPED_KEY_PREFIXES = {
   SNAPSHOTS: "jantt_snapshots_",
-  ACTIVE_NOTE: "jantt_active_note_id_"
+  ACTIVE_NOTE: "jantt_active_note_id_",
+  AUTO_COLOR: "jantt_auto_color_",
+  CATEGORY_FILTER: "jantt_category_filter_"
 } as const;
 
 export const AUTOSAVE_OPTIONS: { id: AutoSaveInterval; label: string; desc: string; recommended?: boolean }[] = [
@@ -89,3 +96,15 @@ export const AUTOSAVE_OPTIONS: { id: AutoSaveInterval; label: string; desc: stri
 ];
 
 export const PERSON_COLORS = ["#4FAE93", "#38BDF8", "#F59E0B", "#A78BFA", "#F43F5E", "#10B981", "#FB923C", "#60A5FA"];
+
+/** Links used by context-aware Android early-testing, Web access, and open-source support UI. */
+export const APP_DISTRIBUTION_LINKS = {
+  WEB_APP_URL: "https://ahmadhassan-bted.github.io/Jantt/",
+  ANDROID_TESTER_GROUP_URL: "https://groups.google.com/g/jantt-testers",
+  ANDROID_PLAY_TESTING_URL: "https://play.google.com/apps/testing/org.fractal.jantt",
+  ANDROID_PLAY_STORE_URL: "https://play.google.com/store/apps/details?id=org.fractal.jantt",
+  WHATSAPP_URL: "https://wa.me/923225522383",
+  PAYMENT_SUPPORT_URL: "https://ahmadhassan-bted.github.io/Turnitout-Humanizer/support.html",
+  GITHUB_ISSUES_URL: "https://github.com/AhmadHassan-BTed/Jantt/issues/new/choose",
+  GITHUB_REPO_URL: "https://github.com/AhmadHassan-BTed/Jantt"
+} as const;

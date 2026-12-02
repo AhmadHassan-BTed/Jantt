@@ -25,6 +25,8 @@ export const swissLightTheme: ThemeDefinition = {
     "--jantt-critical": "#B42335",
     "--jantt-critical-glow": "rgba(217, 119, 6, 0.18)",
     "--jantt-weekend-bg": "transparent",
+    "--jantt-shaded-day-bg": "rgba(15, 23, 42, 0.068)",
+    "--jantt-shaded-header-bg": "rgba(15, 23, 42, 0.11)",
     "--jantt-grid-line": "#E2E8F0",
     "--jantt-grid-row-line": "#E2E8F0",
     "--jantt-dep-line": "#94A3B8",

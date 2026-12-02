@@ -6,6 +6,7 @@ import { triggerHaptic } from "../../services/platform";
 import { TaskPresenceTag } from "../cloud/RoomPresenceStack";
 import type { RoomPresence } from "../../firebase/types";
 import { Modal, ModalHeader, useMediaQuery } from "../modals/ModalHost";
+import { StatusSelect } from "../common/StatusSelect";
 import "./board-tasks.css";
 import {
   SortAsc,
@@ -17,13 +18,23 @@ import {
   Check
 } from "lucide-react";
 import {
+  buildAutoColorPlanContext,
+  type AutoColorConfig,
   type JanttData,
   type Task,
   type Team,
+  WORKFLOW_STATUS_OPTIONS,
+  normalizeTagsList,
+  normalizeSelectedCategories,
   resolveTaskAssignee,
   syncTaskProgressAndStatus,
   sanitizeCssColor,
-  isTaskDone
+  isTaskDone,
+  hasTimeComponent,
+  formatHumanDate,
+  getDatePart,
+  formatTimeOfDay,
+  getTimePart
 } from "@jantt/core";
 import type {
   KanbanSortRule,
@@ -32,18 +43,12 @@ import type {
   CompletedFilterMode,
   EffectivePerson
 } from "../../types";
-import { isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
+import { isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
 import { STORAGE_KEYS } from "../../constants";
 import { storageService } from "../../services/storage";
 
 /** Workflow statuses offered by every status control (Kanban and Tasks views). */
-export const TASK_STATUS_OPTIONS = [
-  { id: "not-started", label: "To Do" },
-  { id: "in-progress", label: "In Progress" },
-  { id: "blocked", label: "Blocked" },
-  { id: "submitted", label: "In Review" },
-  { id: "completed", label: "Completed" }
-] as const;
+export const TASK_STATUS_OPTIONS = WORKFLOW_STATUS_OPTIONS;
 
 export type WorkflowStatus = (typeof TASK_STATUS_OPTIONS)[number]["id"];
 
@@ -51,9 +56,10 @@ const KNOWN_STATUSES = new Set<string>(TASK_STATUS_OPTIONS.map((o) => o.id));
 
 /** The status a select should show: aliases normalised, unknown values kept verbatim. */
 export function getStatusValue(task: Task): string {
+  if (isTaskDone(task)) return "completed";
   const raw = typeof task.status === "string" ? task.status.trim() : "";
   if (!raw) return "not-started";
-  if (raw === "done") return "completed";
+  if (raw === "cancelled") return "canceled";
   return raw;
 }
 
@@ -85,7 +91,23 @@ export function tintColor(color: string, percent: number): string {
 const shortDateFormatter = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
 const boardSearch = new SearchQueryFilterStage();
 
-export function formatShortRange(start: string, end: string): string {
+export function formatShortRange(start: string, end: string, timeFormat: "12h" | "24h" = "12h"): string {
+  if (hasTimeComponent(start) || hasTimeComponent(end)) {
+    const startPart = formatHumanDate(start, true, timeFormat).replace(/,\s*\d{4}/, "");
+    const endPart = formatHumanDate(end, true, timeFormat).replace(/,\s*\d{4}/, "");
+    if (start === end) return startPart;
+    const sameDay = getDatePart(start) === getDatePart(end);
+    if (sameDay && hasTimeComponent(start) && hasTimeComponent(end)) {
+      const endOnly = formatTimeOfDay(
+        Number(getTimePart(end).slice(0, 2)),
+        Number(getTimePart(end).slice(3, 5)),
+        timeFormat,
+        false
+      );
+      return `${startPart}–${endOnly}`;
+    }
+    return `${startPart} - ${endPart}`;
+  }
   const parse = (value: string) => {
     const date = new Date(`${value}T00:00:00Z`);
     return Number.isNaN(date.getTime()) || !/^\d{4}-\d{2}-\d{2}$/.test(value) || date.toISOString().slice(0, 10) !== value
@@ -118,31 +140,14 @@ export const TaskStatusSelect: React.FC<TaskStatusSelectProps> = ({
   optionPrefix = "",
   onStatusChange
 }) => (
-  <select
-    className="kanban-status-select"
+  <StatusSelect
     value={value}
     disabled={disabled}
-    aria-label={`Status of ${task.label || task.name || task.id}`}
+    optionPrefix={optionPrefix}
+    ariaLabel={`Status of ${task.label || task.name || task.id}`}
     title={disabled ? "Read-only: make a local copy to change status" : undefined}
-    onClick={(e) => e.stopPropagation()}
-    onKeyDown={(e) => e.stopPropagation()}
-    onChange={(e) => {
-      e.stopPropagation();
-      if (e.target.value !== value) onStatusChange(e.target.value);
-    }}
-  >
-    {!KNOWN_STATUSES.has(value) && (
-      <option value={value} disabled>
-        {value}
-      </option>
-    )}
-    {TASK_STATUS_OPTIONS.map((opt) => (
-      <option key={opt.id} value={opt.id}>
-        {optionPrefix}
-        {opt.label}
-      </option>
-    ))}
-  </select>
+    onChange={onStatusChange}
+  />
 );
 
 /** Keyboard activation (Enter / Space) for clickable, non-button containers. */
@@ -172,8 +177,11 @@ interface KanbanViewProps {
   effectivePeople: EffectivePerson[];
   teams: Team[];
   selectedPersonFilter?: string;
+  selectedCategoryFilter?: string | readonly string[];
   openTaskDetailSidebar: (task: Task) => void;
   selectedMobileTaskId?: string | null;
+  timeFormat?: "12h" | "24h";
+  autoColor?: AutoColorConfig;
   /** Must be the guarded plan commit (viewer / pending-login checks + undo snapshot). */
   handleChartCommit: (data: JanttData) => void;
   isViewer?: boolean;
@@ -183,9 +191,15 @@ interface KanbanViewProps {
 const KANBAN_COLUMNS: ReadonlyArray<{ id: WorkflowStatus; label: string; shortLabel: string }> = [
   { id: "not-started", label: "To Do / Not Started", shortLabel: "To Do" },
   { id: "in-progress", label: "In Progress", shortLabel: "In Progress" },
+  { id: "waiting", label: "Waiting", shortLabel: "Waiting" },
+  { id: "on-hold", label: "On Hold", shortLabel: "On Hold" },
+  { id: "attention-needed", label: "Attention Needed", shortLabel: "Attention" },
   { id: "blocked", label: "Blocked", shortLabel: "Blocked" },
   { id: "submitted", label: "In Review / Submitted", shortLabel: "Review" },
-  { id: "completed", label: "Completed", shortLabel: "Done" }
+  { id: "completed", label: "Completed", shortLabel: "Done" },
+  { id: "skipped", label: "Skipped", shortLabel: "Skipped" },
+  { id: "canceled", label: "Canceled", shortLabel: "Canceled" },
+  { id: "aborted", label: "Aborted", shortLabel: "Aborted" }
 ];
 
 export const KanbanView: React.FC<KanbanViewProps> = ({
@@ -204,22 +218,30 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   effectivePeople,
   teams,
   selectedPersonFilter = "all",
+  selectedCategoryFilter = "all",
   openTaskDetailSidebar,
   selectedMobileTaskId = null,
+  timeFormat = "12h",
+  autoColor,
   handleChartCommit,
   isViewer = false,
   onPromptFork
 }) => {
+  const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
-  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering;
+  const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
+  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering;
 
   const isTaskMatchingPerson = (t: Task) =>
     isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
 
+  const isTaskMatchingCategory = (t: Task) =>
+    isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
+
   const isTaskActiveMatch = (t: Task) =>
-    isTaskMatchingDateFilter(t) && isTaskMatchingPerson(t);
+    isTaskMatchingDateFilter(t) && isTaskMatchingPerson(t) && isTaskMatchingCategory(t);
 
   const [mobileActiveCol, setMobileActiveCol] = React.useState<string>(() => {
     const saved = storageService.getItem<{ mobileActiveCol?: string }>(STORAGE_KEYS.KANBAN_VIEW_STATE);
@@ -274,7 +296,15 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   };
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const searchContext = { dateFilterMode, selectedPersonFilter, effectivePeople, teams, completedFilterMode, searchQuery: normalizedQuery };
+  const searchContext = {
+    dateFilterMode,
+    selectedPersonFilter,
+    selectedCategoryFilter,
+    effectivePeople,
+    teams,
+    completedFilterMode,
+    searchQuery: normalizedQuery
+  };
   const isVisible = (task: Task) => {
     if (completedFilterMode === "filter" && isTaskDone(task)) return false;
     if (hasActiveFilter && dateFilterBehavior === "hide" && !isTaskActiveMatch(task)) return false;
@@ -314,7 +344,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   const visibleColumnId = searchQuery.trim() && !selectedColumn?.visibleTasks.length
     ? columns.find(column => column.visibleTasks.length)?.col.id || mobileActiveCol
     : mobileActiveCol;
-  const page = usePhoneListPage(JSON.stringify([visibleColumnId, searchQuery, dateFilterMode, selectedPersonFilter, completedFilterMode]), isMobile && !isFoldable);
+  const page = usePhoneListPage(JSON.stringify([visibleColumnId, searchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, completedFilterMode]), isMobile && !isFoldable);
   const placeholder = <div className="board-drop-slot" aria-hidden="true" />;
   return (
     <div className={`kanban-outer-wrap ${isMobile ? "phone-board" : ""}`}>
@@ -465,18 +495,24 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
               {(visibleTasks.length > page.limit ? visibleTasks.slice(0, page.limit) : visibleTasks).map((t, index) => {
                 const cat = parsedData.categories?.[t.category];
                 // Plan colors are untrusted (rooms, share links): never let url() beacons reach a style.
-                const catColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+                const baseCatColor = sanitizeCssColor(cat?.color, "var(--jantt-accent)");
+                const visualColor = autoColorCtx.resolve(t, baseCatColor);
+                const catColor = visualColor.isAutoColored
+                  ? visualColor.fillColor
+                  : visualColor.savedManualColor || baseCatColor;
                 const isCompleted = isTaskDone(t);
                 const isPersonMatch = isTaskMatchingPerson(t);
+                const isCategoryMatch = isTaskMatchingCategory(t);
                 const isDateMatch = isTaskMatchingDateFilter(t);
                 const isFilterDimmed =
-                  hasActiveFilter && dateFilterBehavior === "dim" && (!isPersonMatch || !isDateMatch);
+                  hasActiveFilter && dateFilterBehavior === "dim" && (!isPersonMatch || !isCategoryMatch || !isDateMatch);
                 const isCompletedDimmed = completedFilterMode === "dim" && isCompleted;
                 const isDimmed = isFilterDimmed || isCompletedDimmed;
                 const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);
                 const title = t.label || t.name || t.id;
                 const teamColor = sanitizeCssColor(assigneeInfo.team?.color, "var(--jantt-accent)");
-                const shortRange = formatShortRange(t.start, t.end);
+                const shortRange = formatShortRange(t.start, t.end, timeFormat);
+                const taskTags = normalizeTagsList(t.tags);
                 const editableTitle = <EditableBoardTitle title={title} readOnly={isViewer} mobile={isMobile}
                   onSave={label => {
                     if (isViewer) return;
@@ -489,7 +525,12 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                   <BoardCard title={title} mobile={isMobile} readOnly={isViewer}
                     onSwipe={status => moveTask(t.id, status)} onOpen={() => openTaskDetailSidebar(t)}
                     className={`kanban-card ${isFoldable && focusedTask === t.id ? "is-board-focus" : ""} ${dragTaskId === t.id ? "is-dragging" : ""} ${isMobile ? "is-mobile-card" : ""} ${isMobile && selectedMobileTaskId === t.id ? "is-mobile-selected" : ""} ${isCompleted ? "is-completed" : ""} ${isDimmed ? "kanban-card-dimmed" : ""}`}
-                    style={{ ...(dragTaskId === t.id ? { opacity: 0.5 } : {}), ...(isMobile ? { borderLeftColor: catColor } : {}) }}
+                    style={{
+                      ...(dragTaskId === t.id ? { opacity: 0.5 } : {}),
+                      ...(isMobile || visualColor.isAutoColored || visualColor.savedManualColor
+                        ? { borderLeftColor: catColor }
+                        : {})
+                    }}
                     draggable={!isViewer && !isMobile}
                     onDragStart={(e) => {
                       e.dataTransfer.setData("text/plain", t.id);
@@ -587,6 +628,16 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                         />
                       </div>
                     ) : null}
+                    {taskTags.length > 0 && (
+                      <div className="task-tags-row">
+                        {taskTags.slice(0, 4).map((tag) => (
+                          <span key={tag} className="task-tag-pill">#{tag}</span>
+                        ))}
+                        {taskTags.length > 4 && (
+                          <span className="task-tag-pill is-overflow">+{taskTags.length - 4}</span>
+                        )}
+                      </div>
+                    )}
                     <div className="kanban-card-footer">
                       <TaskStatusSelect
                         task={t}

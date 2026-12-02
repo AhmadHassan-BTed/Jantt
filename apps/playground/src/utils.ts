@@ -4,8 +4,16 @@ import {
   type Task,
   type Team,
   type TimeScale,
+  type TimeFormat,
   type LinkRoutingStyle,
   type RowHeightMode,
+  type DayShadingConfig,
+  type NormalizedDayShadingConfig,
+  type TaskSortConfig,
+  normalizeDayShadingConfig,
+  normalizeTaskSort,
+  isTaskMatchingCategories,
+  UNCATEGORIZED_CATEGORY_KEY,
   validate,
   themeManager,
   getTodayISODate,
@@ -51,7 +59,7 @@ const ROW_HEIGHT_MIN = 20;
 const ROW_HEIGHT_MAX = 120;
 
 const VALID_VIEWS: ActiveView[] = ["gantt", "canvas", "kanban", "summary", "tasks", "notes"];
-const VALID_SCALES: TimeScale[] = ["day", "week", "month", "quarter", "year"];
+const VALID_SCALES: TimeScale[] = ["minute", "hour", "day", "week", "month", "quarter", "year"];
 const VALID_KANBAN_SORT_FIELDS: KanbanSortField[] = ["priority", "start", "end", "wbs", "assignee", "progress", "name"];
 
 export function formatRelativeTime(isoStr?: string): string {
@@ -600,17 +608,35 @@ function coerceTextFields<T extends Record<string, unknown>>(
   return fixed as T | null;
 }
 
+function coerceTagsField<T extends Record<string, unknown>>(
+  record: T,
+  fixed: Record<string, unknown> | null
+): Record<string, unknown> | null {
+  const tags: unknown = record.tags;
+  if (tags === undefined || (Array.isArray(tags) && tags.every((tag) => typeof tag === "string"))) {
+    return fixed;
+  }
+  const out = fixed || { ...record };
+  const cleaned = Array.isArray(tags)
+    ? tags.filter((tag) => ["string", "number"].includes(typeof tag)).map((tag) => String(tag))
+    : [];
+  if (cleaned.length > 0) out.tags = cleaned;
+  else delete out.tags;
+  return out;
+}
+
 /**
  * Normalizes the fields views treat as text where untrusted plans enter the app (JSON editor,
  * file import, share link): task label/name/assignee and note title/content become strings,
- * note tags a string array. O(n), and returns `data` itself when nothing needed fixing, so a
- * well-formed plan keeps its identity (and commits stay cheap).
+ * task and note tags become string arrays. O(n), and returns `data` itself when nothing needed
+ * fixing, so a well-formed plan keeps its identity (and commits stay cheap).
  */
 export function normalizePlanFields(data: JanttData): JanttData {
   let tasksChanged = false;
   const tasks = (data.tasks || []).map((task) => {
     if (!task || typeof task !== "object") return task;
-    const fixed = coerceTextFields(task, TASK_TEXT_FIELDS, undefined);
+    let fixed = coerceTextFields(task, TASK_TEXT_FIELDS, undefined);
+    fixed = coerceTagsField(task, fixed) as typeof fixed;
     if (!fixed) return task;
     tasksChanged = true;
     return fixed;
@@ -621,15 +647,7 @@ export function normalizePlanFields(data: JanttData): JanttData {
     ? data.notes.map((note) => {
         if (!note || typeof note !== "object") return note;
         let fixed = coerceTextFields(note, NOTE_TEXT_FIELDS, "");
-        const tags: unknown = note.tags;
-        if (tags !== undefined && (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string"))) {
-          fixed = fixed || { ...note };
-          const cleaned = Array.isArray(tags)
-            ? tags.filter((tag) => ["string", "number"].includes(typeof tag)).map((tag) => String(tag))
-            : [];
-          if (cleaned.length > 0) fixed.tags = cleaned;
-          else delete fixed.tags;
-        }
+        fixed = coerceTagsField(note, fixed) as typeof fixed;
         if (!fixed) return note;
         notesChanged = true;
         return fixed;
@@ -715,6 +733,12 @@ export function loadInitialState(compact = false) {
     if (savedScale && VALID_SCALES.includes(savedScale)) initialScale = savedScale;
   } catch {}
 
+  let initialTimeFormat: TimeFormat = "12h";
+  try {
+    const savedTf = storageService.getItem<string>(STORAGE_KEYS.TIME_FORMAT);
+    if (savedTf === "12h" || savedTf === "24h") initialTimeFormat = savedTf;
+  } catch {}
+
   let initialRouting: LinkRoutingStyle = "curved";
   try {
     const savedRouting = storageService.getItem<LinkRoutingStyle>(STORAGE_KEYS.ROUTING);
@@ -749,6 +773,19 @@ export function loadInitialState(compact = false) {
   let initialAutoCascade = true;
   try {
     initialAutoCascade = readBooleanPreference(STORAGE_KEYS.AUTO_CASCADE, true);
+  } catch {}
+
+  let initialDayShading: NormalizedDayShadingConfig = normalizeDayShadingConfig();
+  try {
+    const savedDayShading = storageService.getItem<DayShadingConfig>(STORAGE_KEYS.DAY_SHADING);
+    if (savedDayShading && typeof savedDayShading === "object") {
+      initialDayShading = normalizeDayShadingConfig(savedDayShading);
+    }
+  } catch {}
+
+  let initialTaskSort: TaskSortConfig | null = null;
+  try {
+    initialTaskSort = normalizeTaskSort(storageService.getItem<TaskSortConfig | null>(STORAGE_KEYS.TASK_SORT));
   } catch {}
 
   let initialView: ActiveView = "gantt";
@@ -896,12 +933,15 @@ export function loadInitialState(compact = false) {
     savedProjects,
     initialTheme,
     initialScale: initialScale ?? (overview && VALID_SCALES.includes(overview) ? overview : "week"),
+    initialTimeFormat,
     initialRouting,
     initialRowHeightMode,
     initialRowHeight,
     initialCritical,
     initialBaselines,
     initialAutoCascade,
+    initialDayShading,
+    initialTaskSort,
     initialView,
     initialCollapsed,
     initialWidth,
@@ -1021,6 +1061,15 @@ export function getEffectivePeople(data: JanttData | null, registeredPeople: Per
   });
 
   return result;
+}
+
+export const UNCATEGORIZED_CATEGORY_FILTER = UNCATEGORIZED_CATEGORY_KEY;
+
+export function isTaskMatchingCategoryFilter(
+  task: Task,
+  selectedCategoryFilter?: string | readonly string[]
+): boolean {
+  return isTaskMatchingCategories(task, selectedCategoryFilter);
 }
 
 export function isTaskMatchingPersonFilter(

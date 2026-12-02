@@ -25,6 +25,8 @@ export const midnightRoseTheme: ThemeDefinition = {
     "--jantt-critical": "#FBBF24",
     "--jantt-critical-glow": "rgba(251, 191, 36, 0.4)",
     "--jantt-weekend-bg": "transparent",
+    "--jantt-shaded-day-bg": "rgba(254, 205, 211, 0.13)",
+    "--jantt-shaded-header-bg": "rgba(254, 205, 211, 0.20)",
     "--jantt-grid-line": "rgba(244, 63, 94, 0.15)",
     "--jantt-grid-row-line": "rgba(244, 63, 94, 0.10)",
     "--jantt-dep-line": "#BE185D",

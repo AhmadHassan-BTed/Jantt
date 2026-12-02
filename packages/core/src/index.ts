@@ -13,6 +13,13 @@ import "./theme.css";
 
 export * from "./constants";
 export * from "./utils";
+export * from "./tags";
+export * from "./status";
+export * from "./custom-fields";
+export * from "./field-options";
+export * from "./auto-color";
+export * from "./day-shading";
+export * from "./task-sort";
 export * from "./types";
 export * from "./date-math";
 export * from "./validator";
@@ -48,6 +55,29 @@ import { renderJantt } from "./renderer";
 import { validate } from "./validator";
 import { resolveSchedule } from "./resolver";
 import { calculateCriticalPath, getTaskDependencies } from "./cpm";
+import {
+  AUTO_COLOR_STRATEGIES,
+  TASK_COLOR_SWATCHES,
+  buildAutoColorPlanContext,
+  getReadableTextOnColor,
+  isAutoColorActive,
+  normalizeAutoColorConfig
+} from "./auto-color";
+import {
+  DEFAULT_DAY_SHADING_CONFIG,
+  normalizeDayShadingConfig,
+  isDayShaded,
+  isUtcDateShaded,
+  isEpochDayShaded,
+  describeDayShading
+} from "./day-shading";
+import {
+  normalizeTaskSort,
+  toggleTaskSort,
+  compareWbsHierarchy,
+  sortTasks,
+  describeTaskSort
+} from "./task-sort";
 import { calculateEVM } from "./evm";
 import { auditScheduleIntegrity } from "./schedule-health";
 import { calculatePertRisk, estimateTaskPert } from "./pert";
@@ -83,6 +113,23 @@ export const Jantt = {
   resolveSchedule,
   calculateCriticalPath,
   getTaskDependencies,
+  buildAutoColorPlanContext,
+  normalizeAutoColorConfig,
+  isAutoColorActive,
+  getReadableTextOnColor,
+  AUTO_COLOR_STRATEGIES,
+  TASK_COLOR_SWATCHES,
+  DEFAULT_DAY_SHADING_CONFIG,
+  normalizeDayShadingConfig,
+  isDayShaded,
+  isUtcDateShaded,
+  isEpochDayShaded,
+  describeDayShading,
+  normalizeTaskSort,
+  toggleTaskSort,
+  compareWbsHierarchy,
+  sortTasks,
+  describeTaskSort,
   calculateEVM,
   auditScheduleIntegrity,
   calculatePertRisk,

@@ -72,6 +72,9 @@ To be the world's most capable, lightweight Gantt chart engine - designed specif
 - [ ] **Hierarchical Grouping & Subtasks**:
   - Parent summary tasks spanning across subtasks with accordion collapse/expand.
   - Category and Assignee lane grouping.
+- [ ] **Per-Task Timetable & Time-Slot Integration**:
+  - Attach a granular daily/weekly timetable or scheduled time-block breakdown directly inside each task (e.g., recurring sessions, study/work slots, shift windows, or hourly agendas within a task's date span).
+  - View and edit task timetables from the task detail view and surface scheduled slots alongside timeline bars without cluttering the top-level Gantt JSON.
 - [ ] **Custom Column Configuration in JSON**:
   - Declarative column definitions stored in the plan, building on the existing `viewport.columns` option.
 - [ ] **Angular Wrapper**:
@@ -80,6 +83,11 @@ To be the world's most capable, lightweight Gantt chart engine - designed specif
   - Lazy-load secondary views and the cloud (Firebase) features so local-only users download less.
 - [ ] **Release Automation**:
   - Single-source package versioning and changelog generation for all `@jantt/*` packages.
+- [x] **Premium Local-to-Cloud Live Plan Bridge (Paid API)**:
+  - Connect a deployed/live cloud plan (including Firebase/cloud-hosted rooms and live edits) directly to local environments, local files/tooling, or external workflows via a paid owner-provided API.
+  - Keep local workspaces and deployed cloud plans linked cleanly with authenticated API access for premium users.
+- [ ] **Export as PDF**:
+  - Direct client-side `.pdf` export option in the Playground, `@jantt/interop`, and `@jantt/cli` alongside CSV, SVG, and JSON exports.
 
 ---
 

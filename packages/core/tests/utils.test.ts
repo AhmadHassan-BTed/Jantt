@@ -7,8 +7,14 @@ import {
   clampDayWidth,
   buildViewportSnapshot,
   syncTaskProgressAndStatus,
-  isTaskDone
+  reconcileTaskStatusAndProgress,
+  isTaskDone,
+  dayWidthToSlider,
+  sliderToDayWidth,
+  getDragStepMinutes,
+  formatZoomReadout
 } from "../src/utils";
+import { DAY_WIDTH_MAX, DAY_WIDTH_MIN } from "../src/constants";
 import { resolveSchedule } from "../src/resolver";
 import { Task } from "../src/types";
 
@@ -115,8 +121,9 @@ describe("Core Utilities & Robustness", () => {
       expect(clampDayWidth(-10)).toBe(1.2);
     });
 
-    it("clamps values above maximum to 80", () => {
-      expect(clampDayWidth(150)).toBe(80);
+    it("clamps values above maximum to DAY_WIDTH_MAX", () => {
+      expect(clampDayWidth(150)).toBe(150);
+      expect(clampDayWidth(50000)).toBe(DAY_WIDTH_MAX);
     });
 
     it("rounds to 1 decimal place", () => {
@@ -130,6 +137,33 @@ describe("Core Utilities & Robustness", () => {
       expect(clampDayWidth(Number.POSITIVE_INFINITY)).toBe(52);
       expect(clampDayWidth(Number.NaN, 24)).toBe(24);
       expect(clampDayWidth(Number.NaN, Number.NaN)).toBe(52);
+    });
+  });
+
+  describe("logarithmic zoom slider and sub-day drag snap helpers", () => {
+    it("round-trips dayWidth through the 0..1000 slider range", () => {
+      expect(sliderToDayWidth(dayWidthToSlider(DAY_WIDTH_MIN))).toBeCloseTo(DAY_WIDTH_MIN, 1);
+      expect(sliderToDayWidth(dayWidthToSlider(DAY_WIDTH_MAX))).toBe(DAY_WIDTH_MAX);
+      for (const dw of [5, 26, 180, 480, 2880, 14400]) {
+        const roundTrip = sliderToDayWidth(dayWidthToSlider(dw));
+        // Integer slider quantization (0..1000) across 1.2..36000 log scale preserves ~1% relative precision
+        expect(Math.abs(roundTrip - dw) / dw).toBeLessThan(0.015);
+      }
+    });
+
+    it("decreases drag step from 1 day down to 1 minute as zoom increases", () => {
+      expect(getDragStepMinutes(40)).toBe(1440);
+      expect(getDragStepMinutes(200)).toBe(60);
+      expect(getDragStepMinutes(600)).toBe(30);
+      expect(getDragStepMinutes(1600)).toBe(15);
+      expect(getDragStepMinutes(3200)).toBe(5);
+      expect(getDragStepMinutes(15000)).toBe(1);
+    });
+
+    it("formats zoom readout for day, hour, and minute zoom tiers", () => {
+      expect(formatZoomReadout(26)).toBe("26px/d");
+      expect(formatZoomReadout(480)).toBe("20px/h");
+      expect(formatZoomReadout(2880)).toBe("2px/m");
     });
   });
 
@@ -310,7 +344,67 @@ describe("Core Utilities & Robustness", () => {
       expect(isTaskDone({ status: "in-progress", progress: 0.5 })).toBe(false);
       expect(isTaskDone({ status: "not-started", progress: 0 })).toBe(false);
       expect(isTaskDone({ status: "submitted", progress: 0.75 })).toBe(false);
+      expect(isTaskDone({ status: "on-hold", progress: 0.4 })).toBe(false);
+      expect(isTaskDone({ status: "attention-needed", progress: 0.4 })).toBe(false);
       expect(isTaskDone({})).toBe(false);
+    });
+  });
+
+  describe("on-hold, attention-needed, and reconcileTaskStatusAndProgress", () => {
+    it("re-opens 100% completed tasks when moved to on-hold, attention-needed, or blocked", () => {
+      expect(syncTaskProgressAndStatus({ status: "on-hold" }, { status: "completed", progress: 1 })).toEqual({
+        status: "on-hold",
+        progress: 0.75
+      });
+      expect(syncTaskProgressAndStatus({ status: "attention-needed" }, { status: "completed", progress: 1 })).toEqual({
+        status: "attention-needed",
+        progress: 0.75
+      });
+      expect(syncTaskProgressAndStatus({ status: "waiting" }, { status: "completed", progress: 1 })).toEqual({
+        status: "waiting",
+        progress: 0.75
+      });
+      expect(syncTaskProgressAndStatus({ status: "skipped" }, { status: "completed", progress: 1 })).toEqual({
+        status: "skipped",
+        progress: 0
+      });
+      expect(syncTaskProgressAndStatus({ status: "canceled" }, { status: "completed", progress: 1 })).toEqual({
+        status: "canceled",
+        progress: 0
+      });
+      expect(syncTaskProgressAndStatus({ status: "aborted" }, { status: "completed", progress: 1 })).toEqual({
+        status: "aborted",
+        progress: 0.75
+      });
+      expect(syncTaskProgressAndStatus({ status: "on-hold" }, { status: "in-progress", progress: 0.4 })).toEqual({
+        status: "on-hold"
+      });
+      expect(syncTaskProgressAndStatus({ status: "aborted" }, { status: "in-progress", progress: 0.4 })).toEqual({
+        status: "aborted"
+      });
+    });
+
+    it("promotes tasks with 100% progress to completed across stale workflow statuses", () => {
+      expect(reconcileTaskStatusAndProgress({ status: "in-progress", progress: 1 })).toEqual({
+        status: "completed",
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "not-started", progress: 1.0 })).toEqual({
+        status: "completed",
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "on-hold", progress: 1 })).toEqual({
+        status: "completed",
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "attention-needed", progress: 1 })).toEqual({
+        status: "completed",
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "completed", progress: 0.2 })).toEqual({
+        progress: 1.0
+      });
+      expect(reconcileTaskStatusAndProgress({ status: "on-hold", progress: 0.4 })).toEqual({});
     });
   });
 });

@@ -1,19 +1,43 @@
 import {
+  AutoColorConfig,
+  AutoColorStrategy,
+  DayShadingConfig,
   JanttData,
   JanttOptions,
   Task,
   TaskLayout,
+  TaskSortColumn,
+  TaskSortConfig,
   TimeScale,
+  TimeFormat,
   LinkRoutingStyle,
   RowHeightMode,
   ViewportOptions,
-  CriticalPathResult
+  CriticalPathResult,
+  JanttLayoutResult
 } from "../types";
-import { layout, computeDependencyPath, getScaleFromDayWidth, SCALE_DAY_WIDTHS } from "../layout";
+import {
+  AUTO_COLOR_STRATEGIES,
+  AutoColorPlanContext,
+  buildAutoColorPlanContext,
+  normalizeAutoColorConfig
+} from "../auto-color";
+import { normalizeDayShadingConfig } from "../day-shading";
+import { normalizeTaskSort, sortTasks, taskSortKey, toggleTaskSort } from "../task-sort";
+import {
+  escapeHtml,
+  clampDayWidth,
+  isTaskDone,
+  normalizeSelectedCategories,
+  sanitizeCssColor,
+  selectedCategoriesKey,
+  UNCATEGORIZED_CATEGORY_KEY
+} from "../utils";
+import { layout, buildSubTicks, getSubDayTickStepMinutes, computeChartBounds, computeDependencyPath, getScaleFromDayWidth, SCALE_DAY_WIDTHS } from "../layout";
 import { InteractionController } from "../controller";
+import { collectPlanCategories, ensureCategoryInMap } from "../field-options";
 import { createTaskSidebar } from "../sidebar";
 import { resolveSchedule, calculateCriticalPath } from "../resolver";
-import { clampDayWidth } from "../utils";
 import { diffDays, getTodayISODate, getTodayProgressFraction } from "../date-math";
 import {
   DEFAULT_GAP_DAYS,
@@ -32,6 +56,7 @@ import {
   renderTimelineGrid,
   renderDependencyLinks,
   renderTaskBars,
+  BAR_PERCENT_MIN_WIDTH_PX,
   createTooltipController
 } from "../renderers";
 import { ViewportCoordinator, ViewportCoordinationState } from "./viewport-coordinator";
@@ -43,6 +68,10 @@ export interface JanttInstance {
   getData: () => JanttData;
   filterByDate: (dateStr: string | null) => void;
   getSelectedDate: () => string | null;
+  filterByCategories: (categories: string[] | null) => void;
+  getSelectedCategories: () => string[];
+  setTaskSort: (sort: TaskSortConfig | null) => void;
+  getTaskSort: () => TaskSortConfig | null;
   setDayWidth: (dayWidth: number, anchorClientX?: number) => void;
   getDayWidth: () => number;
   scrollToToday: () => void;
@@ -51,7 +80,7 @@ export interface JanttInstance {
 }
 
 /** Elements whose keyboard focus survives a re-render (matched by their identifying attribute). */
-const FOCUS_RESTORE_ATTRS = ["data-task-id", "data-row-id", "data-date", "data-jantt-splitter"] as const;
+const FOCUS_RESTORE_ATTRS = ["data-task-id", "data-row-id", "data-date", "data-jantt-splitter", "data-sort-col"] as const;
 
 /** Canvas descendants that own their pointer gestures (the canvas pan/marquee must not start). */
 const CANVAS_OWN_GESTURE_SELECTOR =
@@ -69,10 +98,15 @@ export class JanttRendererEngine {
   private container: HTMLElement;
   private root: HTMLElement;
   private currentData: JanttData;
+  private lastInputData: JanttData;
+  private lastInputSnapshot: string;
+  private lastResolvedSnapshot: string;
   private currentOptions: JanttOptions;
 
   private state: ViewportCoordinationState;
   private isSettingsOpen = false;
+  private legendDismissedStrategy: AutoColorStrategy | null = null;
+  private hasControlledAutoColor = false;
 
   private tooltip: ReturnType<typeof createTooltipController>;
   private controller!: InteractionController;
@@ -86,6 +120,16 @@ export class JanttRendererEngine {
   private resizeTimer: number | null = null;
   private todayTimer: ReturnType<typeof setInterval> | null = null;
   private frameRenderId: number | null = null;
+  private wheelSettleTimer: ReturnType<typeof setTimeout> | null = null;
+  private windowFrameId: number | null = null;
+  private timelineAreaEl: HTMLElement | null = null;
+  private gridContainerEl: HTMLElement | null = null;
+  private labelColumnEl: HTMLElement | null = null;
+  private labelSignature: unknown[] = [];
+  private structureSignature: unknown[] = [];
+  private lastLayoutResult: JanttLayoutResult | null = null;
+  private barNodes: ReturnType<typeof renderTaskBars>["barNodes"] = new Map();
+  private readonly depPathElements = new Map<string, SVGPathElement>();
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Aborted on destroy: tears down window-level listeners owned by this chart (e.g. header drags). */
@@ -112,16 +156,23 @@ export class JanttRendererEngine {
   private wheelZoomAnchored = false;
   /** True while dragging a timeline header column/handle: defers host viewport broadcasts until release. */
   private isColumnDragging = false;
+  /** Rendered pixel window for sub-day ticks (triggers lightweight panning updates near edges). */
+  private renderedSubTickWindow: { startX: number; endX: number; totalWidth: number; scale: TimeScale } | null = null;
 
   constructor(container: HTMLElement, initialData: JanttData, options: JanttOptions = {}) {
     this.container = container;
     this.currentOptions = { ...options };
+    this.lastInputData = initialData;
+    this.lastInputSnapshot = JSON.stringify(initialData);
     this.currentData = { ...initialData, tasks: this.resolveTasks(initialData) };
+    this.lastResolvedSnapshot = JSON.stringify(this.currentData);
 
     const initialScale: TimeScale = this.currentOptions.viewport?.scale || this.currentData.meta?.scale || "day";
     const initialDayWidth: number = clampDayWidth(
       this.currentOptions.viewport?.dayWidth || SCALE_DAY_WIDTHS[initialScale] || 36
     );
+    const initialTimeFormat: TimeFormat =
+      (this.currentOptions.viewport?.timeFormat || this.currentData.meta?.timeFormat) === "24h" ? "24h" : "12h";
     const initialRouting: LinkRoutingStyle =
       this.currentOptions.viewport?.linkRouting || this.currentData.meta?.linkRouting || "orthogonal";
     const initialRowHeightMode: RowHeightMode = this.currentOptions.viewport?.rowHeightMode || "fit";
@@ -130,22 +181,41 @@ export class JanttRendererEngine {
       this.currentOptions.viewport?.showCriticalPath ?? (this.currentData.meta?.showCriticalPath ?? false);
     const initialShowBaselines =
       this.currentOptions.viewport?.showBaselines ?? (this.currentData.meta?.showBaselines ?? false);
+    const initialDayShading = normalizeDayShadingConfig(
+      this.currentOptions.viewport?.dayShading,
+      this.currentOptions.viewport?.showWeekends
+    );
+    this.hasControlledAutoColor = this.currentOptions.viewport?.autoColor !== undefined;
+    const initialAutoColor = normalizeAutoColorConfig(
+      this.currentOptions.viewport?.autoColor ?? this.currentData.meta?.autoColor
+    );
     const initialLabelWidth = this.currentOptions.viewport?.labelWidth || DEFAULT_LABEL_WIDTH;
     const initialFilterQuery = this.currentOptions.searchQuery || "";
     const initialSelectedDate: string | null =
       this.currentOptions.selectedDate ?? this.currentOptions.viewport?.selectedDate ?? null;
+    const initialSelectedCategories: string[] = normalizeSelectedCategories(
+      this.currentOptions.selectedCategories ?? this.currentOptions.viewport?.selectedCategories
+    );
+    const initialTaskSort: TaskSortConfig | null = normalizeTaskSort(
+      this.currentOptions.taskSort ?? this.currentOptions.viewport?.taskSort
+    );
 
     this.state = {
       currentScale: getScaleFromDayWidth(initialDayWidth),
       currentDayWidth: initialDayWidth,
+      timeFormat: initialTimeFormat,
       currentRouting: initialRouting,
       rowHeightMode: initialRowHeightMode,
       customRowHeight: initialCustomRowHeight,
       showCritical: initialShowCritical,
       showBaselines: initialShowBaselines,
+      dayShading: initialDayShading,
+      autoColor: initialAutoColor,
       labelWidth: initialLabelWidth,
       filterQuery: initialFilterQuery,
       selectedDateFilter: initialSelectedDate,
+      selectedCategories: initialSelectedCategories,
+      taskSort: initialTaskSort,
       renderedDayWidth: initialDayWidth,
       renderedStartDate: "",
       dragAnchorLeftmostDays: null,
@@ -164,7 +234,8 @@ export class JanttRendererEngine {
     // Body-mounted hover cards receive the resolved theme tokens, so they always match the chart.
     this.tooltip = createTooltipController({
       theme: this.resolveThemeVars(),
-      themeClassName: this.currentOptions.themeClassName
+      themeClassName: this.currentOptions.themeClassName,
+      timeFormat: this.state.timeFormat
     });
   }
 
@@ -339,14 +410,22 @@ export class JanttRendererEngine {
     e.preventDefault();
     const deltaPx = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
     const zoomFactor = Math.min(2, Math.max(0.5, Math.exp(-deltaPx * 0.0025)));
-    // Anchor before applying: a host that re-renders synchronously from onDayWidthChange
-    // consumes the anchor in that render instead.
+    // Anchor before applying so all wheel events in this frame share the same date.
     const anchorNow = !this.wheelZoomAnchored && this.state.dragAnchorLeftmostDays === null;
     if (anchorNow) {
       this.setZoomAnchor(e.clientX);
       this.wheelZoomAnchored = true;
     }
-    if (this.applyDayWidth(this.state.currentDayWidth * zoomFactor)) {
+    if (this.applyDayWidth(this.state.currentDayWidth * zoomFactor, false)) {
+      this.root.classList.add("is-zooming");
+      if (this.wheelSettleTimer !== null) clearTimeout(this.wheelSettleTimer);
+      this.wheelSettleTimer = setTimeout(() => {
+        this.wheelSettleTimer = null;
+        if (this.isColumnDragging) return;
+        this.root.classList.remove("is-zooming");
+        this.currentOptions.onDayWidthChange?.(this.state.currentDayWidth);
+        this.broadcastViewport();
+      }, 140);
       this.scheduleFrameRender();
     } else if (anchorNow) {
       this.wheelZoomAnchored = false;
@@ -381,6 +460,29 @@ export class JanttRendererEngine {
     bodyWrap.addEventListener("contextmenu", (e) => {
       if (e.target instanceof Element && e.target.closest(".jantt-grid-container")) e.preventDefault();
     });
+    bodyWrap.addEventListener(
+      "scroll",
+      () => {
+        if (this.destroyed || !this.renderedSubTickWindow) return;
+        const win = this.renderedSubTickWindow;
+        const left = bodyWrap.scrollLeft;
+        const labelColW = this.currentOptions.hideLabelColumn ? 0 : this.state.labelWidth;
+        const visibleW = Math.max(bodyWrap.clientWidth - labelColW, 300);
+        const right = left + visibleW;
+        const margin = 450;
+        if (
+          (left < win.startX + margin && win.startX > 2) ||
+          (right > win.endX - margin && win.endX < win.totalWidth - 2)
+        ) {
+          if (this.windowFrameId !== null) return;
+          this.windowFrameId = requestAnimationFrame(() => {
+            this.windowFrameId = null;
+            if (!this.destroyed) this.refreshViewportWindow();
+          });
+        }
+      },
+      { passive: true }
+    );
     this.root.appendChild(bodyWrap);
     this.bodyWrap = bodyWrap;
     return bodyWrap;
@@ -407,6 +509,8 @@ export class JanttRendererEngine {
       theme: this.resolveThemeVars(),
       themeClassName: this.currentOptions.themeClassName,
       readOnly: this.currentOptions.readOnly,
+      timeFormat: this.state.timeFormat,
+      autoColor: this.state.autoColor,
       // Same gap and working calendars as the cascade, so conflict hints match the drawn schedule
       scheduleOptions: TaskScheduleCoordinator.scheduleOptions(this.currentData),
       customRenderer: this.currentOptions.renderDetail,
@@ -421,7 +525,15 @@ export class JanttRendererEngine {
       onSave: (updatedTask) => {
         if (this.currentOptions.readOnly) return;
         const run = this.editRun();
-        if (this.applyEdit(TaskScheduleCoordinator.updateTask(this.currentData, updatedTask, run), run)) {
+        const nextCategories =
+          typeof updatedTask.category === "string" && updatedTask.category.trim()
+            ? ensureCategoryInMap(this.currentData.categories, updatedTask.category, this.currentData.tasks)
+            : this.currentData.categories;
+        const baseData =
+          nextCategories !== this.currentData.categories
+            ? { ...this.currentData, categories: nextCategories }
+            : this.currentData;
+        if (this.applyEdit(TaskScheduleCoordinator.updateTask(baseData, updatedTask, run), run)) {
           this.emitCommit();
         }
       },
@@ -517,21 +629,49 @@ export class JanttRendererEngine {
     next.focus({ preventScroll: true });
   }
 
+  private getPlanCategorySummary() {
+    const liveTasks = (this.currentData.tasks || []).filter((t) => t && !t._deleted);
+    const counts = new Map<string, number>();
+    let uncategorizedCount = 0;
+    for (const task of liveTasks) {
+      const key = typeof task.category === "string" ? task.category.trim() : "";
+      if (!key) uncategorizedCount += 1;
+      else counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const options = collectPlanCategories(this.currentData.categories, liveTasks).map((opt) => ({
+      ...opt,
+      count: counts.get(opt.key) || 0
+    }));
+    return { categoryOptions: options, uncategorizedCount };
+  }
+
   private buildToolbarProps(taskCount: number, criticalCount: number, rowHeight: number): ToolbarProps {
+    const { categoryOptions, uncategorizedCount } = this.getPlanCategorySummary();
     return {
       meta: this.currentData.meta,
       taskCount,
       currentScale: this.state.currentScale,
+      timeFormat: this.state.timeFormat,
       currentRouting: this.state.currentRouting,
       rowHeightMode: this.state.rowHeightMode,
       rowHeight,
       showCritical: this.state.showCritical,
       showBaselines: this.state.showBaselines,
+      dayShading: this.state.dayShading,
+      autoColor: this.state.autoColor,
       criticalCount,
       searchQuery: this.state.filterQuery,
       autoCascade: this.isAutoCascade(),
       readOnly: this.currentOptions.readOnly,
       dayWidth: this.state.currentDayWidth,
+      categoryOptions,
+      uncategorizedCount,
+      selectedCategories: this.state.selectedCategories,
+      onCategoryFilterChange: (nextCategories: string[]) => {
+        this.state.selectedCategories = normalizeSelectedCategories(nextCategories);
+        this.render();
+        this.broadcastViewport();
+      },
       isSettingsOpen: this.isSettingsOpen,
       onSettingsOpenChange: (open: boolean) => {
         this.isSettingsOpen = open;
@@ -541,6 +681,13 @@ export class JanttRendererEngine {
         this.state.currentDayWidth = SCALE_DAY_WIDTHS[s] || 36;
         this.state.currentScale = getScaleFromDayWidth(this.state.currentDayWidth);
         this.currentOptions.onDayWidthChange?.(this.state.currentDayWidth);
+        this.broadcastViewport();
+        this.render();
+      },
+      onTimeFormatChange: (fmt: TimeFormat) => {
+        if (this.state.timeFormat === fmt) return;
+        this.state.timeFormat = fmt;
+        this.tooltip.updateTheme(this.resolveThemeVars(), this.currentOptions.themeClassName, fmt);
         this.broadcastViewport();
         this.render();
       },
@@ -570,9 +717,38 @@ export class JanttRendererEngine {
         this.broadcastViewport();
         this.render();
       },
+      onDayShadingChange: (nextShading: DayShadingConfig) => {
+        this.state.dayShading = normalizeDayShadingConfig(nextShading);
+        this.broadcastViewport();
+        this.render();
+      },
       onAutoCascadeToggle: () => {
         if (this.currentOptions.readOnly) return;
         this.controller.toggleAutoCascade();
+        this.broadcastViewport();
+        this.render();
+      },
+      onAutoColorChange: (nextConfig: AutoColorConfig) => {
+        const normalized = normalizeAutoColorConfig(nextConfig);
+        if (this.legendDismissedStrategy && this.legendDismissedStrategy !== normalized.strategy) {
+          this.legendDismissedStrategy = null;
+        }
+        this.state.autoColor = normalized;
+        // Sheet property: persist onto plan meta.autoColor on editable charts when not host-controlled
+        if (!this.currentOptions.readOnly && !this.hasControlledAutoColor) {
+          const prevMeta = this.currentData.meta || {};
+          const nextMeta = { ...prevMeta };
+          if (normalized.strategy === "off") {
+            delete nextMeta.autoColor;
+          } else {
+            nextMeta.autoColor = normalized;
+          }
+          this.currentData = { ...this.currentData, meta: nextMeta };
+          this.lastInputData = this.currentData;
+          this.lastInputSnapshot = JSON.stringify(this.currentData);
+          this.lastResolvedSnapshot = this.lastInputSnapshot;
+          this.emitCommit();
+        }
         this.broadcastViewport();
         this.render();
       },
@@ -607,6 +783,124 @@ export class JanttRendererEngine {
     };
   }
 
+  private syncAutoColorLegend(context: AutoColorPlanContext, toolbar: HTMLElement | null): void {
+    const existing = this.root.querySelector<HTMLElement>(".jantt-autocolor-legend");
+    const showLegend = this.currentOptions.showAutoColorLegend ?? this.currentOptions.showToolbar !== false;
+    if (!showLegend || !context.active || context.legend.length === 0 || this.legendDismissedStrategy === context.config.strategy) {
+      existing?.remove();
+      return;
+    }
+
+    const meta = AUTO_COLOR_STRATEGIES.find((s) => s.id === context.config.strategy);
+    const legend = existing ?? document.createElement("div");
+    legend.className = "jantt-autocolor-legend";
+    legend.setAttribute("role", "region");
+    legend.setAttribute("aria-label", "Active sheet color key");
+    legend.setAttribute("data-autocolor-strategy", context.config.strategy);
+
+    const visible = context.legend.slice(0, 8);
+    const hiddenCount = context.legend.length - visible.length;
+    const isCategoryLens = context.config.strategy === "category";
+    const planCatSummary = isCategoryLens ? this.getPlanCategorySummary() : null;
+    const realCatKeys = new Set(planCatSummary?.categoryOptions.map((c) => c.key) || []);
+    const selectedSet = new Set(this.state.selectedCategories);
+    const hasCategorySelection = isCategoryLens && selectedSet.size > 0;
+    const resolveLegendCategoryKey = (entryId: string): string | null => {
+      if (!isCategoryLens || !entryId.startsWith("cat:")) return null;
+      const rawKey = entryId.slice(4);
+      if (rawKey === "general" && !realCatKeys.has("general") && (planCatSummary?.uncategorizedCount || 0) > 0) {
+        return UNCATEGORIZED_CATEGORY_KEY;
+      }
+      return rawKey;
+    };
+
+    legend.innerHTML = `
+      <div class="jantt-autocolor-legend-title">
+        <span>${escapeHtml(meta?.shortLabel || context.config.strategy)}:</span>
+      </div>
+      <div class="jantt-autocolor-legend-items">
+        ${visible
+          .map((entry, idx) => {
+            const catKey = resolveLegendCategoryKey(entry.id);
+            if (catKey) {
+              const isSelected = selectedSet.has(catKey);
+              const isDimmed = hasCategorySelection && !isSelected;
+              const title = isSelected
+                ? `${entry.label} (${entry.count}) — active category filter (click to remove)`
+                : `Filter by ${entry.label} (${entry.count})`;
+              return `
+          <button type="button" class="jantt-autocolor-legend-item is-clickable${isSelected ? " is-filtered" : ""}${isDimmed ? " is-filtered-out" : ""}" data-legend-idx="${idx}" data-legend-cat="${escapeHtml(catKey)}" aria-pressed="${isSelected}" title="${escapeHtml(title)}">
+            <span class="jantt-autocolor-legend-dot"></span>
+            <span class="jantt-autocolor-legend-label">${escapeHtml(entry.label)}</span>
+            <span class="jantt-autocolor-legend-count">${entry.count}</span>
+          </button>`;
+            }
+            return `
+          <span class="jantt-autocolor-legend-item" data-legend-idx="${idx}" title="${escapeHtml(entry.label)} (${entry.count})">
+            <span class="jantt-autocolor-legend-dot"></span>
+            <span class="jantt-autocolor-legend-label">${escapeHtml(entry.label)}</span>
+            <span class="jantt-autocolor-legend-count">${entry.count}</span>
+          </span>`;
+          })
+          .join("")}
+        ${hiddenCount > 0 ? `<span class="jantt-autocolor-legend-more">+${hiddenCount} more</span>` : ""}
+      </div>
+      <div class="jantt-autocolor-legend-actions">
+        ${hasCategorySelection ? `<button type="button" class="jantt-autocolor-legend-clear" title="Show all categories">Show all</button>` : ""}
+        <button type="button" class="jantt-autocolor-legend-off" title="Switch back to saved custom/category colors (preserves custom colors)">Turn off</button>
+        <button type="button" class="jantt-autocolor-legend-dismiss" aria-label="Hide color key" title="Hide color key">&times;</button>
+      </div>
+    `;
+
+    visible.forEach((entry, idx) => {
+      const itemEl = legend.querySelector<HTMLElement>(`[data-legend-idx="${idx}"]`);
+      const dot = itemEl?.querySelector<HTMLElement>(".jantt-autocolor-legend-dot");
+      if (dot) dot.style.background = sanitizeCssColor(entry.color, "#38BDF8");
+      const catKey = itemEl?.getAttribute("data-legend-cat");
+      if (catKey && itemEl instanceof HTMLButtonElement) {
+        itemEl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const current = this.state.selectedCategories;
+          const next = current.includes(catKey)
+            ? current.filter((k) => k !== catKey)
+            : [...current, catKey];
+          this.state.selectedCategories = normalizeSelectedCategories(next);
+          this.render();
+          this.broadcastViewport();
+        });
+      }
+    });
+
+    legend.querySelector<HTMLButtonElement>(".jantt-autocolor-legend-clear")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.state.selectedCategories = [];
+      this.render();
+      this.broadcastViewport();
+    });
+
+    legend.querySelector<HTMLButtonElement>(".jantt-autocolor-legend-off")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.buildToolbarProps(0, 0, this.lastRowHeight).onAutoColorChange?.({
+        ...this.state.autoColor,
+        strategy: "off"
+      });
+    });
+
+    legend.querySelector<HTMLButtonElement>(".jantt-autocolor-legend-dismiss")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.legendDismissedStrategy = context.config.strategy;
+      legend.remove();
+    });
+
+    if (!existing) {
+      if (toolbar && toolbar.parentElement === this.root) {
+        toolbar.insertAdjacentElement("afterend", legend);
+      } else {
+        this.root.prepend(legend);
+      }
+    }
+  }
+
   /**
    * Re-renders the chart. Never throws to the host when `onError` is registered: a failed render
    * (renders also run from animation frames, the ResizeObserver and timers, which no host wrapper
@@ -620,6 +914,153 @@ export class JanttRendererEngine {
       if (!this.notifyError(error)) throw error;
     }
   };
+
+  private createTimelineHeader(
+    { header, viewport }: JanttLayoutResult,
+    visibleXRange?: { startX: number; endX: number }
+  ): HTMLElement {
+    return renderTimelineHeader(header, {
+      visibleXRange,
+      selectedDate: this.state.selectedDateFilter,
+      dayWidth: this.state.currentDayWidth,
+      showToday: viewport.showToday,
+      showTodayTag: viewport.showTodayTag,
+      signal: this.lifecycle.signal,
+      onColumnResize: (w) => this.handleColumnDragResize(w),
+      // The grabbed date stays under the pointer for the whole drag session
+      onColumnResizeStart: (clientX) => {
+        this.wheelZoomAnchored = false; // the drag session owns the anchor until it ends
+        this.isColumnDragging = true;
+        if (this.wheelSettleTimer !== null) clearTimeout(this.wheelSettleTimer);
+        this.wheelSettleTimer = null;
+        this.root.classList.add("is-zooming");
+        this.setZoomAnchor(clientX);
+      },
+      onColumnResizeEnd: () => {
+        this.clearZoomAnchor();
+        if (this.isColumnDragging) {
+          this.isColumnDragging = false;
+          this.root.classList.remove("is-zooming");
+          // Persist/sync the settled zoom once on drag release (prevents React round-trip stutter mid-drag)
+          this.currentOptions.onDayWidthChange?.(this.state.currentDayWidth);
+          this.broadcastViewport();
+        }
+      },
+      onDateClick: (dateStr: string) => {
+        const shouldFilter =
+          this.currentOptions.filterTasksByDate !== false &&
+          this.currentOptions.viewport?.filterTasksByDate !== false;
+        if (shouldFilter) {
+          this.state.selectedDateFilter = this.state.selectedDateFilter === dateStr ? null : dateStr;
+        }
+        this.currentOptions.onDateClick?.(dateStr);
+        this.broadcastViewport();
+        this.render();
+      }
+    });
+  }
+
+  private visibleWindow(scrollLeft: number): { startX: number; endX: number } {
+    const labelW = this.currentOptions.hideLabelColumn ? 0 : this.state.labelWidth;
+    const visibleW = Math.max((this.bodyWrap?.clientWidth || this.container.clientWidth || 1200) - labelW, 360);
+    let overscan = Math.max(visibleW * 0.75, 800);
+    if (this.state.currentScale === "hour" || this.state.currentScale === "minute") {
+      const tickWidth = getSubDayTickStepMinutes(this.state.currentScale, this.state.currentDayWidth) * this.state.currentDayWidth / 1440;
+      // Reserve the visible viewport first: the tick cap must never leave a 4K screen blank.
+      overscan = Math.min(overscan, Math.max(0, (218 * tickWidth - visibleW) / 2));
+    }
+    return { startX: Math.max(0, scrollLeft - overscan), endX: scrollLeft + visibleW + overscan };
+  }
+
+  private rememberWindow(result: JanttLayoutResult, range?: { startX: number; endX: number }) {
+    this.renderedSubTickWindow = range ? {
+      startX: range.startX, endX: Math.min(range.endX, result.canvasWidth),
+      totalWidth: result.canvasWidth, scale: result.header.scale
+    } : null;
+  }
+
+  /** Replaces only the vector/background layers. Bars and the sticky table stay mounted. */
+  private replaceViewportLayers(result: JanttLayoutResult, visibleXRange?: { startX: number; endX: number }) {
+    const { header, tasks: taskLayouts, viewport, dependencies, canvasWidth, canvasHeight } = result;
+    const grid = this.gridContainerEl!;
+    const focus = this.captureFocus();
+    this.timelineAreaEl!.querySelector(".jantt-timeline-header")!.replaceWith(this.createTimelineHeader(result, visibleXRange));
+    const { gridLayer, todayLine } = renderTimelineGrid({
+      header, taskLayouts, rowHeight: viewport.rowHeight, showToday: viewport.showToday,
+      showCritical: this.state.showCritical, hasAddRow: !this.currentOptions.readOnly,
+      selectedDate: this.state.selectedDateFilter, visibleXRange
+    });
+    // Carry row hover state to the replacement grid while its label stays under the pointer.
+    grid.querySelectorAll(".jantt-grid-row.is-row-highlighted").forEach(row => {
+      const id = row.getAttribute("data-grid-row-id");
+      if (id) gridLayer.querySelector(`[data-grid-row-id="${cssAttrValue(id)}"]`)?.classList.add("is-row-highlighted");
+    });
+    grid.querySelector(".jantt-grid-layer")!.replaceWith(gridLayer);
+    const oldToday = grid.querySelector<HTMLElement>(".jantt-today-line");
+    if (oldToday && todayLine) oldToday.style.left = todayLine.style.left;
+    else if (todayLine) grid.appendChild(todayLine);
+    else oldToday?.remove();
+    const activePaths = new Map(Array.from(this.depPathElements, ([key, path]) => [key, {
+      active: path.classList.contains("is-active"), chain: path.classList.contains("is-critical-chain")
+    }]));
+    const wire = this.previewWireSvg?.getAttribute("d");
+    const { svg, previewWireSvg } = renderDependencyLinks({
+      dependencies, canvasWidth, canvasHeight, visibleXRange, depPathElements: this.depPathElements,
+      showCritical: this.state.showCritical,
+      onLinkDelete: this.currentOptions.readOnly ? undefined : this.handleLinkDelete,
+      taskLabels: new Map(taskLayouts.map(t => [t.task.id, t.displayLabel]))
+    });
+    for (const [key, path] of this.depPathElements) {
+      const previous = activePaths.get(key);
+      if (!previous?.active) continue;
+      path.classList.add("is-active");
+      if (previous.chain) path.classList.add("is-critical-chain");
+      path.setAttribute("marker-end", previous.chain ? `url(#${svg.dataset.arrowCriticalId})` : path.dataset.activeMarker!);
+    }
+    if (wire) previewWireSvg.setAttribute("d", wire);
+    this.previewWireSvg = previewWireSvg;
+    grid.querySelector(".jantt-svg-overlay")!.replaceWith(svg);
+    this.rememberWindow(result, visibleXRange);
+    this.restoreFocus(focus);
+  }
+
+  /** Passive horizontal panning never invokes layout or rebuilds the interactive task DOM. */
+  private refreshViewportWindow() {
+    const result = this.lastLayoutResult;
+    if (!result || !this.bodyWrap || !this.timelineAreaEl || !this.gridContainerEl) return;
+    const range = this.visibleWindow(this.bodyWrap.scrollLeft);
+    if (result.header.scale === "hour" || result.header.scale === "minute") {
+      result.header.subTicks = buildSubTicks(result.header.scale, result.viewport.dayWidth,
+        result.header.startDate, result.header.totalDays, this.state.timeFormat, range);
+    }
+    this.replaceViewportLayers(result, range);
+  }
+
+  private patchTaskBars(taskLayouts: TaskLayout[]) {
+    for (const item of taskLayouts) {
+      const nodes = this.barNodes.get(item.task.id)!;
+      nodes.bar.style.left = `${item.x}px`;
+      nodes.bar.style.width = `${item.width}px`;
+      nodes.bar.classList.toggle("is-selected", this.controller.isSelected(item.task.id));
+      if (nodes.baseline && item.baselineLayout) {
+        nodes.baseline.style.left = `${item.baselineLayout.x}px`;
+        nodes.baseline.style.width = `${item.baselineLayout.width}px`;
+      }
+      // Width-dependent top-right percentage badge retains the same visibility rules across zoom thresholds.
+      if (!nodes.isMilestone && Number.isFinite(item.task.progress)) {
+        const percent = nodes.bar.querySelector<HTMLElement>(".jantt-bar-percent");
+        const hideForOutside = nodes.bar.classList.contains("has-outside-label");
+        if (item.width < BAR_PERCENT_MIN_WIDTH_PX || hideForOutside) {
+          percent?.remove();
+        } else if (!percent) {
+          const next = document.createElement("span");
+          next.className = "jantt-bar-percent";
+          next.textContent = `${Math.round(Math.min(1, Math.max(0, isTaskDone(item.task) ? 1 : item.task.progress!)) * 100)}%`;
+          nodes.bar.appendChild(next);
+        }
+      }
+    }
+  }
 
   private renderFrame() {
     // Cards anchored to bars that are about to be replaced would otherwise stay stuck on screen
@@ -638,13 +1079,15 @@ export class JanttRendererEngine {
     const criticalCount = masterCriticalResult.criticalTaskIds.size;
     this.root.classList.toggle("jantt-show-critical", this.state.showCritical);
 
-    // 2. Filter tasks for display
-    const displayTasks = ViewportCoordinator.filterDisplayTasks(
+    // 2. Filter and sort tasks for display (non-destructive view order)
+    const filteredTasks = ViewportCoordinator.filterDisplayTasks(
       this.currentData.tasks,
       this.state.filterQuery,
       this.state.selectedDateFilter,
-      this.currentOptions
+      this.currentOptions,
+      this.state.selectedCategories
     );
+    const displayTasks = sortTasks(filteredTasks, this.state.taskSort);
 
     // 3. Toolbar is mounted first so fit sizing measures its real (possibly wrapped) height
     let toolbar: HTMLElement | null = null;
@@ -659,20 +1102,43 @@ export class JanttRendererEngine {
       if (existingToolbar) existingToolbar.remove();
     }
 
+    // 3b. Worksheet Auto-Color context & built-in interactive legend strip
+    const autoColorContext = buildAutoColorPlanContext(this.currentData, this.state.autoColor, {
+      criticalResult: masterCriticalResult,
+      currentTime: this.currentOptions.viewport?.currentTime
+    });
+    this.syncAutoColorLegend(autoColorContext, toolbar);
+
     // 4. Dynamic Row Height Calculation & Coordinate Layout
     const layoutData: JanttData = { ...this.currentData, tasks: displayTasks };
     const layoutOptions: ViewportOptions = {
       ...this.currentOptions.viewport,
       scale: this.state.currentScale,
       dayWidth: this.state.currentDayWidth,
+      timeFormat: this.state.timeFormat,
       linkRouting: this.state.currentRouting,
       rowHeightMode: this.state.rowHeightMode,
       showCriticalPath: this.state.showCritical,
       showBaselines: this.state.showBaselines,
+      showWeekends: this.state.dayShading.enabled,
+      dayShading: this.state.dayShading,
       labelWidth: this.state.labelWidth,
       selectedDate: this.state.selectedDateFilter,
       criticalResult: masterCriticalResult
     };
+    const predictedBounds = computeChartBounds(layoutData, layoutOptions);
+    const targetScrollLeft = ViewportCoordinator.calculateScrollTarget(
+      savedScrollLeft,
+      hadPreviousRender,
+      predictedBounds.startDate,
+      this.state.currentDayWidth,
+      this.state
+    );
+    const predictedCanvasWidth = Math.max(predictedBounds.totalDays * this.state.currentDayWidth, 600);
+    if (this.state.currentScale === "hour" || this.state.currentScale === "minute" || predictedCanvasWidth > 5000) {
+      layoutOptions.visibleXRange = this.visibleWindow(targetScrollLeft);
+    }
+
     const effectiveRowHeight = ViewportCoordinator.calculateRowHeight(
       this.container,
       this.root,
@@ -680,21 +1146,16 @@ export class JanttRendererEngine {
       layoutOptions,
       this.state.rowHeightMode,
       this.state.customRowHeight,
-      this.currentOptions.readOnly
+      this.currentOptions.readOnly,
+      predictedBounds
     );
-    const layoutResult = layout(layoutData, { ...layoutOptions, rowHeight: effectiveRowHeight });
+    const layoutResult = layout(layoutData, { ...layoutOptions, rowHeight: effectiveRowHeight }, predictedBounds);
 
     const { tasks: taskLayouts, dependencies, header, viewport, canvasWidth, canvasHeight } = layoutResult;
     const newStartDate = layoutResult.viewport.startDate;
     this.lastRowHeight = viewport.rowHeight;
+    this.rememberWindow(layoutResult, layoutOptions.visibleXRange);
 
-    const targetScrollLeft = ViewportCoordinator.calculateScrollTarget(
-      savedScrollLeft,
-      hadPreviousRender,
-      newStartDate,
-      this.state.currentDayWidth,
-      this.state
-    );
     if (this.wheelZoomAnchored) {
       this.wheelZoomAnchored = false;
       this.clearZoomAnchor();
@@ -743,155 +1204,168 @@ export class JanttRendererEngine {
       updateToolbar(toolbar, this.buildToolbarProps(displayTasks.length, criticalCount, effectiveRowHeight));
     }
 
-    // 7. Right Timeline Area Container
-    const timelineArea = document.createElement("div");
-    timelineArea.className = "jantt-timeline-area";
-    timelineArea.style.width = `${canvasWidth}px`;
-    timelineArea.style.minWidth = `${canvasWidth}px`;
+    const labelSignature = [this.currentData.tasks, displayTasks.length, this.state.filterQuery,
+      this.state.selectedDateFilter, selectedCategoriesKey(this.state.selectedCategories),
+      taskSortKey(this.state.taskSort), this.state.labelWidth, header.totalHeight, viewport.rowHeight,
+      this.state.showCritical, this.currentOptions.hideLabelColumn, this.currentOptions.readOnly,
+      this.currentData.people, this.currentData.teams, this.state.timeFormat, this.currentData.categories,
+      masterCriticalResult, this.currentOptions.theme, this.currentOptions.themeClassName,
+      this.currentOptions.className, getTodayISODate(viewport.currentTime),
+      autoColorContext.config.strategy, autoColorContext.config.muteCompleted, autoColorContext.config.soonDays];
+    const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+    const reuseLabel = Boolean(this.labelColumnEl?.parentElement === this.bodyWrap && same(labelSignature, this.labelSignature));
+    const structureSignature = [...labelSignature, this.state.showBaselines, this.state.currentRouting];
+    const patchInPlace = !this.currentOptions.hideLabelColumn && this.timelineAreaEl?.parentElement === this.bodyWrap &&
+      this.gridContainerEl?.parentElement === this.timelineAreaEl && this.barNodes.size === taskLayouts.length &&
+      same(structureSignature, this.structureSignature);
 
-    // 7a. Timeline Header
-    const timelineHeader = renderTimelineHeader(header, {
-      selectedDate: this.state.selectedDateFilter,
-      dayWidth: this.state.currentDayWidth,
-      showToday: viewport.showToday,
-      showTodayTag: viewport.showTodayTag,
-      signal: this.lifecycle.signal,
-      onColumnResize: (w) => this.handleColumnDragResize(w),
-      // The grabbed date stays under the pointer for the whole drag session
-      onColumnResizeStart: (clientX) => {
-        this.wheelZoomAnchored = false; // the drag session owns the anchor until it ends
-        this.isColumnDragging = true;
-        this.setZoomAnchor(clientX);
-      },
-      onColumnResizeEnd: () => {
-        this.clearZoomAnchor();
-        if (this.isColumnDragging) {
-          this.isColumnDragging = false;
-          // Persist/sync the settled zoom once on drag release (prevents React round-trip stutter mid-drag)
-          this.currentOptions.onDayWidthChange?.(this.state.currentDayWidth);
-          this.broadcastViewport();
-        }
-      },
-      onDateClick: (dateStr: string) => {
-        const shouldFilter =
-          this.currentOptions.filterTasksByDate !== false &&
-          this.currentOptions.viewport?.filterTasksByDate !== false;
-        if (shouldFilter) {
-          this.state.selectedDateFilter = this.state.selectedDateFilter === dateStr ? null : dateStr;
-        }
-        this.currentOptions.onDateClick?.(dateStr);
-        this.broadcastViewport();
-        this.render();
-      }
-    });
-    timelineArea.appendChild(timelineHeader);
+    if (patchInPlace) {
+      this.timelineAreaEl!.style.width = `${canvasWidth}px`;
+      this.timelineAreaEl!.style.minWidth = `${canvasWidth}px`;
+      this.gridContainerEl!.style.width = `${canvasWidth}px`;
+      this.replaceViewportLayers(layoutResult, layoutOptions.visibleXRange);
+      this.patchTaskBars(taskLayouts);
+    } else {
+      // 7. Right Timeline Area Container
+      const timelineArea = document.createElement("div");
+      timelineArea.className = "jantt-timeline-area";
+      timelineArea.style.width = `${canvasWidth}px`;
+      timelineArea.style.minWidth = `${canvasWidth}px`;
 
-    // 7b. Canvas Body Container: an isolated stacking context (see .jantt-grid-container), so bars,
-    // critical-path styling, links and the marquee can never paint over the sticky header or table.
-    const hasAddRow = !this.currentOptions.readOnly;
-    const addRowHeight = hasAddRow ? Math.min(viewport.rowHeight, 38) : 0;
-    const totalCanvasHeight = canvasHeight + addRowHeight;
+      // 7a. Timeline Header
+      const timelineHeader = this.createTimelineHeader(layoutResult, layoutOptions.visibleXRange);
+      timelineArea.appendChild(timelineHeader);
 
-    const gridContainer = document.createElement("div");
-    gridContainer.className = "jantt-grid-container";
-    gridContainer.style.position = "relative";
-    gridContainer.style.width = `${canvasWidth}px`;
-    gridContainer.style.height = `${totalCanvasHeight}px`;
+      // 7b. Canvas Body Container: an isolated stacking context (see .jantt-grid-container), so bars,
+      // critical-path styling, links and the marquee can never paint over the sticky header or table.
+      const hasAddRow = !this.currentOptions.readOnly;
+      const addRowHeight = hasAddRow ? Math.min(viewport.rowHeight, 38) : 0;
+      const totalCanvasHeight = canvasHeight + addRowHeight;
 
-    const hideLabelColumn = Boolean(this.currentOptions.hideLabelColumn);
-    this.root.classList.toggle("jantt-label-col-hidden", hideLabelColumn);
+      const gridContainer = document.createElement("div");
+      gridContainer.className = "jantt-grid-container";
+      gridContainer.style.position = "relative";
+      gridContainer.style.width = `${canvasWidth}px`;
+      gridContainer.style.height = `${totalCanvasHeight}px`;
 
-    // 8. Render Sticky Data Grid Table (omitted when hideLabelColumn is active)
-    const labelCol = hideLabelColumn
-      ? null
-      : renderGridTable({
+      const hideLabelColumn = Boolean(this.currentOptions.hideLabelColumn);
+      this.root.classList.toggle("jantt-label-col-hidden", hideLabelColumn);
+
+      // 8. Render Sticky Data Grid Table (omitted when hideLabelColumn is active)
+      const labelCol = hideLabelColumn
+        ? null
+        : reuseLabel ? this.labelColumnEl : renderGridTable({
+            taskLayouts,
+            labelWidth: this.state.labelWidth,
+            headerHeight: header.totalHeight,
+            rowHeight: viewport.rowHeight,
+            gridContainer,
+            getGridContainer: () => this.gridContainerEl,
+            controller: this.controller,
+            showCritical: this.state.showCritical,
+            autoColorContext,
+            people: this.currentData.people,
+            teams: this.currentData.teams,
+            taskSort: this.state.taskSort,
+            onSortChange: (col: TaskSortColumn) => {
+              this.state.taskSort = toggleTaskSort(this.state.taskSort, col);
+              this.render();
+              this.broadcastViewport();
+            },
+            onTaskClick: (task: Task) => {
+              if (this.currentOptions.mobileDoubleTapToOpen) {
+                const now = Date.now();
+                if (this.lastLabelTaskTap?.id === task.id && now - this.lastLabelTaskTap.time <= 420) {
+                  this.lastLabelTaskTap = null;
+                  this.currentOptions.onTaskClick?.(task);
+                  this.openTaskSidebar(task);
+                } else {
+                  this.lastLabelTaskTap = { id: task.id, time: now };
+                  this.controller.selectTask(task.id, false);
+                }
+                return;
+              }
+              this.currentOptions.onTaskClick?.(task);
+              this.openTaskSidebar(task);
+            },
+            onTaskKeyOpen: (task: Task) => {
+              this.lastLabelTaskTap = null;
+              this.currentOptions.onTaskClick?.(task);
+              this.openTaskSidebar(task);
+            },
+            onAddTask: this.currentOptions.readOnly ? undefined : this.handleAddTask,
+            onLabelWidthChange: this.handleLabelWidthChange
+          }).labelCol;
+
+      // 9. Render Timeline Grid Lines & Today Line
+      const { gridLayer, todayLine } = renderTimelineGrid({
+        header,
+        taskLayouts,
+        rowHeight: viewport.rowHeight,
+        showToday: viewport.showToday,
+        showCritical: this.state.showCritical,
+        hasAddRow,
+        selectedDate: this.state.selectedDateFilter,
+        visibleXRange: layoutOptions.visibleXRange
+      });
+      gridContainer.appendChild(gridLayer);
+      if (todayLine) gridContainer.appendChild(todayLine);
+
+      // 10. Render SVG Dependency Connectors & Preview Wire (links are not editable in read-only mode)
+      const { svg, previewWireSvg: pWire, depPathElements } = renderDependencyLinks({
+        dependencies,
+        canvasWidth,
+        canvasHeight,
+        visibleXRange: layoutOptions.visibleXRange,
+        depPathElements: this.depPathElements,
+        showCritical: this.state.showCritical,
+        onLinkDelete: this.currentOptions.readOnly ? undefined : this.handleLinkDelete,
+        taskLabels: this.currentOptions.readOnly
+          ? undefined
+          : new Map(taskLayouts.map((t) => [t.task.id, t.displayLabel]))
+      });
+      this.previewWireSvg = pWire;
+      gridContainer.appendChild(svg);
+
+      // 11. Render Task Bars, Milestones, and Progress Handles
+      this.barNodes = renderTaskBars(
+        {
           taskLayouts,
-          labelWidth: this.state.labelWidth,
-          headerHeight: header.totalHeight,
-          rowHeight: viewport.rowHeight,
-          gridContainer,
-          controller: this.controller,
+          dependencies,
+          depPathElements,
           showCritical: this.state.showCritical,
+          showBaselines: this.state.showBaselines,
+          readOnly: this.currentOptions.readOnly,
+          timeFormat: this.state.timeFormat,
+          showOutsideLabels: hideLabelColumn,
+          autoColorContext,
           people: this.currentData.people,
           teams: this.currentData.teams,
-          onTaskClick: (task: Task) => {
-            if (this.currentOptions.mobileDoubleTapToOpen) {
-              const now = Date.now();
-              if (this.lastLabelTaskTap?.id === task.id && now - this.lastLabelTaskTap.time <= 420) {
-                this.lastLabelTaskTap = null;
-                this.currentOptions.onTaskClick?.(task);
-                this.openTaskSidebar(task);
-              } else {
-                this.lastLabelTaskTap = { id: task.id, time: now };
-                this.controller.selectTask(task.id, false);
-              }
-              return;
-            }
-            this.currentOptions.onTaskClick?.(task);
-            this.openTaskSidebar(task);
-          },
-          onTaskKeyOpen: (task: Task) => {
-            this.lastLabelTaskTap = null;
-            this.currentOptions.onTaskClick?.(task);
-            this.openTaskSidebar(task);
-          },
-          onAddTask: this.currentOptions.readOnly ? undefined : this.handleAddTask,
-          onLabelWidthChange: this.handleLabelWidthChange
-        }).labelCol;
+          controller: this.controller,
+          tooltip: this.tooltip
+        },
+        gridContainer
+      ).barNodes;
+      timelineArea.appendChild(gridContainer);
 
-    // 9. Render Timeline Grid Lines & Today Line
-    const { gridLayer, todayLine } = renderTimelineGrid({
-      header,
-      taskLayouts,
-      rowHeight: viewport.rowHeight,
-      showToday: viewport.showToday,
-      showCritical: this.state.showCritical,
-      hasAddRow,
-      selectedDate: this.state.selectedDateFilter
-    });
-    gridContainer.appendChild(gridLayer);
-    if (todayLine) gridContainer.appendChild(todayLine);
-
-    // 10. Render SVG Dependency Connectors & Preview Wire (links are not editable in read-only mode)
-    const { svg, previewWireSvg: pWire, depPathElements } = renderDependencyLinks({
-      dependencies,
-      canvasWidth,
-      canvasHeight,
-      showCritical: this.state.showCritical,
-      onLinkDelete: this.currentOptions.readOnly ? undefined : this.handleLinkDelete,
-      taskLabels: this.currentOptions.readOnly
-        ? undefined
-        : new Map(taskLayouts.map((t) => [t.task.id, t.displayLabel]))
-    });
-    this.previewWireSvg = pWire;
-    gridContainer.appendChild(svg);
-
-    // 11. Render Task Bars, Milestones, and Progress Handles
-    renderTaskBars(
-      {
-        taskLayouts,
-        dependencies,
-        depPathElements,
-        showCritical: this.state.showCritical,
-        showBaselines: this.state.showBaselines,
-        readOnly: this.currentOptions.readOnly,
-        showOutsideLabels: hideLabelColumn,
-        people: this.currentData.people,
-        teams: this.currentData.teams,
-        controller: this.controller,
-        tooltip: this.tooltip
-      },
-      gridContainer
-    );
-    timelineArea.appendChild(gridContainer);
-
-    // 12. Swap the new body in only once it is fully built (a failed render keeps the previous one)
-    const bodyWrap = this.ensureBodyWrap();
-    if (labelCol) {
-      bodyWrap.replaceChildren(labelCol, timelineArea);
-    } else {
-      bodyWrap.replaceChildren(timelineArea);
+      // 12. Swap the new body in only once it is fully built (a failed render keeps the previous one)
+      const bodyWrap = this.ensureBodyWrap();
+      if (reuseLabel && labelCol) {
+        this.timelineAreaEl?.remove();
+        bodyWrap.appendChild(timelineArea);
+      } else if (labelCol) {
+        bodyWrap.replaceChildren(labelCol, timelineArea);
+      } else {
+        bodyWrap.replaceChildren(timelineArea);
+      }
+      this.timelineAreaEl = timelineArea;
+      this.gridContainerEl = gridContainer;
+      this.labelColumnEl = labelCol;
     }
+    this.labelSignature = labelSignature;
+    this.structureSignature = structureSignature;
+    this.lastLayoutResult = layoutResult;
+    const bodyWrap = this.bodyWrap!;
     this.lastTaskLayouts = taskLayouts;
 
     this.state.renderedDayWidth = this.state.currentDayWidth;
@@ -922,6 +1396,8 @@ export class JanttRendererEngine {
     if (this.resizeTimer) cancelAnimationFrame(this.resizeTimer);
     if (this.frameRenderId !== null) cancelAnimationFrame(this.frameRenderId);
     if (this.searchTimer) clearTimeout(this.searchTimer);
+    if (this.wheelSettleTimer !== null) clearTimeout(this.wheelSettleTimer);
+    if (this.windowFrameId !== null) cancelAnimationFrame(this.windowFrameId);
     if (this.todayTimer) clearInterval(this.todayTimer);
     this.resizeObserver?.disconnect();
     this.tooltip.hide();
@@ -968,7 +1444,18 @@ export class JanttRendererEngine {
           // Options first: the resolve below reports its warnings to the latest onError
           this.currentOptions = { ...this.currentOptions, ...newOpts };
         }
-        this.currentData = { ...newData, tasks: this.resolveTasks(newData) };
+        // Explicit updates may reuse a mutated object (including getData()). Identity alone
+        // cannot distinguish those edits from a viewport update or restoring an older plan.
+        // Wheel/slider zoom uses setDayWidth directly, so this comparison stays off that path.
+        const inputSnapshot = JSON.stringify(newData);
+        const resolvedSnapshot = newData === this.currentData ? inputSnapshot : JSON.stringify(this.currentData);
+        const unchangedInput = newData === this.lastInputData && inputSnapshot === this.lastInputSnapshot;
+        if (resolvedSnapshot !== this.lastResolvedSnapshot || (newData !== this.currentData && !unchangedInput)) {
+          this.currentData = { ...newData, tasks: this.resolveTasks(newData) };
+          this.lastInputData = newData;
+          this.lastInputSnapshot = inputSnapshot;
+          this.lastResolvedSnapshot = JSON.stringify(this.currentData);
+        }
         if (newOpts) {
           if (newOpts.searchQuery !== undefined) {
             this.state.filterQuery = newOpts.searchQuery;
@@ -984,11 +1471,32 @@ export class JanttRendererEngine {
             this.state.currentDayWidth = SCALE_DAY_WIDTHS[newOpts.viewport.scale] || 36;
             this.state.currentScale = getScaleFromDayWidth(this.state.currentDayWidth);
           }
+          if (newOpts.viewport?.timeFormat) {
+            this.state.timeFormat = newOpts.viewport.timeFormat === "24h" ? "24h" : "12h";
+          }
           if (newOpts.viewport?.linkRouting) this.state.currentRouting = newOpts.viewport.linkRouting;
           if (newOpts.viewport?.rowHeight !== undefined) this.state.customRowHeight = newOpts.viewport.rowHeight;
           if (newOpts.viewport?.rowHeightMode !== undefined) this.state.rowHeightMode = newOpts.viewport.rowHeightMode;
           if (newOpts.viewport?.showCriticalPath !== undefined) this.state.showCritical = newOpts.viewport.showCriticalPath;
           if (newOpts.viewport?.showBaselines !== undefined) this.state.showBaselines = newOpts.viewport.showBaselines;
+          if (newOpts.viewport && ("dayShading" in newOpts.viewport || "showWeekends" in newOpts.viewport)) {
+            if (newOpts.viewport.dayShading !== undefined) {
+              this.state.dayShading = normalizeDayShadingConfig(
+                newOpts.viewport.dayShading,
+                newOpts.viewport.showWeekends
+              );
+            } else if (newOpts.viewport.showWeekends !== undefined) {
+              this.state.dayShading = { ...this.state.dayShading, enabled: Boolean(newOpts.viewport.showWeekends) };
+            }
+          }
+          if (newOpts.viewport && "autoColor" in newOpts.viewport) {
+            this.hasControlledAutoColor = newOpts.viewport.autoColor !== undefined;
+            this.state.autoColor = normalizeAutoColorConfig(
+              newOpts.viewport.autoColor ?? this.currentData.meta?.autoColor
+            );
+          } else if (!this.hasControlledAutoColor) {
+            this.state.autoColor = normalizeAutoColorConfig(this.currentData.meta?.autoColor);
+          }
           if (newOpts.viewport?.autoCascade !== undefined) {
             this.controller.setAutoCascade(newOpts.viewport.autoCascade);
           } else if (newOpts.autoCascade !== undefined) {
@@ -1005,7 +1513,19 @@ export class JanttRendererEngine {
           } else if (newOpts.viewport?.selectedDate !== undefined) {
             this.state.selectedDateFilter = newOpts.viewport.selectedDate;
           }
-          this.tooltip.updateTheme(this.resolveThemeVars(), this.currentOptions.themeClassName);
+          if (newOpts.selectedCategories !== undefined) {
+            this.state.selectedCategories = normalizeSelectedCategories(newOpts.selectedCategories);
+          } else if (newOpts.viewport?.selectedCategories !== undefined) {
+            this.state.selectedCategories = normalizeSelectedCategories(newOpts.viewport.selectedCategories);
+          }
+          if (newOpts.taskSort !== undefined) {
+            this.state.taskSort = normalizeTaskSort(newOpts.taskSort);
+          } else if (newOpts.viewport && "taskSort" in newOpts.viewport && newOpts.viewport.taskSort !== undefined) {
+            this.state.taskSort = normalizeTaskSort(newOpts.viewport.taskSort);
+          }
+          this.tooltip.updateTheme(this.resolveThemeVars(), this.currentOptions.themeClassName, this.state.timeFormat);
+        } else if (!this.hasControlledAutoColor) {
+          this.state.autoColor = normalizeAutoColorConfig(this.currentData.meta?.autoColor);
         }
         this.render();
       },
@@ -1018,6 +1538,20 @@ export class JanttRendererEngine {
         this.render();
       },
       getSelectedDate: () => this.state.selectedDateFilter,
+      filterByCategories: (categories: string[] | null) => {
+        if (this.destroyed) return;
+        this.state.selectedCategories = normalizeSelectedCategories(categories);
+        this.broadcastViewport();
+        this.render();
+      },
+      getSelectedCategories: () => [...this.state.selectedCategories],
+      setTaskSort: (sort: TaskSortConfig | null) => {
+        if (this.destroyed) return;
+        this.state.taskSort = normalizeTaskSort(sort);
+        this.broadcastViewport();
+        this.render();
+      },
+      getTaskSort: () => (this.state.taskSort ? { ...this.state.taskSort } : null),
       setDayWidth: (w: number, anchorClientX?: number) => {
         if (this.destroyed) return;
         if (anchorClientX === undefined) { this.handleDayWidthChange(w); return; }
