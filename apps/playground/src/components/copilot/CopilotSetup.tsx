@@ -353,6 +353,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? "API key from Mistral..."
                 : selectedProvider === "xai"
                 ? "xai-..."
+                : selectedProvider === "opendesign-go"
+                ? "sk-..."
                 : selectedProvider === "ollama"
                 ? "No key required for local Ollama"
                 : "API Key (if required)"
@@ -400,6 +402,9 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
               <a href="https://console.x.ai/" target="_blank" rel="noreferrer">
                 Get xAI API Key <ExternalLink size={10} />
               </a>
+            )}
+            {selectedProvider === "opendesign-go" && (
+              <span>Uses the OpenAI-compatible gateway endpoint.</span>
             )}
             {selectedProvider === "ollama" && (
               <span>Local Ollama running on your machine. Default: http://localhost:11434</span>
