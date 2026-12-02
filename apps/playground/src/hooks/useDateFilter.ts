@@ -2,13 +2,17 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import {
   type JanttData,
   type Task,
+  type TaskAttributeFilter,
+  type TaskExclusionConfig,
   type Team,
   type TimeScale,
+  compileTaskFilterEvaluator,
   getTodayISODate,
   isTaskDone,
   normalizeSelectedCategories
 } from "@jantt/core";
 import type { DateFilterMode, CompletedFilterMode, ActiveView, EffectivePerson } from "../types";
+import type { ExclusionBehavior } from "./useWorksheetExclusions";
 import { STORAGE_KEYS } from "../constants";
 import { sortTasksByAssignee } from "../utils";
 import { storageService } from "../services/storage";
@@ -54,6 +58,11 @@ interface UseDateFilterOptions {
   currentDayWidth?: number;
   selectedPersonFilter?: string;
   selectedCategoryFilter?: string | readonly string[];
+  attributeFilter?: TaskAttributeFilter | null;
+  exclusions?: TaskExclusionConfig | null;
+  exclusionBehavior?: ExclusionBehavior;
+  criticalTaskIds?: ReadonlySet<string> | null;
+  hideNonCriticalTasks?: boolean;
   effectivePeople?: EffectivePerson[];
   teams?: Team[];
 }
@@ -73,6 +82,11 @@ export function useDateFilter({
   currentDayWidth,
   selectedPersonFilter = "all",
   selectedCategoryFilter = "all",
+  attributeFilter = null,
+  exclusions = null,
+  exclusionBehavior = "hide",
+  criticalTaskIds = null,
+  hideNonCriticalTasks = false,
   effectivePeople = [],
   teams = []
 }: UseDateFilterOptions) {
@@ -130,7 +144,36 @@ export function useDateFilter({
     [selectedCategoryFilter]
   );
   const isCategoryFiltering = normalizedCategoryKeys.length > 0;
-  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering;
+
+  const knownTaskIds = useMemo(
+    () => new Set((parsedData?.tasks || []).filter((t) => t && !t._deleted).map((t) => t.id)),
+    [parsedData]
+  );
+
+  const filterEvaluator = useMemo(
+    () =>
+      compileTaskFilterEvaluator({
+        includeAttributes: attributeFilter,
+        exclusions,
+        people: effectivePeople,
+        teams,
+        criticalTaskIds,
+        knownTaskIds
+      }),
+    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds, knownTaskIds]
+  );
+
+  const isAttributeFiltering = filterEvaluator.hasIncludeAttributes;
+  const isExclusionFiltering = filterEvaluator.hasExclusions;
+  const hasActiveIncludeFilter =
+    dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering || isAttributeFiltering;
+  const hasActiveFilter = hasActiveIncludeFilter || isExclusionFiltering;
+  const isCriticalOnlyActive = Boolean(hideNonCriticalTasks);
+  const isHideActive =
+    completedFilterMode === "filter" ||
+    (isExclusionFiltering && exclusionBehavior === "hide") ||
+    (hasActiveIncludeFilter && dateFilterBehavior === "hide") ||
+    isCriticalOnlyActive;
 
   const isTaskMatchingDateFilter = useCallback(
     (task: Task): boolean => {
@@ -171,11 +214,75 @@ export function useDateFilter({
     [selectedCategoryFilter, dateFilterMode, selectedPersonFilter, completedFilterMode]
   );
 
+  const isTaskMatchingAttributes = useCallback(
+    (task: Task): boolean => filterEvaluator.matchesIncludeAttributes(task),
+    [filterEvaluator]
+  );
+
+  const isTaskExcluded = useCallback(
+    (task: Task): boolean => filterEvaluator.isExcluded(task),
+    [filterEvaluator]
+  );
+
+  const getTaskExclusionReason = useCallback(
+    (task: Task): string | null => filterEvaluator.getExclusionMatch(task)?.label ?? null,
+    [filterEvaluator]
+  );
+
+  const isTaskMatchingInclude = useCallback(
+    (task: Task): boolean =>
+      isTaskMatchingDateFilter(task) &&
+      isTaskMatchingPerson(task) &&
+      isTaskMatchingCategory(task) &&
+      isTaskMatchingAttributes(task),
+    [isTaskMatchingDateFilter, isTaskMatchingPerson, isTaskMatchingCategory, isTaskMatchingAttributes]
+  );
+
+  /** Final boolean decision: passes all positive Include filters AND is NOT excluded. */
   const isTaskMatchingActiveFilter = useCallback(
+    (task: Task): boolean => isTaskMatchingInclude(task) && !isTaskExcluded(task),
+    [isTaskMatchingInclude, isTaskExcluded]
+  );
+
+  const isTaskHidden = useCallback(
     (task: Task): boolean => {
-      return isTaskMatchingDateFilter(task) && isTaskMatchingPerson(task) && isTaskMatchingCategory(task);
+      if (completedFilterMode === "filter" && isTaskDone(task)) return true;
+      if (isExclusionFiltering && exclusionBehavior === "hide" && isTaskExcluded(task)) return true;
+      if (hasActiveIncludeFilter && dateFilterBehavior === "hide" && !isTaskMatchingInclude(task)) return true;
+      if (isCriticalOnlyActive && (!criticalTaskIds || !criticalTaskIds.has(task.id))) return true;
+      return false;
     },
-    [isTaskMatchingDateFilter, isTaskMatchingPerson, isTaskMatchingCategory]
+    [
+      completedFilterMode,
+      isExclusionFiltering,
+      exclusionBehavior,
+      isTaskExcluded,
+      hasActiveIncludeFilter,
+      dateFilterBehavior,
+      isTaskMatchingInclude,
+      isCriticalOnlyActive,
+      criticalTaskIds
+    ]
+  );
+
+  const isTaskDimmed = useCallback(
+    (task: Task): boolean => {
+      if (isTaskHidden(task)) return false;
+      if (completedFilterMode === "dim" && isTaskDone(task)) return true;
+      if (isExclusionFiltering && exclusionBehavior === "dim" && isTaskExcluded(task)) return true;
+      if (hasActiveIncludeFilter && dateFilterBehavior === "dim" && !isTaskMatchingInclude(task)) return true;
+      return false;
+    },
+    [
+      isTaskHidden,
+      completedFilterMode,
+      isExclusionFiltering,
+      exclusionBehavior,
+      isTaskExcluded,
+      hasActiveIncludeFilter,
+      dateFilterBehavior,
+      isTaskMatchingInclude
+    ]
   );
 
   const matchingTasksCount = useMemo(() => {
@@ -188,69 +295,98 @@ export function useDateFilter({
       }).length;
   }, [parsedData, completedFilterMode, isTaskMatchingActiveFilter]);
 
+  const excludedTasksCount = useMemo(() => {
+    if (!parsedData || !isExclusionFiltering) return 0;
+    return (parsedData.tasks || []).filter((t) => !t._deleted && isTaskExcluded(t)).length;
+  }, [parsedData, isExclusionFiltering, isTaskExcluded]);
+
   const summaryKpiTasks = useMemo(() => {
     if (!parsedData) return [];
-    let tasks = (parsedData.tasks || []).filter((t) => !t._deleted);
-    if (completedFilterMode === "filter") {
-      tasks = tasks.filter((t) => !isTaskDone(t));
-    }
-    if (hasActiveFilter && dateFilterBehavior === "hide") {
-      tasks = tasks.filter(isTaskMatchingActiveFilter);
-    }
-    return tasks;
-  }, [parsedData, completedFilterMode, hasActiveFilter, dateFilterBehavior, isTaskMatchingActiveFilter]);
+    const tasks = (parsedData.tasks || []).filter((t) => !t._deleted);
+    return isHideActive ? tasks.filter((t) => !isTaskHidden(t)) : tasks;
+  }, [parsedData, isHideActive, isTaskHidden]);
 
   const ganttFilteredTasks = useMemo(() => {
     if (!parsedData) return [];
     let tasks = (parsedData.tasks || []).filter((t) => !t._deleted);
-    if (completedFilterMode === "filter") {
-      tasks = tasks.filter((t) => !isTaskDone(t));
-    }
-    if (hasActiveFilter && dateFilterBehavior === "hide") {
-      tasks = tasks.filter(isTaskMatchingActiveFilter);
+    if (isHideActive) {
+      tasks = tasks.filter((t) => !isTaskHidden(t));
     }
     if (isPersonSorting) {
       tasks = sortTasksByAssignee(tasks, effectivePeople, teams);
     }
     return tasks;
-  }, [parsedData, completedFilterMode, hasActiveFilter, dateFilterBehavior, isTaskMatchingActiveFilter, isPersonSorting, effectivePeople, teams]);
+  }, [parsedData, isHideActive, isTaskHidden, isPersonSorting, effectivePeople, teams]);
 
   const dateFilterActiveSummary = useMemo(() => {
-    if (dateFilterMode === "all" && !isPersonFiltering && completedFilterMode === "show") return null;
+    if (
+      dateFilterMode === "all" &&
+      !isPersonFiltering &&
+      !isCategoryFiltering &&
+      !isAttributeFiltering &&
+      !isExclusionFiltering &&
+      completedFilterMode === "show"
+    ) {
+      return null;
+    }
     const total = (parsedData?.tasks || []).filter((t) => !t._deleted).length;
     const countText = `${matchingTasksCount} of ${total} tasks active`;
-    let label = "";
+    const parts: string[] = [];
 
-    if (dateFilterMode === "today") label = `Today (${getTodayISODate()})`;
-    else if (dateFilterMode === "week") label = `This Week`;
-    else if (dateFilterMode === "date") label = dateFilterValue || "Selected Date";
+    if (dateFilterMode === "today") parts.push(`Today (${getTodayISODate()})`);
+    else if (dateFilterMode === "week") parts.push("This Week");
+    else if (dateFilterMode === "overdue") parts.push("Overdue");
+    else if (dateFilterMode === "date") parts.push(dateFilterValue || "Selected Date");
     else if (dateFilterMode === "range") {
       const from = dateFilterRangeStart || "Start";
       const to = dateFilterRangeEnd || "End";
-      label = `${from} → ${to}`;
+      parts.push(`${from} → ${to}`);
     }
 
     if (isPersonFiltering) {
       const personName =
-        teams.find((t) => `team:${t.id}` === selectedPersonFilter)?.name ||
-        effectivePeople.find((p) => p.id === selectedPersonFilter)?.name ||
-        selectedPersonFilter;
-      label = label ? `${label} • ${personName}` : personName;
+        selectedPersonFilter === "__unassigned__"
+          ? "Unassigned"
+          : teams.find((t) => `team:${t.id}` === selectedPersonFilter)?.name ||
+            effectivePeople.find((p) => p.id === selectedPersonFilter)?.name ||
+            selectedPersonFilter;
+      parts.push(personName);
+    }
+
+    if (isCategoryFiltering) {
+      parts.push(
+        normalizedCategoryKeys.length === 1
+          ? `Category`
+          : `${normalizedCategoryKeys.length} Categories`
+      );
+    }
+
+    if (isAttributeFiltering) {
+      parts.push("Attributes");
+    }
+
+    if (isExclusionFiltering) {
+      parts.push(`${excludedTasksCount} Excluded`);
     }
 
     if (completedFilterMode === "filter") {
-      label = label ? `${label} • Hide Completed` : "Hide Completed";
+      parts.push("Hide Completed");
     } else if (completedFilterMode === "dim") {
-      label = label ? `${label} • Dim Completed` : "Dim Completed";
+      parts.push("Dim Completed");
     }
 
-    return { label, countText };
+    return { label: parts.join(" • "), countText };
   }, [
     dateFilterMode,
     dateFilterValue,
     dateFilterRangeStart,
     dateFilterRangeEnd,
     isPersonFiltering,
+    isCategoryFiltering,
+    normalizedCategoryKeys,
+    isAttributeFiltering,
+    isExclusionFiltering,
+    excludedTasksCount,
     selectedPersonFilter,
     completedFilterMode,
     matchingTasksCount,
@@ -265,16 +401,18 @@ export function useDateFilter({
     return map;
   }, [parsedData]);
 
-  // Apply Gantt date/person dimming and completed dimming to the rendered chart.
+  // Apply Gantt date/person/category/attribute/exclusion/completed dimming to the rendered chart.
   // Scoped to the chart container, O(elements) per pass, and re-applied when the engine
-  // re-renders rows (virtualisation, zoom, edits) instead of relying on timers.
+  // re-renders rows (virtualisation, zoom, edits, sorting) instead of relying on timers.
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root: ParentNode = document.querySelector(".chart-container-card") || document;
-    const isDateDimActive = hasActiveFilter && dateFilterBehavior === "dim";
-    const isCompletedDimActive = completedFilterMode === "dim";
+    const isAnyDimActive =
+      (hasActiveIncludeFilter && dateFilterBehavior === "dim") ||
+      (isExclusionFiltering && exclusionBehavior === "dim") ||
+      completedFilterMode === "dim";
 
-    if (activeView !== "gantt" || (!isDateDimActive && !isCompletedDimActive)) {
+    if (activeView !== "gantt" || !isAnyDimActive) {
       root.querySelectorAll(`.${DIMMED_CLASS}`).forEach((el) => el.classList.remove(DIMMED_CLASS));
       return;
     }
@@ -285,10 +423,7 @@ export function useDateFilter({
       const cached = dimCache.get(taskId);
       if (cached !== undefined) return cached;
       const task = tasksById.get(taskId);
-      const result = Boolean(
-        task &&
-          ((isDateDimActive && !isTaskMatchingActiveFilter(task)) || (isCompletedDimActive && isTaskDone(task)))
-      );
+      const result = Boolean(task && isTaskDimmed(task));
       dimCache.set(taskId, result);
       return result;
     };
@@ -335,26 +470,38 @@ export function useDateFilter({
     currentDayWidth,
     completedFilterMode,
     dateFilterBehavior,
-    hasActiveFilter,
+    exclusionBehavior,
+    hasActiveIncludeFilter,
+    isExclusionFiltering,
     tasksById,
-    isTaskMatchingActiveFilter
+    isTaskDimmed
   ]);
 
   const dimmedTaskIds = useMemo<ReadonlySet<string>>(() => {
-    const isFilterDimActive = hasActiveFilter && dateFilterBehavior === "dim";
-    const isCompletedDimActive = completedFilterMode === "dim";
-    if (!parsedData || (!isFilterDimActive && !isCompletedDimActive)) {
+    const isAnyDimActive =
+      (hasActiveIncludeFilter && dateFilterBehavior === "dim") ||
+      (isExclusionFiltering && exclusionBehavior === "dim") ||
+      completedFilterMode === "dim";
+    if (!parsedData || !isAnyDimActive) {
       return new Set<string>();
     }
     const dimmed = new Set<string>();
     for (const task of parsedData.tasks || []) {
       if (task._deleted) continue;
-      if ((isFilterDimActive && !isTaskMatchingActiveFilter(task)) || (isCompletedDimActive && isTaskDone(task))) {
+      if (isTaskDimmed(task)) {
         dimmed.add(task.id);
       }
     }
     return dimmed;
-  }, [parsedData, hasActiveFilter, dateFilterBehavior, completedFilterMode, isTaskMatchingActiveFilter]);
+  }, [
+    parsedData,
+    hasActiveIncludeFilter,
+    isExclusionFiltering,
+    dateFilterBehavior,
+    exclusionBehavior,
+    completedFilterMode,
+    isTaskDimmed
+  ]);
 
   return {
     dateFilterMode,
@@ -373,9 +520,20 @@ export function useDateFilter({
     isTaskMatchingDateFilter,
     isTaskMatchingPerson,
     isTaskMatchingCategory,
+    isTaskMatchingAttributes,
+    isTaskMatchingInclude,
+    isTaskExcluded,
+    getTaskExclusionReason,
     isTaskMatchingActiveFilter,
+    isTaskHidden,
+    isTaskDimmed,
+    hasActiveIncludeFilter,
+    isAttributeFiltering,
+    isExclusionFiltering,
     hasActiveFilter,
+    isHideActive,
     matchingTasksCount,
+    excludedTasksCount,
     summaryKpiTasks,
     ganttFilteredTasks,
     dimmedTaskIds,

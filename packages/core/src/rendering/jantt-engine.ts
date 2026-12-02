@@ -5,6 +5,8 @@ import {
   JanttData,
   JanttOptions,
   Task,
+  TaskAttributeFilter,
+  TaskExclusionConfig,
   TaskLayout,
   TaskSortColumn,
   TaskSortConfig,
@@ -24,6 +26,12 @@ import {
 } from "../auto-color";
 import { normalizeDayShadingConfig } from "../day-shading";
 import { normalizeTaskSort, sortTasks, taskSortKey, toggleTaskSort } from "../task-sort";
+import {
+  normalizeTaskAttributeFilter,
+  normalizeTaskExclusions,
+  taskAttributeFilterKey,
+  taskExclusionsKey
+} from "../task-filter";
 import {
   escapeHtml,
   clampDayWidth,
@@ -70,6 +78,10 @@ export interface JanttInstance {
   getSelectedDate: () => string | null;
   filterByCategories: (categories: string[] | null) => void;
   getSelectedCategories: () => string[];
+  setAttributeFilter: (filter: TaskAttributeFilter | null) => void;
+  getAttributeFilter: () => TaskAttributeFilter;
+  setExclusions: (exclusions: TaskExclusionConfig | null) => void;
+  getExclusions: () => TaskExclusionConfig;
   setTaskSort: (sort: TaskSortConfig | null) => void;
   getTaskSort: () => TaskSortConfig | null;
   setDayWidth: (dayWidth: number, anchorClientX?: number) => void;
@@ -196,6 +208,12 @@ export class JanttRendererEngine {
     const initialSelectedCategories: string[] = normalizeSelectedCategories(
       this.currentOptions.selectedCategories ?? this.currentOptions.viewport?.selectedCategories
     );
+    const initialAttributeFilter = normalizeTaskAttributeFilter(
+      this.currentOptions.attributeFilter ?? this.currentOptions.viewport?.attributeFilter
+    );
+    const initialExclusions = normalizeTaskExclusions(
+      this.currentOptions.exclusions ?? this.currentOptions.viewport?.exclusions
+    );
     const initialTaskSort: TaskSortConfig | null = normalizeTaskSort(
       this.currentOptions.taskSort ?? this.currentOptions.viewport?.taskSort
     );
@@ -215,6 +233,8 @@ export class JanttRendererEngine {
       filterQuery: initialFilterQuery,
       selectedDateFilter: initialSelectedDate,
       selectedCategories: initialSelectedCategories,
+      attributeFilter: initialAttributeFilter,
+      exclusions: initialExclusions,
       taskSort: initialTaskSort,
       renderedDayWidth: initialDayWidth,
       renderedStartDate: "",
@@ -804,7 +824,9 @@ export class JanttRendererEngine {
     const planCatSummary = isCategoryLens ? this.getPlanCategorySummary() : null;
     const realCatKeys = new Set(planCatSummary?.categoryOptions.map((c) => c.key) || []);
     const selectedSet = new Set(this.state.selectedCategories);
+    const excludedCatSet = new Set(this.state.exclusions.categories);
     const hasCategorySelection = isCategoryLens && selectedSet.size > 0;
+    const hasCategoryExclusion = isCategoryLens && excludedCatSet.size > 0;
     const resolveLegendCategoryKey = (entryId: string): string | null => {
       if (!isCategoryLens || !entryId.startsWith("cat:")) return null;
       const rawKey = entryId.slice(4);
@@ -824,12 +846,17 @@ export class JanttRendererEngine {
             const catKey = resolveLegendCategoryKey(entry.id);
             if (catKey) {
               const isSelected = selectedSet.has(catKey);
-              const isDimmed = hasCategorySelection && !isSelected;
-              const title = isSelected
+              const isExcluded = excludedCatSet.has(catKey);
+              const isDimmed = !isExcluded && hasCategorySelection && !isSelected;
+              const title = isSelected && isExcluded
+                ? `${entry.label} (${entry.count}) — included & excluded (Exclusions take priority)`
+                : isExcluded
+                ? `${entry.label} (${entry.count}) — excluded category`
+                : isSelected
                 ? `${entry.label} (${entry.count}) — active category filter (click to remove)`
                 : `Filter by ${entry.label} (${entry.count})`;
               return `
-          <button type="button" class="jantt-autocolor-legend-item is-clickable${isSelected ? " is-filtered" : ""}${isDimmed ? " is-filtered-out" : ""}" data-legend-idx="${idx}" data-legend-cat="${escapeHtml(catKey)}" aria-pressed="${isSelected}" title="${escapeHtml(title)}">
+          <button type="button" class="jantt-autocolor-legend-item is-clickable${isSelected ? " is-filtered" : ""}${isExcluded ? " is-excluded" : ""}${isSelected && isExcluded ? " has-conflict" : ""}${isDimmed ? " is-filtered-out" : ""}" data-legend-idx="${idx}" data-legend-cat="${escapeHtml(catKey)}" aria-pressed="${isSelected}" title="${escapeHtml(title)}">
             <span class="jantt-autocolor-legend-dot"></span>
             <span class="jantt-autocolor-legend-label">${escapeHtml(entry.label)}</span>
             <span class="jantt-autocolor-legend-count">${entry.count}</span>
@@ -846,7 +873,7 @@ export class JanttRendererEngine {
         ${hiddenCount > 0 ? `<span class="jantt-autocolor-legend-more">+${hiddenCount} more</span>` : ""}
       </div>
       <div class="jantt-autocolor-legend-actions">
-        ${hasCategorySelection ? `<button type="button" class="jantt-autocolor-legend-clear" title="Show all categories">Show all</button>` : ""}
+        ${hasCategorySelection || hasCategoryExclusion ? `<button type="button" class="jantt-autocolor-legend-clear" title="${hasCategoryExclusion && hasCategorySelection ? "Clear category filters & exclusions" : hasCategoryExclusion ? "Clear excluded categories" : "Show all categories"}">Show all</button>` : ""}
         <button type="button" class="jantt-autocolor-legend-off" title="Switch back to saved custom/category colors (preserves custom colors)">Turn off</button>
         <button type="button" class="jantt-autocolor-legend-dismiss" aria-label="Hide color key" title="Hide color key">&times;</button>
       </div>
@@ -874,6 +901,9 @@ export class JanttRendererEngine {
     legend.querySelector<HTMLButtonElement>(".jantt-autocolor-legend-clear")?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.state.selectedCategories = [];
+      if (this.state.exclusions.categories.length > 0) {
+        this.state.exclusions = normalizeTaskExclusions({ ...this.state.exclusions, categories: [] });
+      }
       this.render();
       this.broadcastViewport();
     });
@@ -1085,7 +1115,14 @@ export class JanttRendererEngine {
       this.state.filterQuery,
       this.state.selectedDateFilter,
       this.currentOptions,
-      this.state.selectedCategories
+      this.state.selectedCategories,
+      {
+        attributeFilter: this.state.attributeFilter,
+        exclusions: this.state.exclusions,
+        people: this.currentData.people,
+        teams: this.currentData.teams,
+        criticalTaskIds: masterCriticalResult.criticalTaskIds
+      }
     );
     const displayTasks = sortTasks(filteredTasks, this.state.taskSort);
 
@@ -1206,6 +1243,7 @@ export class JanttRendererEngine {
 
     const labelSignature = [this.currentData.tasks, displayTasks.length, this.state.filterQuery,
       this.state.selectedDateFilter, selectedCategoriesKey(this.state.selectedCategories),
+      taskAttributeFilterKey(this.state.attributeFilter), taskExclusionsKey(this.state.exclusions),
       taskSortKey(this.state.taskSort), this.state.labelWidth, header.totalHeight, viewport.rowHeight,
       this.state.showCritical, this.currentOptions.hideLabelColumn, this.currentOptions.readOnly,
       this.currentData.people, this.currentData.teams, this.state.timeFormat, this.currentData.categories,
@@ -1518,6 +1556,16 @@ export class JanttRendererEngine {
           } else if (newOpts.viewport?.selectedCategories !== undefined) {
             this.state.selectedCategories = normalizeSelectedCategories(newOpts.viewport.selectedCategories);
           }
+          if (newOpts.attributeFilter !== undefined) {
+            this.state.attributeFilter = normalizeTaskAttributeFilter(newOpts.attributeFilter);
+          } else if (newOpts.viewport && "attributeFilter" in newOpts.viewport && newOpts.viewport.attributeFilter !== undefined) {
+            this.state.attributeFilter = normalizeTaskAttributeFilter(newOpts.viewport.attributeFilter);
+          }
+          if (newOpts.exclusions !== undefined) {
+            this.state.exclusions = normalizeTaskExclusions(newOpts.exclusions);
+          } else if (newOpts.viewport && "exclusions" in newOpts.viewport && newOpts.viewport.exclusions !== undefined) {
+            this.state.exclusions = normalizeTaskExclusions(newOpts.viewport.exclusions);
+          }
           if (newOpts.taskSort !== undefined) {
             this.state.taskSort = normalizeTaskSort(newOpts.taskSort);
           } else if (newOpts.viewport && "taskSort" in newOpts.viewport && newOpts.viewport.taskSort !== undefined) {
@@ -1545,6 +1593,20 @@ export class JanttRendererEngine {
         this.render();
       },
       getSelectedCategories: () => [...this.state.selectedCategories],
+      setAttributeFilter: (filter: TaskAttributeFilter | null) => {
+        if (this.destroyed) return;
+        this.state.attributeFilter = normalizeTaskAttributeFilter(filter);
+        this.render();
+        this.broadcastViewport();
+      },
+      getAttributeFilter: () => normalizeTaskAttributeFilter(this.state.attributeFilter),
+      setExclusions: (exclusions: TaskExclusionConfig | null) => {
+        if (this.destroyed) return;
+        this.state.exclusions = normalizeTaskExclusions(exclusions);
+        this.render();
+        this.broadcastViewport();
+      },
+      getExclusions: () => normalizeTaskExclusions(this.state.exclusions),
       setTaskSort: (sort: TaskSortConfig | null) => {
         if (this.destroyed) return;
         this.state.taskSort = normalizeTaskSort(sort);

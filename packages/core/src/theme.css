@@ -4483,6 +4483,26 @@ body.jantt-is-col-resizing * {
   font-weight: 600;
 }
 
+.jantt-autocolor-legend-item.is-clickable.is-excluded {
+  background: rgba(244, 63, 94, 0.14);
+  border-color: rgba(244, 63, 94, 0.52);
+  color: #be123c;
+}
+
+.jantt-theme-dark .jantt-autocolor-legend-item.is-clickable.is-excluded {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: rgba(251, 113, 133, 0.65);
+  color: #fda4af;
+}
+
+.jantt-autocolor-legend-item.is-clickable.is-excluded .jantt-autocolor-legend-label {
+  text-decoration: line-through;
+}
+
+.jantt-autocolor-legend-item.is-clickable.has-conflict {
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.72);
+}
+
 .jantt-autocolor-legend-item.is-clickable.is-filtered-out {
   opacity: 0.48;
 }

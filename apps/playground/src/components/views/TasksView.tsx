@@ -18,9 +18,12 @@ import {
 } from "lucide-react";
 import {
   buildAutoColorPlanContext,
+  compileTaskFilterEvaluator,
   type AutoColorConfig,
   type JanttData,
   type Task,
+  type TaskAttributeFilter,
+  type TaskExclusionConfig,
   type Team,
   normalizeTagsList,
   normalizeSelectedCategories,
@@ -32,6 +35,7 @@ import {
   type TaskIdLookup,
   type TaskSortConfig
 } from "@jantt/core";
+import type { ExclusionBehavior } from "../../hooks/useWorksheetExclusions";
 import { STORAGE_KEYS } from "../../constants";
 import { storageService } from "../../services/storage";
 import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
@@ -59,6 +63,12 @@ interface TasksViewProps {
   setSelectedPersonFilter: (filter: string) => void;
   selectedCategoryFilter?: string | readonly string[];
   setSelectedCategoryFilter?: (filter: string) => void;
+  attributeFilter?: TaskAttributeFilter | null;
+  exclusions?: TaskExclusionConfig | null;
+  exclusionBehavior?: ExclusionBehavior;
+  criticalTaskIds?: ReadonlySet<string> | null;
+  onClearAttributes?: () => void;
+  onClearExclusions?: () => void;
   teams: Team[];
   effectivePeople: EffectivePerson[];
   handleAddNewTask: () => void;
@@ -108,6 +118,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
   setSelectedPersonFilter,
   selectedCategoryFilter = "all",
   setSelectedCategoryFilter,
+  attributeFilter = null,
+  exclusions = null,
+  exclusionBehavior = "hide",
+  criticalTaskIds = null,
+  onClearAttributes,
+  onClearExclusions,
   teams,
   effectivePeople,
   handleAddNewTask,
@@ -119,7 +135,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   isViewer = false,
   onPromptFork
 }) => {
-  const page = usePhoneListPage(JSON.stringify([tasksViewMode, tasksSearchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, completedFilterMode, taskSort]), isMobile);
+  const page = usePhoneListPage(JSON.stringify([tasksViewMode, tasksSearchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, attributeFilter, exclusions, exclusionBehavior, completedFilterMode, taskSort]), isMobile);
   const [selecting, setSelecting] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [selection, setSelection] = React.useState<TaskSelection | null>(null);
@@ -143,15 +159,31 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const activeTasks = (parsedData.tasks || []).filter((t) => !t._deleted);
   const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
 
+  const filterEvaluator = React.useMemo(
+    () =>
+      compileTaskFilterEvaluator({
+        includeAttributes: attributeFilter,
+        exclusions,
+        people: effectivePeople,
+        teams,
+        criticalTaskIds
+      }),
+    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds]
+  );
+
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
   const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
+  const isAttributeFiltering = filterEvaluator.hasIncludeAttributes;
+  const isExclusionFiltering = filterEvaluator.hasExclusions;
   const hasActiveConstraint =
     dateFilterMode !== "all" ||
     completedFilterMode === "filter" ||
     isPersonFiltering ||
     isCategoryFiltering ||
+    isAttributeFiltering ||
+    isExclusionFiltering ||
     tasksSearchQuery.trim() !== "";
 
   const normalizedSearchQuery = tasksSearchQuery.trim().toLowerCase();
@@ -166,9 +198,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   const matchingFilteredTasks = activeTasks.filter((t) => {
     if (completedFilterMode === "filter" && isTaskDone(t)) return false;
+    if (filterEvaluator.isExcluded(t)) return false;
     if (dateFilterMode !== "all" && !isTaskMatchingDateFilter(t)) return false;
     if (isPersonFiltering && !isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams)) return false;
     if (isCategoryFiltering && !isTaskMatchingCategoryFilter(t, selectedCategoryFilter)) return false;
+    if (isAttributeFiltering && !filterEvaluator.matchesIncludeAttributes(t)) return false;
     return matchesSearch(t);
   });
 
@@ -176,6 +210,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
     dateFilterMode !== "all" && dateFilterBehavior === "hide"
       ? activeTasks.filter(isTaskMatchingDateFilter)
       : activeTasks;
+
+  if (isExclusionFiltering && exclusionBehavior === "hide") {
+    tasksToDisplay = tasksToDisplay.filter((t) => !filterEvaluator.isExcluded(t));
+  }
 
   if (isPersonFiltering && dateFilterBehavior === "hide") {
     tasksToDisplay = tasksToDisplay.filter((t) =>
@@ -187,6 +225,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
     tasksToDisplay = tasksToDisplay.filter((t) =>
       isTaskMatchingCategoryFilter(t, selectedCategoryFilter)
     );
+  }
+
+  if (isAttributeFiltering && dateFilterBehavior === "hide") {
+    tasksToDisplay = tasksToDisplay.filter((t) => filterEvaluator.matchesIncludeAttributes(t));
   }
 
   if (completedFilterMode === "filter") {
@@ -242,6 +284,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setCompletedFilterMode?.("show");
     if (isPersonFiltering) setSelectedPersonFilter("all");
     if (isCategoryFiltering) setSelectedCategoryFilter?.("all");
+    onClearAttributes?.();
+    onClearExclusions?.();
     setTasksSearchQuery("");
   };
 
@@ -273,17 +317,27 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <h3>No matching tasks</h3>
         <p>
           None of the {activeTasks.length} task{activeTasks.length === 1 ? "" : "s"} match the active filters and search.
-          {hasActiveConstraint && (
+        </p>
+        {hasActiveConstraint && (
+          <div className="chart-empty-filter-actions">
+            {isExclusionFiltering && onClearExclusions && (
+              <button
+                type="button"
+                className="date-filter-reset-btn"
+                onClick={onClearExclusions}
+              >
+                Clear Exclusions
+              </button>
+            )}
             <button
               type="button"
-              className="date-filter-reset-btn"
-              style={{ marginTop: "12px", display: "inline-flex" }}
+              className={`date-filter-reset-btn ${isExclusionFiltering && onClearExclusions ? "is-secondary" : ""}`}
               onClick={resetAllConstraints}
             >
               Show All Tasks
             </button>
-          )}
-        </p>
+          </div>
+        )}
       </div>
     );
   };
@@ -408,22 +462,31 @@ export const TasksView: React.FC<TasksViewProps> = ({
           const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
           const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
           const isDateMatch = isTaskMatchingDateFilter(t);
+          const isAttrMatch = filterEvaluator.matchesIncludeAttributes(t);
+          const exclusionMatch = filterEvaluator.getExclusionMatch(t);
+          const isExclusionDimmed = exclusionBehavior === "dim" && exclusionMatch !== null;
           const isFilterDimmed =
-            dateFilterBehavior === "dim" &&
-            ((dateFilterMode !== "all" && !isDateMatch) ||
-              (isPersonFiltering && !isPersonMatch) ||
-              (isCategoryFiltering && !isCategoryMatch));
+            isExclusionDimmed ||
+            (dateFilterBehavior === "dim" &&
+              ((dateFilterMode !== "all" && !isDateMatch) ||
+                (isPersonFiltering && !isPersonMatch) ||
+                (isCategoryFiltering && !isCategoryMatch) ||
+                (isAttributeFiltering && !isAttrMatch)));
           const isCompletedDimmed = completedFilterMode === "dim" && isCompleted;
           return {
             isCompleted,
             isDimmed: isFilterDimmed || isCompletedDimmed,
-            dimReason: isCompletedDimmed
-              ? "Completed"
-              : isCategoryFiltering && !isCategoryMatch
-                ? "Other Category"
-                : isPersonFiltering && !isPersonMatch
-                  ? "Other Assignee"
-                  : "Outside Date"
+            dimReason: isExclusionDimmed && exclusionMatch
+              ? exclusionMatch.label
+              : isCompletedDimmed
+                ? "Completed"
+                : isCategoryFiltering && !isCategoryMatch
+                  ? "Other Category"
+                  : isPersonFiltering && !isPersonMatch
+                    ? "Other Assignee"
+                    : isAttributeFiltering && !isAttrMatch
+                      ? "Other Attribute"
+                      : "Outside Date"
           };
         };
 

@@ -12,10 +12,13 @@ interface AutoColorLegendBarProps {
   onDismiss: () => void;
   onTurnOff: () => void;
   selectedCategories?: readonly string[];
+  excludedCategories?: readonly string[];
   availableCategoryKeys?: readonly string[];
   uncategorizedCount?: number;
   onToggleCategory?: (categoryKey: string) => void;
+  onToggleExcludedCategory?: (categoryKey: string) => void;
   onClearCategories?: () => void;
+  onClearExcludedCategories?: () => void;
 }
 
 /**
@@ -28,10 +31,13 @@ export const AutoColorLegendBar: React.FC<AutoColorLegendBarProps> = ({
   onDismiss,
   onTurnOff,
   selectedCategories = [],
+  excludedCategories = [],
   availableCategoryKeys,
   uncategorizedCount = 0,
   onToggleCategory,
-  onClearCategories
+  onToggleExcludedCategory,
+  onClearCategories,
+  onClearExcludedCategories
 }) => {
   if (!context.active || dismissed || context.legend.length === 0) return null;
 
@@ -41,7 +47,9 @@ export const AutoColorLegendBar: React.FC<AutoColorLegendBarProps> = ({
   const isCategoryLens = context.config.strategy === "category" && Boolean(onToggleCategory);
   const knownCategoryKeys = availableCategoryKeys ? new Set(availableCategoryKeys) : null;
   const selectedSet = new Set(selectedCategories);
+  const excludedSet = new Set(excludedCategories);
   const hasCategorySelection = isCategoryLens && selectedSet.size > 0;
+  const hasExcludedCategories = isCategoryLens && excludedSet.size > 0;
   const resolveCategoryKey = (entryId: string): string | null => {
     if (!isCategoryLens || !entryId.startsWith("cat:")) return null;
     const rawKey = entryId.slice(4);
@@ -73,16 +81,32 @@ export const AutoColorLegendBar: React.FC<AutoColorLegendBarProps> = ({
           const catKey = resolveCategoryKey(entry.id);
           if (catKey && onToggleCategory) {
             const isSelected = selectedSet.has(catKey);
-            const isDimmed = hasCategorySelection && !isSelected;
+            const isExcluded = excludedSet.has(catKey);
+            const isDimmed = !isExcluded && hasCategorySelection && !isSelected;
             return (
               <button
                 key={entry.id}
                 type="button"
-                className={`jantt-autocolor-legend-item is-clickable${isSelected ? " is-filtered" : ""}${isDimmed ? " is-filtered-out" : ""}`}
-                aria-pressed={isSelected}
-                onClick={() => onToggleCategory(catKey)}
+                className={`jantt-autocolor-legend-item is-clickable${isSelected ? " is-filtered" : ""}${isExcluded ? " is-excluded" : ""}${isDimmed ? " is-filtered-out" : ""}`}
+                aria-pressed={isSelected || isExcluded}
+                aria-label={
+                  isExcluded
+                    ? `Stop excluding ${entry.label}`
+                    : isSelected
+                    ? `Remove ${entry.label} filter`
+                    : `Filter by ${entry.label}`
+                }
+                onClick={() => {
+                  if (isExcluded && onToggleExcludedCategory) {
+                    onToggleExcludedCategory(catKey);
+                  } else {
+                    onToggleCategory(catKey);
+                  }
+                }}
                 title={
-                  isSelected
+                  isExcluded
+                    ? `${entry.label} (${entry.count}) — excluded (click to stop excluding)`
+                    : isSelected
                     ? `${entry.label} (${entry.count}) — active category filter (click to remove)`
                     : `Filter by ${entry.label} (${entry.count})`
                 }
@@ -116,6 +140,16 @@ export const AutoColorLegendBar: React.FC<AutoColorLegendBarProps> = ({
             title="Show all categories"
           >
             Show all
+          </button>
+        )}
+        {hasExcludedCategories && onClearExcludedCategories && (
+          <button
+            type="button"
+            className="jantt-autocolor-legend-clear"
+            onClick={onClearExcludedCategories}
+            title="Restore excluded categories"
+          >
+            Clear excluded
           </button>
         )}
         <button

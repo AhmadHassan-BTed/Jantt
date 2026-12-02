@@ -375,5 +375,51 @@ describe("TasksView", () => {
     );
     expect(container.textContent).toContain("Style Card");
     expect(container.textContent).not.toContain("Build API");
+
+    // KanbanView: Exclusions Dim shows .kanban-card-dimmed + "Excluded: Category"
+    act(() =>
+      root.render(
+        kanban({
+          parsedData: multiCatData,
+          exclusions: { categories: ["eng"] },
+          exclusionBehavior: "dim"
+        })
+      )
+    );
+    const dimmedCards = container.querySelectorAll(".kanban-card.kanban-card-dimmed");
+    expect(dimmedCards).toHaveLength(1);
+    expect(dimmedCards[0].textContent).toContain("Build API");
+    expect(dimmedCards[0].textContent).toContain("Excluded: Category");
+
+    // KanbanView: all tasks excluded in Hide mode -> renders recovery empty overlay with Clear Exclusions
+    const clearExcl = vi.fn();
+    act(() =>
+      root.render(
+        kanban({
+          parsedData: multiCatData,
+          exclusions: { categories: ["eng", "des"] },
+          exclusionBehavior: "hide",
+          onClearExclusions: clearExcl
+        })
+      )
+    );
+    expect(container.textContent).toContain("No matching board cards");
+    const clearExclBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Clear Exclusions")!;
+    act(() => clearExclBtn.click());
+    expect(clearExcl).toHaveBeenCalledTimes(1);
+
+    // TasksView: Exclusions Dim & Clear Exclusions recovery
+    act(() =>
+      root.render(
+        tasksView({
+          parsedData: multiCatData,
+          exclusions: { categories: ["des"] },
+          exclusionBehavior: "dim"
+        })
+      )
+    );
+    const exclRows = container.querySelectorAll(".tasks-todo-row.is-dimmed");
+    expect(exclRows).toHaveLength(1);
+    expect(exclRows[0].textContent).toContain("Excluded: Category");
   });
 });

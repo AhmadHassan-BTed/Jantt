@@ -77,6 +77,7 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
   const [rowHeightMode, setRowHeightMode] = useState<RowHeightMode>(options.initialRowHeightMode);
   const [rowHeight, setRowHeight] = useState<number>(options.initialRowHeight);
   const [showCriticalPath, setShowCriticalPath] = useState(options.initialCritical);
+  const [hideNonCriticalTasks, setHideNonCriticalTasks] = useState(false);
   const [showBaselines, setShowBaselines] = useState(options.initialBaselines);
   const [autoCascade, setAutoCascade] = useState<boolean>(options.initialAutoCascade);
   const [dayShading, setDayShadingState] = useState<NormalizedDayShadingConfig>(() =>
@@ -203,6 +204,8 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
       setRowHeight,
       showCriticalPath,
       setShowCriticalPath,
+      hideNonCriticalTasks,
+      setHideNonCriticalTasks,
       showBaselines,
       setShowBaselines,
       autoCascade,
@@ -228,6 +231,7 @@ export function useGanttViewport(options: UseGanttViewportOptions) {
       rowHeightMode,
       rowHeight,
       showCriticalPath,
+      hideNonCriticalTasks,
       showBaselines,
       autoCascade,
       dayShading,

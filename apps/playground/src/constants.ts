@@ -54,6 +54,7 @@ export const STORAGE_KEYS = {
   PERSON_FILTER: "jantt_person_filter",
   DATE_FILTER_MODE: "jantt_date_filter_mode",
   COMPLETED_FILTER_MODE: "jantt_completed_filter_mode",
+  EXCLUSION_BEHAVIOR: "jantt_exclusion_behavior",
   AUTOSAVE_INTERVAL: "jantt_autosave_interval",
   AUTO_CASCADE: "jantt_saved_auto_cascade",
   ROOM_SECRET_KEYS: "jantt_room_secret_keys",
@@ -79,7 +80,9 @@ export const PROJECT_SCOPED_KEY_PREFIXES = {
   SNAPSHOTS: "jantt_snapshots_",
   ACTIVE_NOTE: "jantt_active_note_id_",
   AUTO_COLOR: "jantt_auto_color_",
-  CATEGORY_FILTER: "jantt_category_filter_"
+  CATEGORY_FILTER: "jantt_category_filter_",
+  ATTRIBUTE_FILTER: "jantt_attribute_filter_",
+  EXCLUSIONS: "jantt_exclusions_"
 } as const;
 
 export const AUTOSAVE_OPTIONS: { id: AutoSaveInterval; label: string; desc: string; recommended?: boolean }[] = [

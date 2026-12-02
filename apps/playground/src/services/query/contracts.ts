@@ -1,4 +1,4 @@
-import type { Task, Team } from "@jantt/core";
+import type { Task, TaskAttributeFilter, TaskExclusionConfig, Team } from "@jantt/core";
 import type { DateFilterMode, CompletedFilterMode, EffectivePerson } from "../../types";
 
 export interface TaskQueryContext {
@@ -8,6 +8,9 @@ export interface TaskQueryContext {
   dateFilterRangeEnd?: string;
   selectedPersonFilter: string;
   selectedCategoryFilter?: string | readonly string[];
+  attributeFilter?: TaskAttributeFilter | null;
+  exclusions?: TaskExclusionConfig | null;
+  criticalTaskIds?: ReadonlySet<string> | null;
   effectivePeople?: EffectivePerson[];
   teams?: Team[];
   completedFilterMode: CompletedFilterMode;

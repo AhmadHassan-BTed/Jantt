@@ -19,9 +19,12 @@ import {
 } from "lucide-react";
 import {
   buildAutoColorPlanContext,
+  compileTaskFilterEvaluator,
   type AutoColorConfig,
   type JanttData,
   type Task,
+  type TaskAttributeFilter,
+  type TaskExclusionConfig,
   type Team,
   WORKFLOW_STATUS_OPTIONS,
   normalizeTagsList,
@@ -36,6 +39,7 @@ import {
   formatTimeOfDay,
   getTimePart
 } from "@jantt/core";
+import type { ExclusionBehavior } from "../../hooks/useWorksheetExclusions";
 import type {
   KanbanSortRule,
   KanbanSortField,
@@ -178,6 +182,13 @@ interface KanbanViewProps {
   teams: Team[];
   selectedPersonFilter?: string;
   selectedCategoryFilter?: string | readonly string[];
+  attributeFilter?: TaskAttributeFilter | null;
+  exclusions?: TaskExclusionConfig | null;
+  exclusionBehavior?: ExclusionBehavior;
+  criticalTaskIds?: ReadonlySet<string> | null;
+  onClearAttributes?: () => void;
+  onClearExclusions?: () => void;
+  onResetAllFilters?: () => void;
   openTaskDetailSidebar: (task: Task) => void;
   selectedMobileTaskId?: string | null;
   timeFormat?: "12h" | "24h";
@@ -219,6 +230,13 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   teams,
   selectedPersonFilter = "all",
   selectedCategoryFilter = "all",
+  attributeFilter = null,
+  exclusions = null,
+  exclusionBehavior = "hide",
+  criticalTaskIds = null,
+  onClearAttributes,
+  onClearExclusions,
+  onResetAllFilters,
   openTaskDetailSidebar,
   selectedMobileTaskId = null,
   timeFormat = "12h",
@@ -228,11 +246,27 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   onPromptFork
 }) => {
   const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
+  const filterEvaluator = React.useMemo(
+    () =>
+      compileTaskFilterEvaluator({
+        includeAttributes: attributeFilter,
+        exclusions,
+        people: effectivePeople,
+        teams,
+        criticalTaskIds
+      }),
+    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds]
+  );
+
   const isPersonFiltering =
     selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = selectedPersonFilter === "sort:assignee";
   const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
-  const hasActiveFilter = dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering;
+  const isAttributeFiltering = filterEvaluator.hasIncludeAttributes;
+  const isExclusionFiltering = filterEvaluator.hasExclusions;
+  const hasActiveIncludeFilter =
+    dateFilterMode !== "all" || isPersonFiltering || isCategoryFiltering || isAttributeFiltering;
+  const hasActiveFilter = hasActiveIncludeFilter || isExclusionFiltering;
 
   const isTaskMatchingPerson = (t: Task) =>
     isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
@@ -240,8 +274,14 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   const isTaskMatchingCategory = (t: Task) =>
     isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
 
+  const isTaskMatchingInclude = (t: Task) =>
+    isTaskMatchingDateFilter(t) &&
+    isTaskMatchingPerson(t) &&
+    isTaskMatchingCategory(t) &&
+    filterEvaluator.matchesIncludeAttributes(t);
+
   const isTaskActiveMatch = (t: Task) =>
-    isTaskMatchingDateFilter(t) && isTaskMatchingPerson(t) && isTaskMatchingCategory(t);
+    isTaskMatchingInclude(t) && !filterEvaluator.isExcluded(t);
 
   const [mobileActiveCol, setMobileActiveCol] = React.useState<string>(() => {
     const saved = storageService.getItem<{ mobileActiveCol?: string }>(STORAGE_KEYS.KANBAN_VIEW_STATE);
@@ -307,7 +347,8 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   };
   const isVisible = (task: Task) => {
     if (completedFilterMode === "filter" && isTaskDone(task)) return false;
-    if (hasActiveFilter && dateFilterBehavior === "hide" && !isTaskActiveMatch(task)) return false;
+    if (isExclusionFiltering && exclusionBehavior === "hide" && filterEvaluator.isExcluded(task)) return false;
+    if (hasActiveIncludeFilter && dateFilterBehavior === "hide" && !isTaskMatchingInclude(task)) return false;
     return !normalizedQuery || boardSearch.matches(task, searchContext) ||
       (Array.isArray(task.tags) && task.tags.some(tag => typeof tag === "string" && tag.toLowerCase().includes(normalizedQuery)));
   };
@@ -319,12 +360,16 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   const columns = KANBAN_COLUMNS.map((col) => {
     const colTasks = sortColumn(tasksByColumn.get(col.id) || []);
     const visibleTasks = colTasks.filter(isVisible);
-    const matchingCount = colTasks.filter((t) => {
+    const nonExcludedTasks =
+      isExclusionFiltering && exclusionBehavior === "hide"
+        ? colTasks.filter((t) => !filterEvaluator.isExcluded(t))
+        : colTasks;
+    const matchingCount = nonExcludedTasks.filter((t) => {
       if (completedFilterMode === "filter" && isTaskDone(t)) return false;
       return isTaskActiveMatch(t);
     }).length;
     const displayTotal =
-      completedFilterMode === "filter" ? colTasks.filter((t) => !isTaskDone(t)).length : colTasks.length;
+      completedFilterMode === "filter" ? nonExcludedTasks.filter((t) => !isTaskDone(t)).length : nonExcludedTasks.length;
     // Existing sort rules determine where a moved card lands. Show that exact slot while dragging.
     let insertion = -1;
     if (dropColumn === col.id && dragTaskId) {
@@ -337,14 +382,20 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
         insertion = preview.findIndex(task => task.id === dragged.id);
       }
     }
-    return { col, visibleTasks, matchingCount, displayTotal, insertion, count: colTasks.length };
+    return { col, visibleTasks, matchingCount, displayTotal, insertion, count: nonExcludedTasks.length };
   });
+
+  const liveTasksCount = React.useMemo(
+    () => (parsedData.tasks || []).filter((t) => !t._deleted).length,
+    [parsedData.tasks]
+  );
+  const allBoardTasksHidden = liveTasksCount > 0 && columns.every((c) => c.visibleTasks.length === 0);
 
   const selectedColumn = columns.find(({ col }) => col.id === mobileActiveCol);
   const visibleColumnId = searchQuery.trim() && !selectedColumn?.visibleTasks.length
     ? columns.find(column => column.visibleTasks.length)?.col.id || mobileActiveCol
     : mobileActiveCol;
-  const page = usePhoneListPage(JSON.stringify([visibleColumnId, searchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, completedFilterMode]), isMobile && !isFoldable);
+  const page = usePhoneListPage(JSON.stringify([visibleColumnId, searchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, attributeFilter, exclusions, exclusionBehavior, completedFilterMode]), isMobile && !isFoldable);
   const placeholder = <div className="board-drop-slot" aria-hidden="true" />;
   return (
     <div className={`kanban-outer-wrap ${isMobile ? "phone-board" : ""}`}>
@@ -436,7 +487,36 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
         )}
       </div>}
 
-      {/* Kanban Columns */}
+      {/* Kanban Empty Filter Overlay OR Columns */}
+      {allBoardTasksHidden && (hasActiveFilter || normalizedQuery) ? (
+        <div className="chart-empty-filter-overlay" role="status" aria-live="polite">
+          <div className="today-empty-state">
+            <h3>No matching board cards</h3>
+            <p>
+              None of the {liveTasksCount} task{liveTasksCount === 1 ? "" : "s"} match the active filters, exclusions, or search.
+            </p>
+            <div className="chart-empty-filter-actions">
+              {isExclusionFiltering && onClearExclusions && (
+                <button type="button" className="date-filter-reset-btn" onClick={onClearExclusions}>
+                  Clear Exclusions
+                </button>
+              )}
+              {(onResetAllFilters || onClearAttributes) && (
+                <button
+                  type="button"
+                  className={`date-filter-reset-btn ${isExclusionFiltering && onClearExclusions ? "is-secondary" : ""}`}
+                  onClick={() => {
+                    if (onResetAllFilters) onResetAllFilters();
+                    else onClearAttributes?.();
+                  }}
+                >
+                  {onResetAllFilters ? "Show All Tasks" : "Clear Attribute Filters"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className={isFoldable ? "board-split-layout" : "board-column-layout"}>
       {isFoldable && <aside className="board-master-list" aria-label="Board task list">
         {columns.flatMap(({ col, visibleTasks }) => visibleTasks.map(task =>
@@ -504,10 +584,15 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                 const isPersonMatch = isTaskMatchingPerson(t);
                 const isCategoryMatch = isTaskMatchingCategory(t);
                 const isDateMatch = isTaskMatchingDateFilter(t);
+                const isAttrMatch = filterEvaluator.matchesIncludeAttributes(t);
+                const exclusionMatch = filterEvaluator.getExclusionMatch(t);
+                const isExclusionDimmed = exclusionBehavior === "dim" && exclusionMatch !== null;
                 const isFilterDimmed =
-                  hasActiveFilter && dateFilterBehavior === "dim" && (!isPersonMatch || !isCategoryMatch || !isDateMatch);
+                  hasActiveIncludeFilter &&
+                  dateFilterBehavior === "dim" &&
+                  (!isPersonMatch || !isCategoryMatch || !isDateMatch || !isAttrMatch);
                 const isCompletedDimmed = completedFilterMode === "dim" && isCompleted;
-                const isDimmed = isFilterDimmed || isCompletedDimmed;
+                const isDimmed = isExclusionDimmed || isFilterDimmed || isCompletedDimmed;
                 const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);
                 const title = t.label || t.name || t.id;
                 const teamColor = sanitizeCssColor(assigneeInfo.team?.color, "var(--jantt-accent)");
@@ -543,6 +628,9 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                       <div className="kanban-mobile-row-top">
                         {t.wbs && <span className="kanban-wbs-badge">{t.wbs}</span>}
                         {editableTitle}
+                        {isExclusionDimmed && exclusionMatch && (
+                          <span className="task-dimmed-tag" title={exclusionMatch.label}>Excluded</span>
+                        )}
                         {t.priority && <span className={`kanban-prio-badge is-${t.priority}`}>{t.priority}</span>}
                       </div>
                       <div className="kanban-mobile-row-bottom">
@@ -559,7 +647,17 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                       <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
                         {isDimmed && (
                           <span className="task-dimmed-tag" title="Task is dimmed by the active filters">
-                            {isCompletedDimmed ? "Completed" : !isPersonMatch ? "Other Assignee" : "Outside Date"}
+                            {isExclusionDimmed && exclusionMatch
+                              ? exclusionMatch.label
+                              : isCompletedDimmed
+                                ? "Completed"
+                                : !isCategoryMatch
+                                  ? "Other Category"
+                                  : !isPersonMatch
+                                    ? "Other Assignee"
+                                    : !isAttrMatch
+                                      ? "Other Attribute"
+                                      : "Outside Date"}
                           </span>
                         )}
                         {t.priority && (
@@ -661,6 +759,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
         ))}
       </div>
       </div>
+      )}
       {limitColumn && !isViewer && <Modal onClose={() => setLimitColumn(null)} maxWidth={360}>
         <ModalHeader title="Work in progress limit" />
         <form className="task-action-form" onSubmit={event => {

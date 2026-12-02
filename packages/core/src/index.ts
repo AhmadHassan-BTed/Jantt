@@ -20,6 +20,7 @@ export * from "./field-options";
 export * from "./auto-color";
 export * from "./day-shading";
 export * from "./task-sort";
+export * from "./task-filter";
 export * from "./types";
 export * from "./date-math";
 export * from "./validator";

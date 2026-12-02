@@ -967,6 +967,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             {criticalTaskIds.has(hoveredTask.task.id) && (
               <div style={{ color: "#F87171", marginTop: "2px" }}>On the critical path</div>
             )}
+            {dimmedTaskIds?.has(hoveredTask.task.id) && (
+              <div style={{ color: "#F59E0B", marginTop: "2px" }}>Dimmed by active filter / exclusion</div>
+            )}
             {hoveredTask.task.category && (
               <div style={{ color: "#38BDF8", marginTop: "2px" }}>
                 Category: {hoveredTask.task.category}

@@ -1,8 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+type AxePage = ConstructorParameters<typeof AxeBuilder>[0]["page"];
+
 async function checkAccessibility(page: Page, selectors: string[]) {
-  let builder = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]);
+  // @playwright/test and @axe-core/playwright can resolve separate playwright-core copies with incompatible ElementHandle d.ts types.
+  let builder = new AxeBuilder({ page: page as unknown as AxePage }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]);
   for (const selector of selectors) {
     builder = builder.include(selector);
   }
@@ -186,15 +189,21 @@ test("desktop multi-select Category filter across views, dimming baselines, Auto
   }
   await page.getByRole("button", { name: "Close settings" }).click();
 
-  // 1. Open quick Category popover and verify width, styled close button, and live task count
-  const categoryBtn = page.getByRole("button", { name: "Filter by category" });
-  await categoryBtn.click();
-  const catDialog = page.getByRole("dialog", { name: "Category Filter" });
+  // 1. Open Filters -> 1-click "+ Category" auto-opens searchable Category popup -> search, multi-select, verify pills & Dim/Hide mode
+  await page.getByRole("button", { name: /^Filters/i }).click();
+  const filterDialog = page.getByRole("dialog", { name: "Filter Settings" });
+  await expect(filterDialog).toBeVisible();
+
+  await filterDialog.getByRole("button", { name: "Add category filter" }).click();
+  const categoryBtn = filterDialog.getByRole("button", { name: "Filter by category" });
+  const catDialog = page.getByRole("dialog", { name: "Filter by category menu" });
   await expect(catDialog).toBeVisible();
-  const dialogWidth = await catDialog.evaluate((el) => Math.round(el.getBoundingClientRect().width));
-  expect(dialogWidth).toBeLessThanOrEqual(290);
-  expect(dialogWidth).toBeGreaterThanOrEqual(270);
-  await expect(catDialog.locator(".toolbar-popover-close")).toBeVisible();
+
+  // Search works strictly over existing categories (never creates a new category)
+  const searchBox = catDialog.getByRole("textbox", { name: "Search categories" });
+  await searchBox.fill("not-a-category-xyz");
+  await expect(catDialog.locator(".toolbar-picker-empty")).toContainText("No matching categories");
+  await searchBox.fill("");
 
   // Select first two categories (multi-select)
   const catRows = catDialog.locator(".toolbar-category-row");
@@ -205,6 +214,7 @@ test("desktop multi-select Category filter across views, dimming baselines, Auto
 
   await firstCatRow.click();
   await expect(firstCatRow).toHaveAttribute("aria-pressed", "true");
+  await expect(filterDialog.locator('[aria-label="Selected categories"]')).toContainText(firstCatName);
   await expect(page.locator(".toolbar-filter-chip", { hasText: `Category: ${firstCatName}` })).toBeVisible();
 
   // Verify non-matching rows AND baseline bars are dimmed in Dim mode
@@ -217,23 +227,28 @@ test("desktop multi-select Category filter across views, dimming baselines, Auto
     expect(dimmedBaselines).toBeGreaterThan(0);
   }
 
-  // Select second category -> multi-select expands active set & shows badge "2"
+  // Select second category -> multi-select expands active set & shows badge "2" + wrapping pill
   await secondCatRow.click();
   await expect(secondCatRow).toHaveAttribute("aria-pressed", "true");
   await expect(categoryBtn.locator(".toolbar-badge-count")).toHaveText("2");
+  await expect(filterDialog.locator('[aria-label="Selected categories"]')).toContainText(secondCatName);
   const dimmedCount2 = await page.locator(".jantt-label-row.jantt-task-dimmed").count();
   expect(dimmedCount2).toBeLessThan(dimmedCount1);
 
-  // Check WCAG 2.1 AA on the Category popover while open in Swiss Noir
-  await checkAccessibility(page, [".toolbar-category-popover"]);
+  // Check WCAG 2.1 AA on Filters & nested Category popup while open in Swiss Noir
+  await checkAccessibility(page, ['[aria-label="Filter Settings"]', ".toolbar-picker-popup"]);
 
-  // Switch to Hide mode inside Category popover -> row count strictly drops to matching tasks
-  await catDialog.getByRole("button", { name: "Hide", exact: true }).click();
+  // Escape closes ONLY nested Category popup while keeping Filter Settings open
+  await page.keyboard.press("Escape");
+  await expect(catDialog).toHaveCount(0);
+  await expect(filterDialog).toBeVisible();
+
+  // Switch to Hide mode inside Filter Settings -> row count strictly drops to matching tasks
+  await filterDialog.locator('[aria-label="Non-matching tasks display mode"] button', { hasText: /^Hide$/ }).click();
   const hiddenModeRows = await page.locator(".jantt-label-row[data-row-id]").count();
   expect(hiddenModeRows).toBe(totalRows - dimmedCount2);
-  // Verify Category popover itself has zero WCAG 2.1 AA violations in Swiss Noir dark theme
-  await checkAccessibility(page, [".toolbar-category-popover"]);
-  await catDialog.locator(".toolbar-popover-close").click();
+  await checkAccessibility(page, ['[aria-label="Filter Settings"]']);
+  await filterDialog.getByRole("button", { name: "Close filters" }).click();
 
   // 2. Verify Tasks view subtitle reflects filtered count and respects active column sort
   await page.locator('button.jantt-header-sort-btn[data-sort-col="days"]').click();

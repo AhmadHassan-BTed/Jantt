@@ -352,4 +352,42 @@ describe("<jantt-timeline> Custom Element", () => {
       vi.resetModules();
     }
   });
+
+  it("forwards selectedCategories, attributeFilter, exclusions, and taskSort properties into the engine", () => {
+    const plan: JanttData = {
+      categories: {
+        core: { label: "Core", color: "#0EA5E9" },
+        ops: { label: "Ops", color: "#10B981" }
+      },
+      tasks: [
+        { id: "t1", wbs: "1.0", label: "Build", category: "core", status: "in-progress", start: "2026-11-01", end: "2026-11-03" },
+        { id: "t2", wbs: "2.0", label: "Ship", category: "ops", status: "not-started", start: "2026-11-01", end: "2026-11-06" },
+        { id: "t3", wbs: "3.0", label: "Audit", category: "ops", status: "in-progress", start: "2026-11-01", end: "2026-11-04" }
+      ]
+    };
+
+    const el = create();
+    document.body.appendChild(el);
+    el.data = plan;
+    el.attributeFilter = { statuses: ["in-progress"] };
+    el.exclusions = { categories: ["ops"] };
+    el.taskSort = { column: "days", direction: "asc" };
+
+    const rowIds = () =>
+      Array.from(el.querySelectorAll<HTMLElement>(".jantt-label-row[data-row-id]")).map((n) => n.dataset.rowId!);
+    expect(rowIds()).toEqual(["t1"]);
+
+    el.exclusions = null;
+    expect(rowIds()).toEqual(["t1", "t3"]);
+
+    el.selectedCategories = ["ops"];
+    expect(rowIds()).toEqual(["t3"]);
+
+    el.selectedCategories = [];
+    el.attributeFilter = null;
+    expect(rowIds()).toEqual(["t1", "t3", "t2"]);
+
+    el.taskSort = null;
+    expect(rowIds()).toEqual(["t1", "t2", "t3"]);
+  });
 });

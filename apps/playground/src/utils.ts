@@ -9,11 +9,16 @@ import {
   type RowHeightMode,
   type DayShadingConfig,
   type NormalizedDayShadingConfig,
+  type TaskExclusionConfig,
   type TaskSortConfig,
   normalizeDayShadingConfig,
   normalizeTaskSort,
   isTaskMatchingCategories,
+  isTaskMatchingAssignees,
+  getDatePart,
+  resolvePersonById,
   UNCATEGORIZED_CATEGORY_KEY,
+  UNASSIGNED_PERSON_KEY,
   validate,
   themeManager,
   getTodayISODate,
@@ -1074,26 +1079,23 @@ export function isTaskMatchingCategoryFilter(
 
 export function isTaskMatchingPersonFilter(
   task: Task,
-  selectedPersonFilter: string,
+  selectedPersonFilter: string | readonly string[],
   effectivePeople: EffectivePerson[],
   teams: Team[]
 ): boolean {
-  if (!selectedPersonFilter || selectedPersonFilter === "all" || selectedPersonFilter.startsWith("sort:")) {
-    return true;
+  if (!selectedPersonFilter) return true;
+  if (typeof selectedPersonFilter === "string") {
+    if (selectedPersonFilter === "all" || selectedPersonFilter.startsWith("sort:")) {
+      return true;
+    }
+    if (selectedPersonFilter === UNASSIGNED_PERSON_KEY) {
+      return isTaskMatchingAssignees(task, [UNASSIGNED_PERSON_KEY], effectivePeople, teams);
+    }
+    return isTaskMatchingAssignees(task, [selectedPersonFilter], effectivePeople, teams);
   }
-  if (selectedPersonFilter.startsWith("team:")) {
-    const targetTeamId = selectedPersonFilter.replace("team:", "");
-    const assigneeInfo = resolveTaskAssignee(task, effectivePeople, teams);
-    return assigneeInfo.team?.id === targetTeamId || task.teamId === targetTeamId;
-  }
-  const targetPerson = effectivePeople.find((p) => p.id === selectedPersonFilter);
-  const assigneeInfo = resolveTaskAssignee(task, effectivePeople, teams);
-  return (
-    task.assignee === selectedPersonFilter ||
-    (targetPerson && task.assignee === targetPerson.name) ||
-    assigneeInfo.person?.id === selectedPersonFilter ||
-    assigneeInfo.person?.name === selectedPersonFilter
-  );
+  const active = selectedPersonFilter.filter((v) => v && v !== "all" && !v.startsWith("sort:"));
+  if (active.length === 0) return true;
+  return isTaskMatchingAssignees(task, active, effectivePeople, teams);
 }
 
 export function sortTasksByAssignee(
@@ -1110,4 +1112,95 @@ export function sortTasksByAssignee(
     if (aName && !bName) return -1;
     return aName.localeCompare(bName);
   });
+}
+
+/**
+ * Checks whether an excluded assignee/team key (`p.id`, `team:<id>`, or `__unassigned__`)
+ * overlaps the active positive person/team filter, including team <-> member relationships.
+ */
+export function isAssigneeKeyConflictingWithPersonFilter(
+  excludedKey: string,
+  selectedPersonFilter: string | undefined,
+  effectivePeople: Person[] | undefined
+): boolean {
+  const cleanExcl = (excludedKey || "").trim();
+  const cleanFilter = (selectedPersonFilter || "").trim();
+  if (!cleanExcl || !cleanFilter || cleanFilter === "all" || cleanFilter === "sort:assignee") {
+    return false;
+  }
+  if (cleanExcl === cleanFilter) return true;
+  if (cleanExcl === UNASSIGNED_PERSON_KEY || cleanFilter === UNASSIGNED_PERSON_KEY) {
+    return false;
+  }
+  const peopleList = effectivePeople || [];
+  if (cleanExcl.startsWith("team:") && !cleanFilter.startsWith("team:")) {
+    const teamId = cleanExcl.slice(5).trim();
+    const resolved = resolvePersonById(peopleList, cleanFilter);
+    return Boolean(resolved?.teamId?.trim() && resolved.teamId.trim() === teamId);
+  }
+  if (cleanFilter.startsWith("team:") && !cleanExcl.startsWith("team:")) {
+    const teamId = cleanFilter.slice(5).trim();
+    const resolved = resolvePersonById(peopleList, cleanExcl);
+    return Boolean(resolved?.teamId?.trim() && resolved.teamId.trim() === teamId);
+  }
+  const exclPerson = !cleanExcl.startsWith("team:") ? resolvePersonById(peopleList, cleanExcl) : undefined;
+  const filterPerson = !cleanFilter.startsWith("team:") ? resolvePersonById(peopleList, cleanFilter) : undefined;
+  return Boolean(exclPerson && filterPerson && exclPerson.id === filterPerson.id);
+}
+
+function getWeekBoundsISO(): [string, string] {
+  const now = new Date();
+  const dayOfWeek = now.getDay();
+  const distanceToMonday = (dayOfWeek + 6) % 7;
+  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - distanceToMonday);
+  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return [fmt(mon), fmt(sun)];
+}
+
+function resolveFilterDateInterval(
+  mode: DateFilterMode | NonNullable<TaskExclusionConfig["dateScope"]>["mode"] | undefined,
+  dateValue?: string,
+  rangeStart?: string,
+  rangeEnd?: string
+): [string, string] | null {
+  if (mode === "today") {
+    const today = getTodayISODate();
+    return [today, today];
+  }
+  if (mode === "week") return getWeekBoundsISO();
+  if (mode === "date") {
+    const d = dateValue ? getDatePart(dateValue) : "";
+    return d ? [d, d] : null;
+  }
+  if (mode === "range") {
+    const s = rangeStart ? getDatePart(rangeStart) : "";
+    const e = rangeEnd ? getDatePart(rangeEnd) : "";
+    if (!s && !e) return null;
+    const minBound = s && e && s > e ? e : s || "0000-01-01";
+    const maxBound = s && e && s > e ? s : e || "9999-12-31";
+    return [minBound, maxBound];
+  }
+  return null;
+}
+
+/**
+ * Checks whether the active positive Date Filter overlaps an active Exclusion date scope.
+ */
+export function doesDateFilterOverlapExclusions(
+  filterMode: DateFilterMode,
+  filterValue: string,
+  rangeStart: string,
+  rangeEnd: string,
+  dateScope: TaskExclusionConfig["dateScope"] | undefined
+): boolean {
+  if (!dateScope || filterMode === "all" || dateScope.mode === "all") return false;
+  if (filterMode === "overdue" || dateScope.mode === "overdue") {
+    return filterMode === "overdue" && dateScope.mode === "overdue";
+  }
+  const inc = resolveFilterDateInterval(filterMode, filterValue, rangeStart, rangeEnd);
+  const exc = resolveFilterDateInterval(dateScope.mode, dateScope.date, dateScope.rangeStart, dateScope.rangeEnd);
+  if (!inc || !exc) return false;
+  return inc[0] <= exc[1] && exc[0] <= inc[1];
 }

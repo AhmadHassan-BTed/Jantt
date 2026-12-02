@@ -2,7 +2,16 @@ import { closeTopModal, useTopModalId } from "./components/modals/ModalHost";
 import { QuickCapture } from "./components/modals/QuickCapture";
 import React, { useMemo, useRef, useState, useCallback, useEffect, useLayoutEffect } from "react";
 import { RefreshCw, WifiOff, X } from "lucide-react";
-import { sortTasks, themeManager, validate, type JanttData, type NoteItem, type Task, type TimeScale } from "@jantt/core";
+import {
+  calculateCriticalPath,
+  sortTasks,
+  themeManager,
+  validate,
+  type JanttData,
+  type NoteItem,
+  type Task,
+  type TimeScale
+} from "@jantt/core";
 
 import type { NotesNavigationIntent, SavedProject } from "./types";
 import {
@@ -26,6 +35,8 @@ import { useSidebarResize } from "./hooks/useSidebarResize";
 import { useGanttViewport } from "./hooks/useGanttViewport";
 import { useWorksheetAutoColor } from "./hooks/useWorksheetAutoColor";
 import { useWorksheetCategoryFilter } from "./hooks/useWorksheetCategoryFilter";
+import { useWorksheetAttributeFilter } from "./hooks/useWorksheetAttributeFilter";
+import { useWorksheetExclusions } from "./hooks/useWorksheetExclusions";
 import { useEditorState } from "./hooks/useEditorState";
 import { usePeopleTeams } from "./hooks/usePeopleTeams";
 import { useProjectState } from "./hooks/useProjectState";
@@ -460,7 +471,41 @@ export function App() {
     editor.parsedData
   );
 
-  // Date, People & Category Filter Engine & Visual Dimming
+  const liveCriticalTaskIds = useMemo(() => {
+    const liveTasks = (editor.parsedData?.tasks || []).filter((t) => !t._deleted);
+    if (liveTasks.length === 0) return new Set<string>();
+    try {
+      return calculateCriticalPath(liveTasks, {
+        defaultGapDays: editor.parsedData?.meta?.defaultGapDays,
+        targetDate:
+          typeof editor.parsedData?.meta?.targetDate === "string" ? editor.parsedData.meta.targetDate : undefined,
+        calendar: editor.parsedData?.meta?.calendar,
+        useWorkingDays: editor.parsedData?.meta?.useWorkingDays,
+        calendars: editor.parsedData?.calendars,
+        people: editor.parsedData?.people
+      }).criticalTaskIds;
+    } catch {
+      return new Set<string>();
+    }
+  }, [editor.parsedData]);
+
+  // Per-worksheet Positive Attribute Filter & Negative Exclusions
+  const worksheetAttributeFilter = useWorksheetAttributeFilter(
+    project.activeProjectId,
+    editor.parsedData,
+    liveCriticalTaskIds
+  );
+
+  const worksheetExclusions = useWorksheetExclusions(
+    project.activeProjectId,
+    editor.parsedData,
+    people.effectivePeople,
+    people.teams,
+    worksheetAttributeFilter.attributeSummary,
+    liveCriticalTaskIds
+  );
+
+  // Date, People, Category, Attribute & Exclusions Filter Engine & Visual Dimming
   const dateFilter = useDateFilter({
     initialMode: init.initialDateFilterMode,
     initialCompletedMode: init.initialCompletedFilterMode,
@@ -470,6 +515,12 @@ export function App() {
     currentDayWidth: viewport.currentDayWidth,
     selectedPersonFilter: people.selectedPersonFilter,
     selectedCategoryFilter: worksheetCategoryFilter.selectedCategories,
+    attributeFilter: worksheetAttributeFilter.attributeFilter,
+    exclusions: worksheetExclusions.exclusions,
+    exclusionBehavior: worksheetExclusions.exclusionBehavior,
+    criticalTaskIds: liveCriticalTaskIds,
+    hideNonCriticalTasks:
+      viewport.activeView === "gantt" && viewport.showCriticalPath && viewport.hideNonCriticalTasks,
     effectivePeople: people.effectivePeople,
     teams: people.teams
   });
@@ -786,7 +837,11 @@ export function App() {
     initialKanbanSort: init.initialKanbanSort,
     // The Summary table uses the same date, person, team and completed filters as the KPI tiles.
     summaryBaseTasks: dateFilter.summaryKpiTasks,
-    autoCascade: viewport.autoCascade
+    autoCascade: viewport.autoCascade,
+    activeCategories: worksheetCategoryFilter.selectedCategories,
+    excludedCategories: worksheetExclusions.exclusions.categories,
+    isTaskHidden: dateFilter.isTaskHidden,
+    showToast
   });
 
   const [notesIntent, setNotesIntent] = useState<NotesNavigationIntent | null>(null);
@@ -878,13 +933,8 @@ export function App() {
   }, [roomSync.activeRoomId, handleOpenShareRoom, setCopiedShareLink, setShowShareModal]);
 
   // Gantt Dynamic Filtered Viewport & Commit Sync
-  const isPersonFiltering =
-    people.selectedPersonFilter !== "all" && !people.selectedPersonFilter.startsWith("sort:");
   const isPersonSorting = people.selectedPersonFilter === "sort:assignee";
-  const isHideActive =
-    ((dateFilter.dateFilterMode !== "all" || isPersonFiltering || worksheetCategoryFilter.isCategoryFiltering) &&
-      dateFilter.dateFilterBehavior === "hide") ||
-    dateFilter.completedFilterMode === "filter";
+  const isHideActive = dateFilter.isHideActive;
 
   const ganttDisplayData = useMemo(() => {
     if (!editor.parsedData) return null;
@@ -1549,6 +1599,9 @@ export function App() {
                 viewport={viewportWithAutoColor}
                 dateFilter={dateFilter}
                 categoryFilter={worksheetCategoryFilter}
+                attributeFilter={worksheetAttributeFilter}
+                exclusions={worksheetExclusions}
+                criticalTaskIds={liveCriticalTaskIds}
                 tasks={tasks}
                 people={people}
                 taskDetail={taskDetail}
@@ -1591,8 +1644,13 @@ export function App() {
         milestone={capture.milestone}
         defaultColor={(() => {
           const cats = editor.parsedData?.categories;
-          const firstKey = cats ? Object.keys(cats)[0] : undefined;
-          return firstKey ? cats?.[firstKey]?.color : undefined;
+          const catKeys = cats ? Object.keys(cats) : [];
+          const excluded = new Set(worksheetExclusions.exclusions.categories);
+          const preferred =
+            worksheetCategoryFilter.selectedCategories.find((k) => catKeys.includes(k) && !excluded.has(k)) ||
+            catKeys.find((k) => !excluded.has(k)) ||
+            catKeys[0];
+          return preferred ? cats?.[preferred]?.color : undefined;
         })()}
         onClose={() => setCapture(null)}
         onCreate={draft => tasks.createTask({ ...draft, status: capture.status })}

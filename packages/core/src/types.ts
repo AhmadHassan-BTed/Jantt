@@ -8,12 +8,27 @@ import type { WorkingCalendar, CalendarPreset } from "./calendar";
 import type { ProjectBaselineSnapshot } from "./baselines";
 import type { DayShadingConfig, NormalizedDayShadingConfig } from "./day-shading";
 import type { TaskSortConfig } from "./task-sort";
+import type { TaskAttributeFilter, TaskExclusionConfig } from "./task-filter";
 
 export type { DependencyType, DependencyRelation, DependencyItem, DependencyObject, DependsOnValue } from "./dependencies";
 export type { DayOfWeek, CalendarPreset, RegionCode, HolidayDefinition, WorkingCalendar } from "./calendar";
 export type { ProjectBaselineSnapshot, TaskBaselineEntry, TaskVarianceMetric, BaselineVarianceSummary } from "./baselines";
 export type { DayShadingConfig, NormalizedDayShadingConfig } from "./day-shading";
 export type { TaskSortColumn, TaskSortDirection, TaskSortConfig } from "./task-sort";
+export type {
+  TaskFlagKey,
+  TaskFlagOption,
+  CustomFieldRule,
+  TaskAttributeFilter,
+  NormalizedTaskAttributeFilter,
+  TaskDateScopeMode,
+  TaskDateScopeFilter,
+  NormalizedTaskDateScopeFilter,
+  TaskExclusionConfig,
+  NormalizedTaskExclusions,
+  TaskExclusionDimension,
+  TaskExclusionMatch
+} from "./task-filter";
 
 export interface JanttMeta {
   title?: string;
@@ -320,6 +335,8 @@ export interface ViewportOptions {
   currentTime?: Date;
   selectedDate?: string | null;
   selectedCategories?: string[];
+  attributeFilter?: TaskAttributeFilter | null;
+  exclusions?: TaskExclusionConfig | null;
   taskSort?: TaskSortConfig | null;
   showDateFilterBadge?: boolean;
   filterTasksByDate?: boolean;
@@ -571,11 +588,13 @@ export interface JanttLayoutResult {
   tasks: TaskLayout[];
   dependencies: DependencyLine[];
   header: GridHeader;
-  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "selectedCategories" | "taskSort" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor" | "dayShading">> & {
+  viewport: Required<Omit<ViewportOptions, "columns" | "currentTime" | "selectedDate" | "selectedCategories" | "attributeFilter" | "exclusions" | "taskSort" | "criticalResult" | "showDateFilterBadge" | "filterTasksByDate" | "visibleXRange" | "autoColor" | "dayShading">> & {
     columns?: GridColumn[];
     currentTime?: Date;
     selectedDate?: string | null;
     selectedCategories?: string[];
+    attributeFilter?: TaskAttributeFilter | null;
+    exclusions?: TaskExclusionConfig | null;
     taskSort?: TaskSortConfig | null;
     showDateFilterBadge?: boolean;
     filterTasksByDate?: boolean;
@@ -606,6 +625,8 @@ export interface JanttOptions {
   searchQuery?: string;
   selectedDate?: string | null;
   selectedCategories?: string[];
+  attributeFilter?: TaskAttributeFilter | null;
+  exclusions?: TaskExclusionConfig | null;
   taskSort?: TaskSortConfig | null;
   showDateFilterBadge?: boolean;
   filterTasksByDate?: boolean;

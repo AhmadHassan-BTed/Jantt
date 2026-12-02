@@ -43,6 +43,13 @@ interface UseTaskActionsOptions {
   /** Auto-Cascade toggle. When omitted, the persisted preference is used. */
   autoCascade?: boolean;
   compact?: boolean;
+  /** Optional active include/exclude categories for placing new tasks visibly. */
+  activeCategories?: readonly string[];
+  excludedCategories?: readonly string[];
+  /** Checks whether a newly created task is hidden by active Hide filters or exclusions. */
+  isTaskHidden?: (task: Task) => boolean;
+  /** Toast notifier for alerting the user if a newly created task is hidden. */
+  showToast?: (message: string, isError?: boolean) => void;
 }
 
 export function useTaskActions({
@@ -59,7 +66,11 @@ export function useTaskActions({
   handleChartCommit,
   summaryBaseTasks,
   compact = false,
-  autoCascade
+  autoCascade,
+  activeCategories,
+  excludedCategories,
+  isTaskHidden,
+  showToast
 }: UseTaskActionsOptions) {
   const [tasksViewMode, setTasksViewMode] = useState<"cards" | "todo">(() => {
     const saved = storageService.getItem<{ tasksViewMode?: string }>(STORAGE_KEYS.TASKS_VIEW_STATE);
@@ -194,7 +205,10 @@ export function useTaskActions({
       lastEnd = activeTasks[activeTasks.length - 1].end || today;
     }
     const catKeys = Object.keys(parsedData.categories || {});
-    const defaultCat = catKeys.length > 0 ? catKeys[0] : "general";
+    const excludedCatSet = new Set(excludedCategories || []);
+    const activeVisibleCat = (activeCategories || []).find((k) => catKeys.includes(k) && !excludedCatSet.has(k));
+    const firstNonExcludedCat = catKeys.find((k) => !excludedCatSet.has(k));
+    const defaultCat = activeVisibleCat || firstNonExcludedCat || (catKeys.length > 0 ? catKeys[0] : "general");
     const nextIdx = activeTasks.length + 1;
     const safeColor = typeof draft?.color === "string" ? draft.color.trim() : "";
     // Placed after the last task but not linked to it: dependencies are always explicit.
@@ -230,7 +244,22 @@ export function useTaskActions({
       setJsonText(JSON.stringify(updated, null, 2));
       setValidationResult(validate(updated));
     }
-  }, [parsedData, autoCascade, setParsedData, setJsonText, setValidationResult, handleChartCommit]);
+    const createdScheduled = scheduled.find((t) => t.id === newTask.id) || newTask;
+    if (isTaskHidden?.(createdScheduled)) {
+      showToast?.(`Created "${createdScheduled.label}" — currently hidden by active filters or exclusions.`);
+    }
+  }, [
+    parsedData,
+    autoCascade,
+    activeCategories,
+    excludedCategories,
+    isTaskHidden,
+    showToast,
+    setParsedData,
+    setJsonText,
+    setValidationResult,
+    handleChartCommit
+  ]);
 
   const handleAddNewTask = useCallback(() => createTask(), [createTask]);
 

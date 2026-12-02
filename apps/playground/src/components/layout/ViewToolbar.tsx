@@ -28,17 +28,24 @@ import {
   Crosshair,
   PanelLeftOpen,
   PanelLeftClose,
-  Check,
-  ArrowUpDown
+  ArrowUpDown,
+  Ban
 } from "lucide-react";
 import {
   AUTO_COLOR_STRATEGIES,
   WEEKDAY_OPTIONS,
+  TASK_FLAG_OPTIONS,
+  NO_PRIORITY_KEY,
+  UNASSIGNED_PERSON_KEY,
   areWeekendsSelected,
   describeDayShading,
   describeTaskSort,
+  getTaskPriorityMeta,
+  getTaskStatusMeta,
   getTodayISODate,
   isAutoColorActive,
+  isTaskDateScopeActive,
+  isTaskMatchingAssignees,
   normalizeAutoColorConfig,
   normalizeDayShadingConfig,
   toggleWeekdayInConfig,
@@ -62,7 +69,16 @@ import type { WorksheetAutoColorControls } from "../../hooks/useWorksheetAutoCol
 import type { useDateFilter } from "../../hooks/useDateFilter";
 import type { usePeopleTeams } from "../../hooks/usePeopleTeams";
 import type { WorksheetCategoryFilterControls } from "../../hooks/useWorksheetCategoryFilter";
-import { UNCATEGORIZED_CATEGORY_FILTER } from "../../utils";
+import type { WorksheetAttributeFilterControls } from "../../hooks/useWorksheetAttributeFilter";
+import type { WorksheetExclusionControls } from "../../hooks/useWorksheetExclusions";
+import {
+  doesDateFilterOverlapExclusions,
+  isAssigneeKeyConflictingWithPersonFilter,
+  UNCATEGORIZED_CATEGORY_FILTER
+} from "../../utils";
+import { ExclusionsPanel } from "./ExclusionsPanel";
+import type { SearchablePickerOption } from "./SearchableMultiSelectPicker";
+import { TaskRuleBuilder } from "./TaskRuleBuilder";
 
 export type ViewportWithAutoColor = ReturnType<typeof useGanttViewport> & Partial<WorksheetAutoColorControls>;
 
@@ -172,6 +188,8 @@ export interface ViewToolbarProps {
   dateFilter: ReturnType<typeof useDateFilter>;
   people: ReturnType<typeof usePeopleTeams>;
   categoryFilter?: WorksheetCategoryFilterControls;
+  attributeFilter?: WorksheetAttributeFilterControls;
+  exclusions?: WorksheetExclusionControls;
   tasks?: Task[];
   cpmOptions?: CriticalPathOptions;
   viewport?: ViewportWithAutoColor;
@@ -191,12 +209,13 @@ export interface ViewToolbarProps {
   onToggleTaskSidebar?: () => void;
 }
 
-function Segment({ active, danger, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+function Segment({ active, danger, conflict, className, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   active: boolean;
   danger?: boolean;
+  conflict?: boolean;
 }) {
   return <button {...props} type="button" aria-pressed={active}
-    className={`toolbar-segmented-btn${active ? " is-active" : ""}${active && danger ? " is-danger" : ""}`} />;
+    className={`toolbar-segmented-btn${active ? " is-active" : ""}${active && danger ? " is-danger" : ""}${conflict ? " has-conflict" : ""}${className ? ` ${className}` : ""}`} />;
 }
 
 function ToolbarPanel({ mobile, title, onClose, children }: {
@@ -213,6 +232,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   dateFilter,
   people,
   categoryFilter,
+  attributeFilter,
+  exclusions,
   tasks = [],
   cpmOptions,
   viewport,
@@ -229,26 +250,32 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   showTaskSidebar = false,
   onToggleTaskSidebar
 }) => {
-  const [isCategoryPopoverOpen, setIsCategoryPopoverOpen] = useState(false);
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
+  const [isExclusionsPopoverOpen, setIsExclusionsPopoverOpen] = useState(false);
+  const [mobileFilterTab, setMobileFilterTab] = useState<"include" | "exclude">("include");
   const [isSettingsPopoverOpen, setIsSettingsPopoverOpen] = useState(false);
-
-  const categoryPopoverRef = useRef<HTMLDivElement>(null);
-  const categoryTriggerRef = useRef<HTMLButtonElement>(null);
+  const [isCriticalPopoverOpen, setIsCriticalPopoverOpen] = useState(false);
 
   const filterPopoverRef = useRef<HTMLDivElement>(null);
   const filterTriggerRef = useRef<HTMLButtonElement>(null);
 
+  const exclusionsPopoverRef = useRef<HTMLDivElement>(null);
+  const exclusionsTriggerRef = useRef<HTMLButtonElement>(null);
+
   const settingsPopoverRef = useRef<HTMLDivElement>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement>(null);
 
-  // Keep desktop Category, Filter & Settings popovers strictly inside the viewport height.
+  const criticalPopoverRef = useRef<HTMLDivElement>(null);
+  const criticalTriggerRef = useRef<HTMLDivElement>(null);
+
+  // Keep desktop Filter, Exclusions & Settings popovers strictly inside the viewport height.
   useLayoutEffect(() => {
     if (isMobile) return;
-    const activePairs: Array<[boolean, React.RefObject<HTMLDivElement>, React.RefObject<HTMLButtonElement>]> = [
-      [isCategoryPopoverOpen, categoryPopoverRef, categoryTriggerRef],
+    const activePairs: Array<[boolean, React.RefObject<HTMLDivElement>, React.RefObject<HTMLElement>]> = [
       [isFilterPopoverOpen, filterPopoverRef, filterTriggerRef],
-      [isSettingsPopoverOpen, settingsPopoverRef, settingsTriggerRef]
+      [isExclusionsPopoverOpen, exclusionsPopoverRef, exclusionsTriggerRef],
+      [isSettingsPopoverOpen, settingsPopoverRef, settingsTriggerRef],
+      [isCriticalPopoverOpen, criticalPopoverRef, criticalTriggerRef]
     ];
     if (!activePairs.some(([open]) => open)) return;
 
@@ -267,25 +294,24 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     return () => {
       window.removeEventListener("resize", updateMaxHeights);
     };
-  }, [isCategoryPopoverOpen, isFilterPopoverOpen, isSettingsPopoverOpen, isMobile]);
+  }, [isFilterPopoverOpen, isExclusionsPopoverOpen, isSettingsPopoverOpen, isCriticalPopoverOpen, isMobile]);
 
-  // Close category popover on outside click or Escape
+  // Close critical path popover on outside click or Escape
   useEffect(() => {
-    if (!isCategoryPopoverOpen || isMobile) return;
+    if (!isCriticalPopoverOpen || isMobile) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (
-        categoryPopoverRef.current &&
-        !categoryPopoverRef.current.contains(e.target as Node) &&
-        categoryTriggerRef.current &&
-        !categoryTriggerRef.current.contains(e.target as Node)
+        criticalPopoverRef.current &&
+        !criticalPopoverRef.current.contains(e.target as Node) &&
+        criticalTriggerRef.current &&
+        !criticalTriggerRef.current.contains(e.target as Node)
       ) {
-        setIsCategoryPopoverOpen(false);
+        setIsCriticalPopoverOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setIsCategoryPopoverOpen(false);
-        categoryTriggerRef.current?.focus();
+        setIsCriticalPopoverOpen(false);
       }
     };
     document.addEventListener("pointerdown", handlePointerDown);
@@ -294,12 +320,14 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isCategoryPopoverOpen, isMobile]);
+  }, [isCriticalPopoverOpen, isMobile]);
 
   // Close filter popover on outside click or Escape
   useEffect(() => {
     if (!isFilterPopoverOpen || isMobile) return;
     const handlePointerDown = (e: MouseEvent) => {
+      const el = e.target as Element | null;
+      if (el?.closest?.('[data-nested-picker-popup="true"]')) return;
       if (
         filterPopoverRef.current &&
         !filterPopoverRef.current.contains(e.target as Node) &&
@@ -311,6 +339,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (document.querySelector('[data-nested-picker-popup="true"]')) return;
         setIsFilterPopoverOpen(false);
         filterTriggerRef.current?.focus();
       }
@@ -322,6 +351,36 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isFilterPopoverOpen, isMobile]);
+
+  // Close exclusions popover on outside click or Escape
+  useEffect(() => {
+    if (!isExclusionsPopoverOpen || isMobile) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const el = e.target as Element | null;
+      if (el?.closest?.('[data-nested-picker-popup="true"]')) return;
+      if (
+        exclusionsPopoverRef.current &&
+        !exclusionsPopoverRef.current.contains(e.target as Node) &&
+        exclusionsTriggerRef.current &&
+        !exclusionsTriggerRef.current.contains(e.target as Node)
+      ) {
+        setIsExclusionsPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (document.querySelector('[data-nested-picker-popup="true"]')) return;
+        setIsExclusionsPopoverOpen(false);
+        exclusionsTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isExclusionsPopoverOpen, isMobile]);
 
   // Close settings popover on outside click or Escape
   useEffect(() => {
@@ -350,15 +409,30 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     };
   }, [isSettingsPopoverOpen, isMobile]);
 
-  // Assignee task counts
-  const assigneeCounts = useMemo(() => {
+  // Assignee task counts & unassigned count
+  // Assignee & Team counts for both Include and Exclude menus (computed uniformly via isTaskMatchingAssignees)
+  const { assigneeCounts, unassignedCount } = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const t of tasks) {
-      if (t._deleted || !t.assignee) continue;
-      counts.set(t.assignee, (counts.get(t.assignee) || 0) + 1);
+    let missing = 0;
+    const peopleList = people.effectivePeople || [];
+    const teamList = people.teams || [];
+    const live = tasks.filter((t) => !t._deleted);
+    for (const t of live) {
+      if (isTaskMatchingAssignees(t, [UNASSIGNED_PERSON_KEY], peopleList, teamList)) {
+        missing += 1;
+      }
     }
-    return counts;
-  }, [tasks]);
+    for (const p of peopleList) {
+      const count = live.filter((t) => isTaskMatchingAssignees(t, [p.id], peopleList, teamList)).length;
+      counts.set(p.id, count);
+    }
+    for (const tm of teamList) {
+      const key = `team:${tm.id}`;
+      const count = live.filter((t) => isTaskMatchingAssignees(t, [key], peopleList, teamList)).length;
+      counts.set(key, count);
+    }
+    return { assigneeCounts: counts, unassignedCount: missing };
+  }, [tasks, people.effectivePeople, people.teams]);
 
   // Critical path task count for Gantt view (honors plan gap, deadline, and working calendars)
   const criticalCount = useMemo(() => {
@@ -387,11 +461,16 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
   // Active filter state calculations
   const isDateActive = dateFilter.dateFilterMode !== "all";
-  const isPersonActive = Boolean(people.selectedPersonFilter && people.selectedPersonFilter !== "all");
+  const isPersonSorting = people.selectedPersonFilter === "sort:assignee";
+  const isPersonActive = Boolean(
+    people.selectedPersonFilter && people.selectedPersonFilter !== "all" && !isPersonSorting
+  );
   const isCategoryActive = Boolean(categoryFilter?.isCategoryFiltering);
+  const isAttributeActive = Boolean(attributeFilter?.isAttributeFiltering);
+  const isExclusionActive = Boolean(exclusions?.isExclusionActive);
+  const activeExclusionCount = exclusions?.activeExclusionCount ?? 0;
   const isCompletedActive = Boolean(dateFilter.completedFilterMode && dateFilter.completedFilterMode !== "show");
   const isBehaviorActive = dateFilter.dateFilterBehavior === "hide";
-  const isCriticalPathActive = Boolean(activeView === "gantt" && viewport?.showCriticalPath);
   const activeTaskSortLabel =
     (activeView === "gantt" || activeView === "canvas" || activeView === "tasks") && viewport?.taskSort
       ? describeTaskSort(viewport.taskSort)
@@ -401,27 +480,35 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     (isDateActive ? 1 : 0) +
     (isPersonActive ? 1 : 0) +
     (isCategoryActive ? 1 : 0) +
+    (isAttributeActive ? attributeFilter!.activeAttributeRuleCount : 0) +
     (isCompletedActive ? 1 : 0) +
-    (isBehaviorActive ? 1 : 0) +
-    (isCriticalPathActive ? 1 : 0);
+    (isBehaviorActive ? 1 : 0);
 
-  const hasAnyActiveFilter = totalActiveFiltersCount > 0;
-  const hasAnyActiveChip = hasAnyActiveFilter || Boolean(activeTaskSortLabel);
+  const totalMobileFilterBadge = totalActiveFiltersCount + activeExclusionCount;
+  const hasAnyActiveFilter = totalActiveFiltersCount > 0 || isExclusionActive;
+  const hasAnyActiveChip = hasAnyActiveFilter || isPersonSorting || Boolean(activeTaskSortLabel);
 
-  const clearAllFilters = () => {
+  const clearIncludeFilters = () => {
     dateFilter.setDateFilterMode("all");
     dateFilter.setDateFilterRangeStart("");
     dateFilter.setDateFilterRangeEnd("");
     dateFilter.setCompletedFilterMode?.("show");
     dateFilter.setDateFilterBehavior("dim");
-    if (people.selectedPersonFilter !== "all") {
+    if (isPersonActive) {
       people.setSelectedPersonFilter?.("all");
     }
     if (categoryFilter && categoryFilter.isCategoryFiltering) {
       categoryFilter.clearCategoryFilter();
     }
-    if (viewport?.showCriticalPath) {
-      viewport.setShowCriticalPath(false);
+    if (attributeFilter && attributeFilter.isAttributeFiltering) {
+      attributeFilter.clearAttributeFilter();
+    }
+  };
+
+  const clearAllFilters = () => {
+    clearIncludeFilters();
+    if (exclusions && exclusions.isExclusionActive) {
+      exclusions.clearExclusions();
     }
   };
 
@@ -429,6 +516,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   const personFilterLabel = useMemo(() => {
     if (!people.selectedPersonFilter || people.selectedPersonFilter === "all") return null;
     if (people.selectedPersonFilter === "sort:assignee") return "Sorted: Assignee (A-Z)";
+    if (people.selectedPersonFilter === UNASSIGNED_PERSON_KEY) return "Assignee: Unassigned";
     if (people.selectedPersonFilter.startsWith("team:")) {
       const teamId = people.selectedPersonFilter.slice(5);
       const team = people.teams?.find((t) => t.id === teamId);
@@ -437,6 +525,29 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     const person = people.effectivePeople?.find((p) => p.id === people.selectedPersonFilter);
     return person ? `Person: ${person.name}` : `Person: ${people.selectedPersonFilter}`;
   }, [people.selectedPersonFilter, people.teams, people.effectivePeople]);
+
+  const resolveAssigneeChipLabel = (assigneeKey: string): string => {
+    if (assigneeKey === UNASSIGNED_PERSON_KEY) return "Unassigned";
+    if (assigneeKey.startsWith("team:")) {
+      const teamId = assigneeKey.slice(5);
+      const team = people.teams?.find((t) => t.id === teamId);
+      return team ? `Team: ${team.name}` : `Team (${teamId})`;
+    }
+    const person = people.effectivePeople?.find((p) => p.id === assigneeKey || p.name === assigneeKey);
+    return person ? person.name : assigneeKey;
+  };
+
+  const resolveCategoryChipMeta = (catKey: string): { label: string; color: string } => {
+    if (catKey === UNCATEGORIZED_CATEGORY_FILTER) return { label: "Uncategorized", color: "#64748B" };
+    const found = categoryFilter?.categoryOptions.find((c) => c.key === catKey);
+    return found ? { label: found.label, color: found.color } : { label: catKey, color: "#F43F5E" };
+  };
+
+  const resolveFlagLabel = (flagId: string): string =>
+    TASK_FLAG_OPTIONS.find((f) => f.id === flagId)?.label || flagId;
+
+  const resolvePriorityLabel = (prioId: string): string =>
+    prioId === NO_PRIORITY_KEY ? "No Priority" : getTaskPriorityMeta(prioId).label;
 
   const activeFilterChips = (
     <>
@@ -450,6 +561,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   ? `Today (${getTodayISODate()})`
                   : dateFilter.dateFilterMode === "week"
                   ? "This Week"
+                  : dateFilter.dateFilterMode === "overdue"
+                  ? "Overdue"
                   : dateFilter.dateFilterMode === "date"
                   ? dateFilter.dateFilterValue || "Selected Date"
                   : dateFilter.dateFilterMode === "range"
@@ -474,28 +587,21 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         </div>
       )}
 
-      {isCriticalPathActive && (
-        <div className="toolbar-filter-chip is-amber" title="Critical path highlighting is active - click to toggle off">
-          <Zap size={10} style={{ color: "#D97706" }} />
-          <span>Critical Path ({criticalCount})</span>
-          <button
-            type="button"
-            onClick={() => viewport?.setShowCriticalPath(false)}
-            aria-label="Disable critical path"
-          >
-            <X size={10} />
-          </button>
-        </div>
-      )}
-
       {personFilterLabel && (
-        <div className="toolbar-filter-chip" title="Active assignee or team filter - click to clear">
-          <Users size={10} style={{ color: "#38BDF8" }} />
+        <div
+          className={`toolbar-filter-chip${isPersonSorting ? " is-sort" : ""}`}
+          title={isPersonSorting ? "Active assignee sort - click to reset" : "Active assignee or team filter - click to clear"}
+        >
+          {isPersonSorting ? (
+            <ArrowUpDown size={10} style={{ color: "var(--jantt-accent)" }} />
+          ) : (
+            <Users size={10} style={{ color: "#38BDF8" }} />
+          )}
           <span>{personFilterLabel}</span>
           <button
             type="button"
             onClick={() => people.setSelectedPersonFilter?.("all")}
-            aria-label="Remove person filter"
+            aria-label={isPersonSorting ? "Remove assignee sort" : "Remove person filter"}
           >
             <X size={10} />
           </button>
@@ -519,6 +625,247 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
           </button>
         </div>
       ))}
+
+      {/* Positive Attribute Filter Chips */}
+      {attributeFilter && attributeFilter.attributeFilter.statuses.map((stId) => {
+        const meta = getTaskStatusMeta(stId);
+        return (
+          <div key={`attr-st-${stId}`} className="toolbar-filter-chip" title={`Active status filter (${meta.label})`}>
+            <span className="toolbar-cat-dot" style={{ background: meta.color }} aria-hidden="true" />
+            <span>Status: {meta.label}</span>
+            <button
+              type="button"
+              onClick={() => attributeFilter.toggleStatusFilter(stId)}
+              aria-label={`Remove status filter: ${meta.label}`}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
+      {attributeFilter && attributeFilter.attributeFilter.priorities.map((prioId) => {
+        const label = resolvePriorityLabel(prioId);
+        const color = prioId === NO_PRIORITY_KEY ? "#64748B" : getTaskPriorityMeta(prioId).color;
+        return (
+          <div key={`attr-pr-${prioId}`} className="toolbar-filter-chip" title={`Active priority filter (${label})`}>
+            <span className="toolbar-cat-dot" style={{ background: color }} aria-hidden="true" />
+            <span>Priority: {label}</span>
+            <button
+              type="button"
+              onClick={() => attributeFilter.togglePriorityFilter(prioId)}
+              aria-label={`Remove priority filter: ${label}`}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
+      {attributeFilter && attributeFilter.attributeFilter.flags.map((flagId) => {
+        const label = resolveFlagLabel(flagId);
+        return (
+          <div key={`attr-fl-${flagId}`} className="toolbar-filter-chip" title={`Active attribute filter (${label})`}>
+            <SlidersHorizontal size={10} style={{ color: "#8B5CF6" }} />
+            <span>Attribute: {label}</span>
+            <button
+              type="button"
+              onClick={() => attributeFilter.toggleFlagFilter(flagId)}
+              aria-label={`Remove attribute filter: ${label}`}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
+      {attributeFilter && attributeFilter.attributeFilter.tags.map((tag) => (
+        <div key={`attr-tag-${tag}`} className="toolbar-filter-chip" title={`Active tag filter (#${tag})`}>
+          <Tag size={10} style={{ color: "#8B5CF6" }} />
+          <span>Tag: #{tag}</span>
+          <button
+            type="button"
+            onClick={() => attributeFilter.toggleTagFilter(tag)}
+            aria-label={`Remove tag filter: ${tag}`}
+          >
+            <X size={10} />
+          </button>
+        </div>
+      ))}
+      {attributeFilter && attributeFilter.attributeFilter.phases.map((phase) => (
+        <div key={`attr-ph-${phase}`} className="toolbar-filter-chip" title={`Active phase filter (${phase})`}>
+          <Layers size={10} style={{ color: "#8B5CF6" }} />
+          <span>Phase: {phase}</span>
+          <button
+            type="button"
+            onClick={() => attributeFilter.togglePhaseFilter(phase)}
+            aria-label={`Remove phase filter: ${phase}`}
+          >
+            <X size={10} />
+          </button>
+        </div>
+      ))}
+      {attributeFilter && attributeFilter.attributeFilter.customFields.map((rule) => (
+        <div key={`attr-cf-${rule.key}`} className="toolbar-filter-chip" title={`Active custom field filter (${rule.key})`}>
+          <SlidersHorizontal size={10} style={{ color: "#8B5CF6" }} />
+          <span>
+            {rule.key}
+            {rule.values.length > 0 ? `: ${rule.values.join(", ")}` : " (any)"}
+          </span>
+          <button
+            type="button"
+            onClick={() => attributeFilter.removeCustomFieldFilter(rule.key)}
+            aria-label={`Remove custom field filter: ${rule.key}`}
+          >
+            <X size={10} />
+          </button>
+        </div>
+      ))}
+
+      {/* Active Exclusion Chips (distinct rose negative filter badges) */}
+      {exclusions && exclusions.exclusions.categories.map((catKey) => {
+        const meta = resolveCategoryChipMeta(catKey);
+        return (
+          <div key={`excl-cat-${catKey}`} className="toolbar-filter-chip is-exclusion" title={`Excluding category: ${meta.label}`}>
+            <Ban size={10} aria-hidden="true" />
+            <span>Exclude Category: {meta.label}</span>
+            <button
+              type="button"
+              onClick={() => exclusions.toggleExcludedCategory(catKey)}
+              aria-label={`Remove category exclusion: ${meta.label}`}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
+      {exclusions && exclusions.exclusions.assignees.map((assigneeKey) => {
+        const label = resolveAssigneeChipLabel(assigneeKey);
+        return (
+          <div key={`excl-asg-${assigneeKey}`} className="toolbar-filter-chip is-exclusion" title={`Excluding assignee: ${label}`}>
+            <Ban size={10} aria-hidden="true" />
+            <span>Exclude: {label}</span>
+            <button
+              type="button"
+              onClick={() => exclusions.toggleExcludedAssignee(assigneeKey)}
+              aria-label={`Remove assignee exclusion: ${label}`}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
+      {exclusions && exclusions.exclusions.attributes.statuses.map((stId) => {
+        const meta = getTaskStatusMeta(stId);
+        return (
+          <div key={`excl-st-${stId}`} className="toolbar-filter-chip is-exclusion" title={`Excluding status: ${meta.label}`}>
+            <Ban size={10} aria-hidden="true" />
+            <span>Exclude Status: {meta.label}</span>
+            <button
+              type="button"
+              onClick={() => exclusions.toggleExcludedStatus(stId)}
+              aria-label={`Remove status exclusion: ${meta.label}`}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
+      {exclusions && exclusions.exclusions.attributes.priorities.map((prioId) => {
+        const label = resolvePriorityLabel(prioId);
+        return (
+          <div key={`excl-pr-${prioId}`} className="toolbar-filter-chip is-exclusion" title={`Excluding priority: ${label}`}>
+            <Ban size={10} aria-hidden="true" />
+            <span>Exclude Priority: {label}</span>
+            <button
+              type="button"
+              onClick={() => exclusions.toggleExcludedPriority(prioId)}
+              aria-label={`Remove priority exclusion: ${label}`}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
+      {exclusions && exclusions.exclusions.attributes.flags.map((flagId) => {
+        const label = resolveFlagLabel(flagId);
+        return (
+          <div key={`excl-fl-${flagId}`} className="toolbar-filter-chip is-exclusion" title={`Excluding attribute: ${label}`}>
+            <Ban size={10} aria-hidden="true" />
+            <span>Exclude: {label}</span>
+            <button
+              type="button"
+              onClick={() => exclusions.toggleExcludedFlag(flagId)}
+              aria-label={`Remove attribute exclusion: ${label}`}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
+      {exclusions && exclusions.exclusions.attributes.tags.map((tag) => (
+        <div key={`excl-tag-${tag}`} className="toolbar-filter-chip is-exclusion" title={`Excluding tag: #${tag}`}>
+          <Ban size={10} aria-hidden="true" />
+          <span>Exclude Tag: #{tag}</span>
+          <button
+            type="button"
+            onClick={() => exclusions.toggleExcludedTag(tag)}
+            aria-label={`Remove tag exclusion: ${tag}`}
+          >
+            <X size={10} />
+          </button>
+        </div>
+      ))}
+      {exclusions && exclusions.exclusions.attributes.phases.map((phase) => (
+        <div key={`excl-ph-${phase}`} className="toolbar-filter-chip is-exclusion" title={`Excluding phase: ${phase}`}>
+          <Ban size={10} aria-hidden="true" />
+          <span>Exclude Phase: {phase}</span>
+          <button
+            type="button"
+            onClick={() => exclusions.toggleExcludedPhase(phase)}
+            aria-label={`Remove phase exclusion: ${phase}`}
+          >
+            <X size={10} />
+          </button>
+        </div>
+      ))}
+      {exclusions && exclusions.exclusions.attributes.customFields.map((rule) => (
+        <div key={`excl-cf-${rule.key}`} className="toolbar-filter-chip is-exclusion" title={`Excluding custom field: ${rule.key}`}>
+          <Ban size={10} aria-hidden="true" />
+          <span>
+            Exclude {rule.key}
+            {rule.values.length > 0 ? `: ${rule.values.join(", ")}` : " (any)"}
+          </span>
+          <button
+            type="button"
+            onClick={() => exclusions.removeExcludedCustomField(rule.key)}
+            aria-label={`Remove custom field exclusion: ${rule.key}`}
+          >
+            <X size={10} />
+          </button>
+        </div>
+      ))}
+      {exclusions && isTaskDateScopeActive(exclusions.exclusions.dateScope) && (
+        <div className="toolbar-filter-chip is-exclusion" title="Excluding tasks in date scope">
+          <Ban size={10} aria-hidden="true" />
+          <span>
+            Exclude Dates:{" "}
+            {exclusions.exclusions.dateScope.mode === "today"
+              ? "Today"
+              : exclusions.exclusions.dateScope.mode === "week"
+              ? "This Week"
+              : exclusions.exclusions.dateScope.mode === "overdue"
+              ? "Overdue"
+              : exclusions.exclusions.dateScope.mode === "date"
+              ? exclusions.exclusions.dateScope.date
+              : `${exclusions.exclusions.dateScope.rangeStart || "Start"} → ${exclusions.exclusions.dateScope.rangeEnd || "End"}`}
+          </span>
+          <button
+            type="button"
+            onClick={exclusions.clearExcludedDateScope}
+            aria-label="Remove date exclusion"
+          >
+            <X size={10} />
+          </button>
+        </div>
+      )}
 
       {activeTaskSortLabel && viewport && (
         <div className="toolbar-filter-chip is-sort" title="Active row sort — save into plan or clear to return to plan order">
@@ -628,17 +975,41 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   </select>
                 )}
                 <div className="mobile-toolbar-actions">
+                  {activeView === "gantt" && viewport && (
+                    <button
+                      type="button"
+                      className={`mobile-toolbar-icon-btn mobile-toolbar-critical-btn${viewport.showCriticalPath ? " is-active is-critical-active" : ""}`}
+                      onClick={() => {
+                        setIsFilterPopoverOpen(false);
+                        setIsSettingsPopoverOpen(false);
+                        if (!viewport.showCriticalPath) {
+                          viewport.setShowCriticalPath(true);
+                          setIsCriticalPopoverOpen(true);
+                        } else {
+                          setIsCriticalPopoverOpen((open) => !open);
+                        }
+                        triggerHaptic("success");
+                      }}
+                      aria-label="Toggle Critical Path"
+                      aria-pressed={viewport.showCriticalPath}
+                      aria-expanded={isCriticalPopoverOpen}
+                      aria-haspopup="dialog"
+                      title={`Highlight Critical Path${criticalCount > 0 ? ` (${criticalCount} tasks)` : ""}`}
+                    >
+                      <Zap size={15} strokeWidth={2.2} className="toolbar-critical-icon" aria-hidden="true" />
+                    </button>
+                  )}
                   <button
                     ref={filterTriggerRef}
                     type="button"
-                    className={`mobile-toolbar-icon-btn ${totalActiveFiltersCount ? "is-active" : ""}`}
+                    className={`mobile-toolbar-icon-btn ${totalMobileFilterBadge ? "is-active" : ""}${isExclusionActive ? " has-exclusions" : ""}`}
                     onClick={() => setIsFilterPopoverOpen((open) => !open)}
                     aria-label="Filters"
                     aria-expanded={isFilterPopoverOpen}
                     aria-haspopup="dialog"
                   >
                     <Filter size={16} /><span className="phone-toolbar-label">Filter</span>
-                    {totalActiveFiltersCount > 0 && <span className="mobile-toolbar-badge">{totalActiveFiltersCount}</span>}
+                    {totalMobileFilterBadge > 0 && <span className="mobile-toolbar-badge">{totalMobileFilterBadge}</span>}
                   </button>
                   {viewport && (
                     <button
@@ -686,14 +1057,14 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 <button
                   ref={filterTriggerRef}
                   type="button"
-                  className={`mobile-toolbar-icon-btn ${totalActiveFiltersCount ? "is-active" : ""}`}
+                  className={`mobile-toolbar-icon-btn ${totalMobileFilterBadge ? "is-active" : ""}${isExclusionActive ? " has-exclusions" : ""}`}
                   onClick={() => setIsFilterPopoverOpen((open) => !open)}
                   aria-label="Filters"
                   aria-expanded={isFilterPopoverOpen}
                   aria-haspopup="dialog"
                 >
                   <Filter size={15} />
-                  {totalActiveFiltersCount > 0 && <span className="mobile-toolbar-badge">{totalActiveFiltersCount}</span>}
+                  {totalMobileFilterBadge > 0 && <span className="mobile-toolbar-badge">{totalMobileFilterBadge}</span>}
                 </button>
               </>
             )}
@@ -706,7 +1077,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 <button
                   ref={filterTriggerRef}
                   type="button"
-                  className={`toolbar-btn ${totalActiveFiltersCount > 0 ? "is-active" : ""}`}
+                  className={`toolbar-btn ${totalMobileFilterBadge > 0 ? "is-active" : ""}${isExclusionActive ? " is-exclusion-active" : ""}`}
                   onClick={() => setIsFilterPopoverOpen((open) => !open)}
                   aria-label="Filters"
                   aria-expanded={isFilterPopoverOpen}
@@ -714,7 +1085,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 >
                   <Filter size={12} />
                   <span>Filters</span>
-                  {totalActiveFiltersCount > 0 && <span className="toolbar-badge-count">{totalActiveFiltersCount}</span>}
+                  {totalMobileFilterBadge > 0 && (
+                    <span className={`toolbar-badge-count${isExclusionActive && totalActiveFiltersCount === 0 ? " is-exclude" : ""}`}>
+                      {totalMobileFilterBadge}
+                    </span>
+                  )}
                 </button>
               </div>
             )}
@@ -807,181 +1182,147 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       )}
 
       {/* ─────────────────────────────────────────────────────────────────────────────
-          ZONE 3: RIGHT (Quick Category Filter, Grouped Filters & Viewport Settings)
+          ZONE 3: RIGHT (Grouped Filters, Exclusions & Viewport Settings)
           ───────────────────────────────────────────────────────────────────────────── */}
       <div className="view-toolbar-right">
-        <div className="toolbar-action-cluster">
-        {/* Quick Multi-Select Category Filter Popover (desktop) */}
-        {!isMobile && categoryFilter && (categoryFilter.categoryOptions.length > 0 || categoryFilter.uncategorizedCount > 0) && (
+        {activeView === "gantt" && viewport && (
           <div className="toolbar-popover-container">
-            <button
-              ref={categoryTriggerRef}
-              type="button"
-              className={`toolbar-btn toolbar-category-btn ${isCategoryActive ? "is-active" : ""}`}
-              onClick={() => {
-                setIsFilterPopoverOpen(false);
-                setIsSettingsPopoverOpen(false);
-                setIsCategoryPopoverOpen((prev) => !prev);
-              }}
-              aria-label="Filter by category"
-              aria-expanded={isCategoryPopoverOpen}
-              aria-haspopup="dialog"
-              title="Filter tasks by one or more categories"
-            >
-              {categoryFilter.activeCategoriesMeta.length === 1 ? (
-                <>
-                  <span
-                    className="toolbar-cat-dot"
-                    style={{ background: categoryFilter.activeCategoriesMeta[0].color }}
-                    aria-hidden="true"
-                  />
-                  <span className="toolbar-cat-btn-label">{categoryFilter.activeCategoriesMeta[0].label}</span>
-                </>
-              ) : (
-                <>
-                  <Tag size={12} />
-                  <span>Category</span>
-                  {categoryFilter.selectedCategories.length > 1 && (
-                    <span className="toolbar-badge-count">{categoryFilter.selectedCategories.length}</span>
-                  )}
-                </>
-              )}
-              <ChevronDown size={11} className={`toolbar-chevron ${isCategoryPopoverOpen ? "is-open" : ""}`} />
-            </button>
-
-            {isCategoryPopoverOpen && (
+            {!isMobile && (
               <div
-                ref={categoryPopoverRef}
-                className="toolbar-popover-card toolbar-category-popover"
-                role="dialog"
-                aria-label="Category Filter"
+                ref={criticalTriggerRef}
+                className={`toolbar-critical-group${viewport.showCriticalPath ? " is-active" : ""}`}
               >
-                <div className="toolbar-popover-header">
-                  <div className="toolbar-popover-title">
-                    <Tag size={13} style={{ color: categoryFilter.activeCategoryMeta?.color || "#A855F7" }} />
-                    <span>Filter by Category</span>
-                  </div>
-                  <div className="toolbar-popover-header-actions">
-                    {isCategoryActive && (
-                      <button
-                        type="button"
-                        className="toolbar-popover-clear-btn"
-                        onClick={categoryFilter.clearCategoryFilter}
-                        title="Show all categories"
-                      >
-                        Clear
-                      </button>
-                    )}
+                <button
+                  type="button"
+                  className={`toolbar-critical-btn${viewport.showCriticalPath ? " is-active" : ""}`}
+                  onClick={() => {
+                    setIsFilterPopoverOpen(false);
+                    setIsExclusionsPopoverOpen(false);
+                    setIsSettingsPopoverOpen(false);
+                    if (viewport.showCriticalPath) {
+                      viewport.setShowCriticalPath(false);
+                      setIsCriticalPopoverOpen(false);
+                    } else {
+                      viewport.setShowCriticalPath(true);
+                      setIsCriticalPopoverOpen(true);
+                    }
+                  }}
+                  aria-pressed={viewport.showCriticalPath}
+                  aria-label="Toggle Critical Path"
+                  title={`Highlight critical path tasks determining project finish date${criticalCount > 0 ? ` (${criticalCount} ${criticalCount === 1 ? "task" : "tasks"})` : ""} (C)`}
+                >
+                  <Zap size={13} strokeWidth={2.2} className="toolbar-critical-icon" aria-hidden="true" />
+                  <span>Critical Path</span>
+                  {viewport.showCriticalPath && viewport.hideNonCriticalTasks && (
+                    <EyeOff size={11} className="toolbar-critical-hide-indicator" aria-label="Non-critical tasks hidden" />
+                  )}
+                  {criticalCount > 0 && <span className="toolbar-critical-count">{criticalCount}</span>}
+                </button>
+                <button
+                  type="button"
+                  className={`toolbar-critical-chevron-btn${viewport.showCriticalPath ? " is-active" : ""}${isCriticalPopoverOpen ? " is-open" : ""}`}
+                  onClick={() => {
+                    setIsFilterPopoverOpen(false);
+                    setIsExclusionsPopoverOpen(false);
+                    setIsSettingsPopoverOpen(false);
+                    setIsCriticalPopoverOpen((prev) => !prev);
+                  }}
+                  aria-label="Critical Path options"
+                  aria-expanded={isCriticalPopoverOpen}
+                  aria-haspopup="dialog"
+                  title="Choose whether to keep or hide non-critical tasks"
+                >
+                  <ChevronDown size={11} className={`toolbar-chevron ${isCriticalPopoverOpen ? "is-open" : ""}`} />
+                </button>
+              </div>
+            )}
+
+            {isCriticalPopoverOpen && (
+              <ToolbarPanel mobile={isMobile} title="Critical Path" onClose={() => setIsCriticalPopoverOpen(false)}>
+                <div
+                  ref={criticalPopoverRef}
+                  className="toolbar-popover-card toolbar-critical-popover"
+                  role={isMobile ? undefined : "dialog"}
+                  aria-label={isMobile ? undefined : "Critical Path Options"}
+                >
+                  <div className="toolbar-popover-header">
+                    <div className="toolbar-popover-title">
+                      <Zap size={13} strokeWidth={2.2} className="toolbar-critical-icon" aria-hidden="true" />
+                      <span>Critical Path</span>
+                      {criticalCount > 0 && <span className="toolbar-critical-count">{criticalCount}</span>}
+                    </div>
                     <button
                       type="button"
                       className="toolbar-popover-close"
-                      onClick={() => setIsCategoryPopoverOpen(false)}
-                      aria-label="Close category filter"
+                      onClick={() => setIsCriticalPopoverOpen(false)}
+                      aria-label="Close critical path options"
                     >
                       <X size={15} />
                     </button>
                   </div>
-                </div>
 
-                <div className="toolbar-popover-body">
-                  <div className="toolbar-category-list" role="group" aria-label="Worksheet categories">
-                    <button
-                      type="button"
-                      className={`toolbar-category-row${!isCategoryActive ? " is-selected" : ""}`}
-                      aria-pressed={!isCategoryActive}
-                      onClick={categoryFilter.clearCategoryFilter}
-                    >
-                      <span className="toolbar-category-row-main">
-                        <span className="toolbar-cat-dot is-all" aria-hidden="true" />
-                        <span className="toolbar-category-row-label">All Categories</span>
-                      </span>
-                      <span className="toolbar-category-row-right">
-                        <span className="toolbar-category-row-count">{liveTaskCount}</span>
-                        <span className="toolbar-category-check" aria-hidden="true">
-                          {!isCategoryActive && <Check size={12} strokeWidth={2.5} />}
-                        </span>
-                      </span>
-                    </button>
-
-                    {categoryFilter.categoryOptions.map((cat) => {
-                      const active = categoryFilter.selectedCategories.includes(cat.key);
-                      return (
-                        <button
-                          key={cat.key}
-                          type="button"
-                          className={`toolbar-category-row${active ? " is-selected" : ""}`}
-                          aria-pressed={active}
-                          onClick={() => categoryFilter.toggleCategoryFilter(cat.key)}
+                  <div className="toolbar-popover-body">
+                    <div className="toolbar-popover-section">
+                      <div className="toolbar-popover-label">
+                        <span>Other Tasks</span>
+                      </div>
+                      <div
+                        className="toolbar-segmented-control"
+                        role="group"
+                        aria-label="Non-critical tasks visibility"
+                      >
+                        <Segment
+                          active={Boolean(viewport.showCriticalPath && !viewport.hideNonCriticalTasks)}
+                          onClick={() => {
+                            viewport.setShowCriticalPath(true);
+                            viewport.setHideNonCriticalTasks?.(false);
+                          }}
+                          title="Highlight critical path while keeping other tasks visible"
                         >
-                          <span className="toolbar-category-row-main">
-                            <span className="toolbar-cat-dot" style={{ background: cat.color }} aria-hidden="true" />
-                            <span className="toolbar-category-row-label">{cat.label}</span>
-                          </span>
-                          <span className="toolbar-category-row-right">
-                            <span className="toolbar-category-row-count">{cat.count}</span>
-                            <span className="toolbar-category-check" aria-hidden="true">
-                              {active && <Check size={12} strokeWidth={2.5} />}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
+                          <Eye size={11} />
+                          <span>Keep Visible</span>
+                        </Segment>
+                        <Segment
+                          active={Boolean(viewport.showCriticalPath && viewport.hideNonCriticalTasks)}
+                          onClick={() => {
+                            viewport.setShowCriticalPath(true);
+                            viewport.setHideNonCriticalTasks?.(true);
+                          }}
+                          title="Hide all non-critical tasks to isolate the critical path"
+                        >
+                          <EyeOff size={11} />
+                          <span>Hide Others</span>
+                        </Segment>
+                      </div>
+                      <p className="toolbar-autocolor-caption">
+                        {viewport.showCriticalPath && viewport.hideNonCriticalTasks
+                          ? `Showing only the ${criticalCount} critical ${criticalCount === 1 ? "task" : "tasks"} determining project finish date.`
+                          : "Highlighting critical tasks while keeping all other tasks visible for context."}
+                      </p>
+                    </div>
+                  </div>
 
-                    {categoryFilter.uncategorizedCount > 0 && (
+                  {viewport.showCriticalPath && (
+                    <div className="toolbar-popover-footer">
                       <button
                         type="button"
-                        className={`toolbar-category-row${categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) ? " is-selected" : ""}`}
-                        aria-pressed={categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER)}
-                        onClick={() => categoryFilter.toggleCategoryFilter(UNCATEGORIZED_CATEGORY_FILTER)}
+                        className="toolbar-popover-reset-btn"
+                        onClick={() => {
+                          viewport.setShowCriticalPath(false);
+                          setIsCriticalPopoverOpen(false);
+                        }}
                       >
-                        <span className="toolbar-category-row-main">
-                          <span className="toolbar-cat-dot" style={{ background: "#64748B" }} aria-hidden="true" />
-                          <span className="toolbar-category-row-label">Uncategorized</span>
-                        </span>
-                        <span className="toolbar-category-row-right">
-                          <span className="toolbar-category-row-count">{categoryFilter.uncategorizedCount}</span>
-                          <span className="toolbar-category-check" aria-hidden="true">
-                            {categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) && (
-                              <Check size={12} strokeWidth={2.5} />
-                            )}
-                          </span>
-                        </span>
+                        <X size={11} />
+                        <span>Turn off Critical Path</span>
                       </button>
-                    )}
-                  </div>
-
-                  <div className="toolbar-popover-divider" />
-
-                  <div className="toolbar-popover-section">
-                    <div className="toolbar-popover-label">
-                      <EyeOff size={12} style={{ color: "#818CF8" }} />
-                      <span>Non-Matching Tasks</span>
                     </div>
-                    <div className="toolbar-segmented-control" role="group" aria-label="Category non-matching mode">
-                      <Segment
-                        active={dateFilter.dateFilterBehavior === "dim"}
-                        onClick={() => dateFilter.setDateFilterBehavior("dim")}
-                        title="Dim other categories in context"
-                      >
-                        <EyeOff size={11} style={{ color: "#F59E0B" }} />
-                        <span>Dim</span>
-                      </Segment>
-                      <Segment
-                        active={dateFilter.dateFilterBehavior === "hide"}
-                        onClick={() => dateFilter.setDateFilterBehavior("hide")}
-                        title="Hide non-matching categories completely"
-                      >
-                        <Filter size={11} style={{ color: "#818CF8" }} />
-                        <span>Hide</span>
-                      </Segment>
-                    </div>
-                  </div>
+                  )}
                 </div>
-              </div>
+              </ToolbarPanel>
             )}
           </div>
         )}
-
+        <div className="toolbar-action-cluster">
         {/* Filters Popover Trigger (desktop only; mobile trigger sits in .mobile-toolbar-row) */}
         <div className="toolbar-popover-container">
           {!isMobile && (
@@ -990,13 +1331,14 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             type="button"
             className={`toolbar-btn ${totalActiveFiltersCount > 0 ? "is-active" : ""}`}
             onClick={() => {
-              setIsCategoryPopoverOpen(false);
+              setIsExclusionsPopoverOpen(false);
               setIsSettingsPopoverOpen(false);
+              setIsCriticalPopoverOpen(false);
               setIsFilterPopoverOpen((prev) => !prev);
             }}
             aria-expanded={isFilterPopoverOpen}
             aria-haspopup="dialog"
-            title="Configure task filters (Date scope, Assignee, Category, Critical path, Completed visibility)"
+            title="Configure task filters (Time scope, People, Category, Status, Priority, Traits, Completed visibility)"
           >
             <Filter size={12} />
             <span>Filters</span>
@@ -1009,7 +1351,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
           {/* Grouped Filter Popover Card */}
           {isFilterPopoverOpen && (
-            <ToolbarPanel mobile={isMobile} title="Filters" onClose={() => setIsFilterPopoverOpen(false)}>
+            <ToolbarPanel mobile={isMobile} title={isMobile && mobileFilterTab === "exclude" ? "Exclusions" : "Filters"} onClose={() => setIsFilterPopoverOpen(false)}>
             <div
               ref={filterPopoverRef}
               className="toolbar-popover-card"
@@ -1018,8 +1360,17 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             >
               <div className="toolbar-popover-header">
                 <div className="toolbar-popover-title">
-                  <SlidersHorizontal size={13} style={{ color: "#0284C7" }} />
-                  <span>Filter Settings</span>
+                  {isMobile && mobileFilterTab === "exclude" ? (
+                    <>
+                      <Ban size={13} style={{ color: "#F43F5E" }} />
+                      <span>Exclusions</span>
+                    </>
+                  ) : (
+                    <>
+                      <SlidersHorizontal size={13} style={{ color: "#0284C7" }} />
+                      <span>Filter Settings</span>
+                    </>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1031,14 +1382,88 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 </button>
               </div>
 
+              {isMobile && exclusions && (
+                <div className="toolbar-popover-mode-bar">
+                  <div className="toolbar-segmented-control" role="tablist" aria-label="Filter mode">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mobileFilterTab === "include"}
+                      className={`toolbar-segmented-btn${mobileFilterTab === "include" ? " is-active" : ""}`}
+                      onClick={() => setMobileFilterTab("include")}
+                    >
+                      <Filter size={11} />
+                      <span>Include</span>
+                      {totalActiveFiltersCount > 0 && (
+                        <span className="toolbar-tab-mini-count">{totalActiveFiltersCount}</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mobileFilterTab === "exclude"}
+                      className={`toolbar-segmented-btn${mobileFilterTab === "exclude" ? " is-active is-danger" : ""}`}
+                      onClick={() => setMobileFilterTab("exclude")}
+                    >
+                      <Ban size={11} style={{ color: mobileFilterTab === "exclude" ? "#F43F5E" : undefined }} />
+                      <span>Exclusions</span>
+                      {activeExclusionCount > 0 && (
+                        <span className="toolbar-tab-mini-count is-exclude">{activeExclusionCount}</span>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="toolbar-popover-body">
+              {isMobile && exclusions && mobileFilterTab === "exclude" ? (
+                <ExclusionsPanel
+                  exclusions={exclusions}
+                  categoryFilter={categoryFilter}
+                  people={people}
+                  attributeFilter={attributeFilter}
+                  dateFilter={dateFilter}
+                  tasks={tasks}
+                  liveTaskCount={liveTaskCount}
+                  excludedTasksCount={dateFilter.excludedTasksCount ?? 0}
+                  assigneeCounts={assigneeCounts}
+                  unassignedCount={unassignedCount}
+                />
+              ) : (
+              <>
               {/* Group 1: Time Scope / Date Presets */}
+              {(() => {
+                const hasDateConflict = Boolean(
+                  exclusions &&
+                    doesDateFilterOverlapExclusions(
+                      dateFilter.dateFilterMode,
+                      dateFilter.dateFilterValue,
+                      dateFilter.dateFilterRangeStart,
+                      dateFilter.dateFilterRangeEnd,
+                      exclusions.exclusions.dateScope
+                    )
+                );
+                return (
               <div className="toolbar-popover-section">
                 <div className="toolbar-popover-label">
                   <Calendar size={12} style={{ color: "#38BDF8" }} />
                   <span>Time Scope</span>
+                  {isDateActive && (
+                    <button
+                      type="button"
+                      className="toolbar-popover-clear-btn"
+                      style={{ marginLeft: "auto" }}
+                      onClick={() => {
+                        dateFilter.setDateFilterMode("all");
+                        dateFilter.setDateFilterRangeStart("");
+                        dateFilter.setDateFilterRangeEnd("");
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
                 </div>
-                <div className="toolbar-segmented-control" role="group" aria-label="Date presets">
+                <div className="toolbar-segmented-control is-grid-3" role="group" aria-label="Date presets">
                   <Segment active={dateFilter.dateFilterMode === "all"}
                     onClick={() => dateFilter.setDateFilterMode("all")}
                     title="Show all tasks"
@@ -1046,18 +1471,42 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     All
                   </Segment>
                   <Segment active={dateFilter.dateFilterMode === "today"}
+                    conflict={hasDateConflict}
                     onClick={() => dateFilter.setDateFilterMode("today")}
                     title={`Filter tasks active today (${getTodayISODate()})`}
                   >
                     Today
                   </Segment>
                   <Segment active={dateFilter.dateFilterMode === "week"}
+                    conflict={hasDateConflict}
                     onClick={() => dateFilter.setDateFilterMode("week")}
                     title="Filter tasks active this week"
                   >
                     This Week
                   </Segment>
-                  <Segment active={dateFilter.dateFilterMode === "range" || dateFilter.dateFilterMode === "date"}
+                  <Segment active={dateFilter.dateFilterMode === "overdue"}
+                    conflict={hasDateConflict}
+                    onClick={() => dateFilter.setDateFilterMode("overdue")}
+                    title="Filter overdue unfinished tasks"
+                  >
+                    Overdue
+                  </Segment>
+                  <Segment active={dateFilter.dateFilterMode === "date"}
+                    conflict={hasDateConflict}
+                    onClick={() => {
+                      if (dateFilter.dateFilterMode === "date") {
+                        dateFilter.setDateFilterMode("all");
+                      } else {
+                        dateFilter.setDateFilterMode("date");
+                        if (!dateFilter.dateFilterValue) dateFilter.setDateFilterValue(getTodayISODate());
+                      }
+                    }}
+                    title="Filter tasks active on a specific date"
+                  >
+                    Date
+                  </Segment>
+                  <Segment active={dateFilter.dateFilterMode === "range"}
+                    conflict={hasDateConflict}
                     onClick={() => {
                       if (dateFilter.dateFilterMode === "range") {
                         dateFilter.setDateFilterMode("all");
@@ -1071,6 +1520,24 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     Custom
                   </Segment>
                 </div>
+                {hasDateConflict && (
+                  <div className="toolbar-conflict-hint" role="note" style={{ marginTop: "6px" }}>
+                    Date scope overlaps Exclusions — Exclusions take priority.
+                  </div>
+                )}
+
+                {dateFilter.dateFilterMode === "date" && (
+                  <div className="toolbar-popover-date-row" style={{ marginTop: "6px" }}>
+                    <input
+                      type="date"
+                      className="toolbar-date-input"
+                      value={dateFilter.dateFilterValue}
+                      onChange={(e) => dateFilter.setDateFilterValue(e.target.value)}
+                      title="Filter Specific Date"
+                      aria-label="Filter specific date"
+                    />
+                  </div>
+                )}
 
                 {/* Conditional Date Range Inputs inside Popover */}
                 {dateFilter.dateFilterMode === "range" && (
@@ -1095,241 +1562,193 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   </div>
                 )}
               </div>
+                );
+              })()}
 
-              {/* Group 2: Assignee & Team */}
-              {people.setSelectedPersonFilter && (
-                <div className="toolbar-popover-section">
-                  <div className="toolbar-popover-label">
-                    <Users size={12} style={{ color: "#38BDF8" }} />
-                    <span>Assignee &amp; Team</span>
-                  </div>
-                  <div className="toolbar-select-wrap">
-                    <select
-                      className="toolbar-select"
-                      value={people.selectedPersonFilter || "all"}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        people.setSelectedPersonFilter(val);
-                        if (val === "sort:assignee") viewport?.setTaskSort?.(null);
-                      }}
-                      aria-label="Select assignee or team filter"
-                    >
-                      <option value="all">All People &amp; Teams</option>
-                      <option value="sort:assignee">Sort by Assignee (A-Z)</option>
-                      {people.teams && people.teams.length > 0 && (
-                        <optgroup label="Teams / Squads">
-                          {people.teams.map((tm) => (
-                            <option key={tm.id} value={`team:${tm.id}`}>
-                              Team: {tm.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {people.effectivePeople && people.effectivePeople.length > 0 && (
-                        <optgroup label="Team Members">
-                          {people.effectivePeople.map((p) => {
-                            const count =
-                              (assigneeCounts.get(p.name) || 0) + (p.id !== p.name ? assigneeCounts.get(p.id) || 0 : 0);
-                            return (
-                              <option key={p.id} value={p.id}>
-                                {p.name}{count > 0 ? ` (${count} tasks)` : ""}
-                              </option>
-                            );
-                          })}
-                        </optgroup>
-                      )}
-                    </select>
-                  </div>
-                </div>
-              )}
+              <div className="toolbar-popover-divider" />
 
-              {/* Group 3: Category (Worksheet-scoped, multi-select) */}
-              {categoryFilter && (
-                <div className="toolbar-popover-section">
-                  <div className="toolbar-popover-label">
-                    <Tag size={12} style={{ color: categoryFilter.activeCategoryMeta?.color || "#A855F7" }} />
-                    <span>Category</span>
-                    {categoryFilter.selectedCategories.length > 1 && (
-                      <span className="toolbar-category-subbadge">{categoryFilter.selectedCategories.length} selected</span>
-                    )}
-                    {isCategoryActive && (
-                      <button
-                        type="button"
-                        className="toolbar-popover-clear-btn"
-                        style={{ marginLeft: categoryFilter.selectedCategories.length > 1 ? "4px" : "auto" }}
-                        onClick={categoryFilter.clearCategoryFilter}
-                        title="Show all categories"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  <div className="toolbar-select-wrap">
-                    <select
-                      className="toolbar-select"
-                      value={categoryFilter.selectedCategoryFilter}
-                      onChange={(e) => {
-                        if (e.target.value !== "__multi__") {
-                          categoryFilter.setSelectedCategoryFilter(e.target.value);
-                        }
-                      }}
-                      aria-label="Select category filter"
-                    >
-                      <option value="all">All Categories</option>
-                      {categoryFilter.selectedCategories.length > 1 && (
-                        <option value="__multi__" hidden>
-                          {categoryFilter.selectedCategories.length} Categories selected
-                        </option>
-                      )}
-                      {categoryFilter.categoryOptions.length > 0 && (
-                        <optgroup label="Worksheet Categories">
-                          {categoryFilter.categoryOptions.map((cat) => (
-                            <option key={cat.key} value={cat.key}>
-                              {cat.label}{cat.count > 0 ? ` (${cat.count === 1 ? "1 task" : `${cat.count} tasks`})` : ""}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {categoryFilter.uncategorizedCount > 0 && (
-                        <option value={UNCATEGORIZED_CATEGORY_FILTER}>
-                          Uncategorized ({categoryFilter.uncategorizedCount === 1 ? "1 task" : `${categoryFilter.uncategorizedCount} tasks`})
-                        </option>
-                      )}
-                    </select>
-                  </div>
-                  {(categoryFilter.categoryOptions.length > 0 || categoryFilter.uncategorizedCount > 0) && (
-                    <div className="toolbar-category-pills" role="group" aria-label="Toggle categories">
-                      {categoryFilter.categoryOptions.map((cat) => {
+              {/* Band 2: Filter By — Progressive Rule Builder (mirrors Exclusions -> Exclude By) */}
+              {(() => {
+                const filterCriteriaCount =
+                  (isPersonActive ? 1 : 0) +
+                  (categoryFilter?.selectedCategories.length || 0) +
+                  (attributeFilter?.activeAttributeRuleCount || 0);
+                const canFilterPeople = typeof people.setSelectedPersonFilter === "function";
+                const hasAssigneeConflict = Boolean(
+                  canFilterPeople &&
+                    (exclusions?.exclusions.assignees || []).some((key) =>
+                      isAssigneeKeyConflictingWithPersonFilter(key, people.selectedPersonFilter, people.effectivePeople)
+                    )
+                );
+                const hasCategoryConflict = Boolean(
+                  exclusions &&
+                    categoryFilter?.selectedCategories.some((k) => exclusions.exclusions.categories.includes(k))
+                );
+                const categoryOptions: SearchablePickerOption[] = categoryFilter
+                  ? [
+                      ...categoryFilter.categoryOptions.map((cat): SearchablePickerOption => {
+                        const excluded = Boolean(exclusions?.exclusions.categories.includes(cat.key));
                         const active = categoryFilter.selectedCategories.includes(cat.key);
-                        return (
-                          <button
-                            key={cat.key}
-                            type="button"
-                            className={`toolbar-category-pill${active ? " is-active" : ""}`}
-                            aria-pressed={active}
-                            onClick={() => categoryFilter.toggleCategoryFilter(cat.key)}
-                            title={active ? `Remove ${cat.label} filter` : `Add ${cat.label} to category filter`}
-                          >
-                            <span className="toolbar-cat-dot" style={{ background: cat.color }} aria-hidden="true" />
-                            <span>{cat.label}</span>
-                            <span className="toolbar-category-pill-count">{cat.count}</span>
-                            {active && <Check size={10} strokeWidth={2.5} aria-hidden="true" />}
-                          </button>
-                        );
-                      })}
-                      {categoryFilter.uncategorizedCount > 0 && (
-                        <button
-                          type="button"
-                          className={`toolbar-category-pill${categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) ? " is-active" : ""}`}
-                          aria-pressed={categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER)}
-                          onClick={() => categoryFilter.toggleCategoryFilter(UNCATEGORIZED_CATEGORY_FILTER)}
-                        >
-                          <span className="toolbar-cat-dot" style={{ background: "#64748B" }} aria-hidden="true" />
-                          <span>Uncategorized</span>
-                          <span className="toolbar-category-pill-count">{categoryFilter.uncategorizedCount}</span>
-                          {categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) && (
-                            <Check size={10} strokeWidth={2.5} aria-hidden="true" />
-                          )}
-                        </button>
-                      )}
+                        return {
+                          key: cat.key,
+                          label: cat.label,
+                          color: cat.color,
+                          count: cat.count,
+                          oppositeBadge: excluded ? "Excluded" : null,
+                          conflict: active && excluded
+                        };
+                      }),
+                      ...(categoryFilter.uncategorizedCount > 0
+                        ? [
+                            {
+                              key: UNCATEGORIZED_CATEGORY_FILTER,
+                              label: "Uncategorized",
+                              color: "#64748B",
+                              count: categoryFilter.uncategorizedCount,
+                              oppositeBadge: exclusions?.exclusions.categories.includes(UNCATEGORIZED_CATEGORY_FILTER)
+                                ? ("Excluded" as const)
+                                : null,
+                              conflict: Boolean(
+                                categoryFilter.selectedCategories.includes(UNCATEGORIZED_CATEGORY_FILTER) &&
+                                  exclusions?.exclusions.categories.includes(UNCATEGORIZED_CATEGORY_FILTER)
+                              )
+                            }
+                          ]
+                        : [])
+                    ]
+                  : [];
+
+                return (
+                  <TaskRuleBuilder
+                    mode="include"
+                    activeCount={filterCriteriaCount}
+                    onClearAll={() => {
+                      if (isPersonActive && canFilterPeople) people.setSelectedPersonFilter("all");
+                      categoryFilter?.clearCategoryFilter();
+                      attributeFilter?.clearAttributeFilter();
+                    }}
+                    includePeople={
+                      canFilterPeople
+                        ? {
+                            people,
+                            assigneeCounts,
+                            unassignedCount,
+                            isPersonActive,
+                            hasConflict: hasAssigneeConflict,
+                            onSelectSortAssignee: () => viewport?.setTaskSort?.(null)
+                          }
+                        : undefined
+                    }
+                    category={
+                      categoryFilter && categoryOptions.length > 0
+                        ? {
+                            options: categoryOptions,
+                            selectedKeys: categoryFilter.selectedCategories,
+                            onToggle: categoryFilter.toggleCategoryFilter,
+                            onClear: categoryFilter.clearCategoryFilter,
+                            liveTaskCount,
+                            hasConflict: hasCategoryConflict
+                          }
+                        : undefined
+                    }
+                    attributes={
+                      attributeFilter
+                        ? {
+                            value: attributeFilter.attributeFilter,
+                            opposite: exclusions?.exclusions.attributes,
+                            summary: attributeFilter.attributeSummary,
+                            onToggleStatus: attributeFilter.toggleStatusFilter,
+                            onTogglePriority: attributeFilter.togglePriorityFilter,
+                            onToggleFlag: attributeFilter.toggleFlagFilter,
+                            onToggleTag: attributeFilter.toggleTagFilter,
+                            onTogglePhase: attributeFilter.togglePhaseFilter,
+                            onToggleCustomFieldValue: attributeFilter.toggleCustomFieldValueFilter,
+                            onToggleCustomFieldPresence: attributeFilter.toggleCustomFieldPresenceFilter,
+                            onRemoveCustomField: attributeFilter.removeCustomFieldFilter,
+                            onClear: attributeFilter.clearAttributeFilter
+                          }
+                        : undefined
+                    }
+                  />
+                );
+              })()}
+
+              <div className="toolbar-popover-divider" />
+
+              {/* Band 3: Display (mirrors Exclusions -> Display at bottom) */}
+              <div className="toolbar-popover-section">
+                <div className="toolbar-popover-label">
+                  <Eye size={12} style={{ color: "#10B981" }} />
+                  <span>Display</span>
+                </div>
+
+                {dateFilter.setCompletedFilterMode && (
+                  <div className="toolbar-attr-subgroup">
+                    <div className="toolbar-attr-sublabel">
+                      <span>Completed Tasks</span>
                     </div>
-                  )}
-                </div>
-              )}
-
-              {/* Group 3: Schedule Analysis (Critical Path) */}
-              {activeView === "gantt" && viewport && (
-                <div className="toolbar-popover-section">
-                  <div className="toolbar-popover-label">
-                    <Zap size={12} style={{ color: "#F59E0B" }} />
-                    <span>Schedule Analysis</span>
+                    <div className="toolbar-segmented-control" role="group" aria-label="Completed tasks display mode">
+                      <Segment active={dateFilter.completedFilterMode === "show"}
+                        onClick={() => dateFilter.setCompletedFilterMode?.("show")}
+                        title="Show completed tasks normally"
+                      >
+                        <Eye size={11} />
+                        <span>Show</span>
+                      </Segment>
+                      <Segment active={dateFilter.completedFilterMode === "dim"}
+                        onClick={() => dateFilter.setCompletedFilterMode?.("dim")}
+                        title="Dim completed tasks to emphasize active work"
+                      >
+                        <EyeOff size={11} style={{ color: "#F59E0B" }} />
+                        <span>Dim</span>
+                      </Segment>
+                      <Segment active={dateFilter.completedFilterMode === "filter"} danger
+                        onClick={() => dateFilter.setCompletedFilterMode?.("filter")}
+                        title="Completely hide completed tasks from view"
+                      >
+                        <Filter size={11} style={{ color: "#EF4444" }} />
+                        <span>Hide</span>
+                      </Segment>
+                    </div>
                   </div>
-                  <button
-                    type="button" role="switch" aria-checked={viewport.showCriticalPath}
-                    aria-label="Toggle Critical Path"
-                    className="toolbar-switch-row"
-                    onClick={() => { viewport.setShowCriticalPath((prev: boolean) => !prev); if (isMobile) triggerHaptic("success"); }}
-                    title="Toggle Critical Path Highlighting"
-                  >
-                    <span className="toolbar-switch-info">
-                      <span className="toolbar-switch-title">
-                        Highlight Critical Path {criticalCount > 0 ? `(${criticalCount} tasks)` : ""}
-                      </span>
-                      <span className="toolbar-switch-desc">Emphasize dependent tasks determining project finish date</span>
-                    </span>
-                    <span className={`toolbar-toggle-switch ${viewport.showCriticalPath ? "is-active" : ""}`} aria-hidden="true"><span className="toolbar-toggle-thumb" /></span>
-                  </button>
-                </div>
-              )}
+                )}
 
-              {/* Group 4: Completed Tasks */}
-              {dateFilter.setCompletedFilterMode && (
-                <div className="toolbar-popover-section">
-                  <div className="toolbar-popover-label">
-                    <CheckCircle2 size={12} style={{ color: "#10B981" }} />
-                    <span>Completed Tasks</span>
+                <div className="toolbar-attr-subgroup">
+                  <div className="toolbar-attr-sublabel">
+                    <span>Non-Matching Tasks</span>
                   </div>
-                  <div className="toolbar-segmented-control" role="group" aria-label="Completed tasks display mode">
-                    <Segment active={dateFilter.completedFilterMode === "show"}
-                      onClick={() => dateFilter.setCompletedFilterMode?.("show")}
-                      title="Show completed tasks normally"
-                    >
-                      <Eye size={11} />
-                      <span>Show</span>
-                    </Segment>
-                    <Segment active={dateFilter.completedFilterMode === "dim"}
-                      onClick={() => dateFilter.setCompletedFilterMode?.("dim")}
-                      title="Dim completed tasks to emphasize active work"
+                  <div className="toolbar-segmented-control" role="group" aria-label="Non-matching tasks display mode">
+                    <Segment active={dateFilter.dateFilterBehavior === "dim"}
+                      onClick={() => dateFilter.setDateFilterBehavior("dim")}
+                      title="Dim: keep every task visible in context, fading non-matching ones"
                     >
                       <EyeOff size={11} style={{ color: "#F59E0B" }} />
-                      <span>Dim</span>
+                      <span>Dim in Context</span>
                     </Segment>
-                    <Segment active={dateFilter.completedFilterMode === "filter"} danger
-                      onClick={() => dateFilter.setCompletedFilterMode?.("filter")}
-                      title="Completely hide completed tasks from view"
+                    <Segment active={dateFilter.dateFilterBehavior === "hide"}
+                      onClick={() => dateFilter.setDateFilterBehavior("hide")}
+                      title="Hide: strictly display only matching tasks"
                     >
-                      <Filter size={11} style={{ color: "#EF4444" }} />
+                      <Filter size={11} style={{ color: "#818CF8" }} />
                       <span>Hide</span>
                     </Segment>
                   </div>
                 </div>
-              )}
-
-              {/* Group 5: Non-Matching Filtered Tasks */}
-              <div className="toolbar-popover-section">
-                <div className="toolbar-popover-label">
-                  <EyeOff size={12} style={{ color: "#818CF8" }} />
-                  <span>Non-Matching Filtered Tasks</span>
-                </div>
-                <div className="toolbar-segmented-control" role="group" aria-label="Non-matching tasks display mode">
-                  <Segment active={dateFilter.dateFilterBehavior === "dim"}
-                    onClick={() => dateFilter.setDateFilterBehavior("dim")}
-                    title="Dim: keep every task visible in context, fading non-matching ones"
-                  >
-                    <EyeOff size={11} style={{ color: "#F59E0B" }} />
-                    <span>Dim in Context</span>
-                  </Segment>
-                  <Segment active={dateFilter.dateFilterBehavior === "hide"}
-                    onClick={() => dateFilter.setDateFilterBehavior("hide")}
-                    title="Hide: strictly display only matching tasks"
-                  >
-                    <Filter size={11} style={{ color: "#818CF8" }} />
-                    <span>Hide</span>
-                  </Segment>
-                </div>
               </div>
+              </>
+              )}
               </div>
 
               {/* Popover Footer: Quick Reset */}
-              {totalActiveFiltersCount > 0 && (
+              {((isMobile && mobileFilterTab === "exclude" ? isExclusionActive : totalActiveFiltersCount > 0)) && (
                 <div className="toolbar-popover-footer">
                   <button
                     type="button"
                     className="toolbar-popover-reset-btn"
-                    onClick={clearAllFilters}
+                    onClick={isMobile && mobileFilterTab === "exclude" ? exclusions?.clearExclusions : clearIncludeFilters}
                   >
                     <RotateCcw size={11} />
-                    <span>Reset all filters</span>
+                    <span>{isMobile && mobileFilterTab === "exclude" ? "Clear exclusions" : "Reset all filters"}</span>
                   </button>
                 </div>
               )}
@@ -1337,6 +1756,97 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             </ToolbarPanel>
           )}
         </div>
+
+        {/* Exclusions (Negative Filter) Popover Trigger (desktop; mobile uses Exclusions tab in Filter sheet) */}
+        {!isMobile && exclusions && (
+          <div className="toolbar-popover-container">
+            <button
+              ref={exclusionsTriggerRef}
+              type="button"
+              className={`toolbar-btn toolbar-exclusions-btn ${isExclusionActive ? "is-active is-exclusion-active" : ""}`}
+              onClick={() => {
+                setIsFilterPopoverOpen(false);
+                setIsSettingsPopoverOpen(false);
+                setIsCriticalPopoverOpen(false);
+                setIsExclusionsPopoverOpen((prev) => !prev);
+              }}
+              aria-expanded={isExclusionsPopoverOpen}
+              aria-haspopup="dialog"
+              title="Exclude categories, people/teams, dates, or attributes (Status, Priority, Flags, Tags, Custom fields)"
+            >
+              <Ban size={12} style={isExclusionActive ? { color: "#F43F5E" } : undefined} />
+              <span>Exclusions</span>
+              {activeExclusionCount > 0 && (
+                <span className="toolbar-badge-count is-exclude">{activeExclusionCount}</span>
+              )}
+              <ChevronDown size={11} className={`toolbar-chevron ${isExclusionsPopoverOpen ? "is-open" : ""}`} />
+            </button>
+
+            {isExclusionsPopoverOpen && (
+              <div
+                ref={exclusionsPopoverRef}
+                className="toolbar-popover-card toolbar-exclusions-card"
+                role="dialog"
+                aria-label="Exclusions"
+              >
+                <div className="toolbar-popover-header">
+                  <div className="toolbar-popover-title">
+                    <Ban size={13} style={{ color: "#F43F5E" }} />
+                    <span>Exclusions</span>
+                  </div>
+                  <div className="toolbar-popover-header-actions">
+                    {isExclusionActive && (
+                      <button
+                        type="button"
+                        className="toolbar-popover-clear-btn is-exclude"
+                        onClick={exclusions.clearExclusions}
+                        title="Clear all exclusions"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="toolbar-popover-close"
+                      onClick={() => setIsExclusionsPopoverOpen(false)}
+                      aria-label="Close exclusions"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="toolbar-popover-body">
+                  <ExclusionsPanel
+                    exclusions={exclusions}
+                    categoryFilter={categoryFilter}
+                    people={people}
+                    attributeFilter={attributeFilter}
+                    dateFilter={dateFilter}
+                    tasks={tasks}
+                    liveTaskCount={liveTaskCount}
+                    excludedTasksCount={dateFilter.excludedTasksCount ?? 0}
+                    assigneeCounts={assigneeCounts}
+                    unassignedCount={unassignedCount}
+                  />
+                </div>
+
+                {isExclusionActive && (
+                  <div className="toolbar-popover-footer">
+                    <button
+                      type="button"
+                      className="toolbar-popover-reset-btn"
+                      onClick={exclusions.clearExclusions}
+                    >
+                      <RotateCcw size={11} />
+                      <span>Clear exclusions</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Settings Popover */}
         {viewport && (
@@ -1347,8 +1857,9 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
               type="button"
               className={`toolbar-btn ${isSettingsPopoverOpen ? "is-active" : ""}`}
               onClick={() => {
-                setIsCategoryPopoverOpen(false);
                 setIsFilterPopoverOpen(false);
+                setIsExclusionsPopoverOpen(false);
+                setIsCriticalPopoverOpen(false);
                 setIsSettingsPopoverOpen((prev) => !prev);
               }}
               aria-expanded={isSettingsPopoverOpen}

@@ -22,7 +22,12 @@ import {
   Task,
   ViewportOptions,
   JanttOptions,
+  dayShadingEquals,
   renderJantt,
+  selectedCategoriesEquals,
+  taskAttributeFilterEquals,
+  taskExclusionsEquals,
+  taskSortEquals,
   JanttInstance
 } from "@jantt/core";
 
@@ -33,13 +38,20 @@ import {
 const STATEFUL_VIEWPORT_KEYS: (keyof ViewportOptions)[] = [
   "scale",
   "dayWidth",
+  "timeFormat",
   "linkRouting",
   "rowHeight",
   "rowHeightMode",
   "showCriticalPath",
   "showBaselines",
+  "dayShading",
   "autoCascade",
-  "selectedDate"
+  "autoColor",
+  "selectedDate",
+  "selectedCategories",
+  "attributeFilter",
+  "exclusions",
+  "taskSort"
 ];
 
 /** Scalar viewport props that trigger an update when they change. */
@@ -66,7 +78,21 @@ function viewportUpdate(
   next: ViewportOptions | undefined,
   engineDayWidth: number
 ): ViewportOptions | null {
-  const changed = new Set(WATCHED_VIEWPORT_KEYS.filter((key) => prev?.[key] !== next?.[key]));
+  const changed = new Set(
+    WATCHED_VIEWPORT_KEYS.filter((key) =>
+      key === "dayShading"
+        ? !dayShadingEquals(prev?.dayShading, next?.dayShading)
+        : key === "selectedCategories"
+        ? !selectedCategoriesEquals(prev?.selectedCategories, next?.selectedCategories)
+        : key === "attributeFilter"
+        ? !taskAttributeFilterEquals(prev?.attributeFilter, next?.attributeFilter)
+        : key === "exclusions"
+        ? !taskExclusionsEquals(prev?.exclusions, next?.exclusions)
+        : key === "taskSort"
+        ? !taskSortEquals(prev?.taskSort, next?.taskSort)
+        : prev?.[key] !== next?.[key]
+    )
+  );
   // The engine already shows this zoom (it reported it through day-width-change/viewport-change).
   // A scale forwarded without its dayWidth would snap the zoom to the scale's default.
   if (changed.has("dayWidth") && next?.dayWidth === engineDayWidth) {
@@ -76,6 +102,18 @@ function viewportUpdate(
   if (changed.size === 0) return null;
 
   const forwarded: ViewportOptions = { ...next };
+  if (changed.has("selectedCategories") && next?.selectedCategories === undefined) {
+    forwarded.selectedCategories = [];
+  }
+  if (changed.has("attributeFilter") && next?.attributeFilter === undefined) {
+    forwarded.attributeFilter = null;
+  }
+  if (changed.has("exclusions") && next?.exclusions === undefined) {
+    forwarded.exclusions = null;
+  }
+  if (changed.has("taskSort") && next?.taskSort === undefined) {
+    forwarded.taskSort = null;
+  }
   STATEFUL_VIEWPORT_KEYS.forEach((key) => {
     if (!changed.has(key)) delete forwarded[key];
   });

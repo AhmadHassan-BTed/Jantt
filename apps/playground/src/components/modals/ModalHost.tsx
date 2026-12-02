@@ -213,6 +213,7 @@ export const Modal: React.FC<ModalProps> = ({
     // Escape while focus has fallen back to <body>, e.g. after the focused element was removed.
     const handleDocumentKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !isTopModal(id)) return;
+      if (document.querySelector('[data-nested-picker-popup="true"]')) return;
       const active = document.activeElement;
       if (active && active !== document.body) return;
       event.preventDefault();
@@ -242,6 +243,7 @@ export const Modal: React.FC<ModalProps> = ({
     // Keep keys typed in a dialog away from the app's global shortcuts behind it.
     event.stopPropagation();
     if (event.key === "Escape") {
+      if (document.querySelector('[data-nested-picker-popup="true"]')) return;
       if (!event.defaultPrevented && !event.nativeEvent.isComposing && isTopModal(id)) {
         event.preventDefault();
         onCloseRef.current();

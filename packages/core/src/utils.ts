@@ -122,6 +122,8 @@ export interface ViewportSnapshotState {
   autoColor?: AutoColorConfig;
   selectedDate: string | null;
   selectedCategories?: string[];
+  attributeFilter?: ViewportOptions["attributeFilter"];
+  exclusions?: ViewportOptions["exclusions"];
   taskSort?: TaskSortConfig | null;
   showDateFilterBadge?: boolean;
   filterTasksByDate?: boolean;
@@ -148,6 +150,8 @@ export function buildViewportSnapshot(state: ViewportSnapshotState): ViewportOpt
     ...(state.autoColor !== undefined ? { autoColor: state.autoColor } : {}),
     selectedDate: state.selectedDate,
     ...(state.selectedCategories !== undefined ? { selectedCategories: state.selectedCategories } : {}),
+    ...(state.attributeFilter !== undefined ? { attributeFilter: state.attributeFilter } : {}),
+    ...(state.exclusions !== undefined ? { exclusions: state.exclusions } : {}),
     ...(state.taskSort !== undefined ? { taskSort: state.taskSort } : {}),
     ...(state.showDateFilterBadge !== undefined ? { showDateFilterBadge: state.showDateFilterBadge } : {}),
     ...(state.filterTasksByDate !== undefined ? { filterTasksByDate: state.filterTasksByDate } : {}),

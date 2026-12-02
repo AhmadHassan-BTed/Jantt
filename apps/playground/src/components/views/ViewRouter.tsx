@@ -14,6 +14,8 @@ import type { ViewportWithAutoColor } from "../layout/ViewToolbar";
 import { AutoColorLegendBar } from "../common/AutoColorLegendBar";
 import type { useDateFilter } from "../../hooks/useDateFilter";
 import type { WorksheetCategoryFilterControls } from "../../hooks/useWorksheetCategoryFilter";
+import type { WorksheetAttributeFilterControls } from "../../hooks/useWorksheetAttributeFilter";
+import type { WorksheetExclusionControls } from "../../hooks/useWorksheetExclusions";
 import type { useTaskActions } from "../../hooks/useTaskActions";
 import type { usePeopleTeams } from "../../hooks/usePeopleTeams";
 import type { useTaskDetailSidebar } from "../../hooks/useTaskDetailSidebar";
@@ -74,6 +76,9 @@ export interface ViewRouterProps {
   viewport: ViewportWithAutoColor;
   dateFilter: ReturnType<typeof useDateFilter>;
   categoryFilter?: WorksheetCategoryFilterControls;
+  attributeFilter?: WorksheetAttributeFilterControls;
+  exclusions?: WorksheetExclusionControls;
+  criticalTaskIds?: ReadonlySet<string>;
   tasks: ReturnType<typeof useTaskActions>;
   people: ReturnType<typeof usePeopleTeams>;
   taskDetail: ReturnType<typeof useTaskDetailSidebar>;
@@ -150,6 +155,9 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
   viewport,
   dateFilter,
   categoryFilter,
+  attributeFilter,
+  exclusions,
+  criticalTaskIds,
   tasks,
   people,
   taskDetail,
@@ -188,20 +196,26 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
     () => (parsedData ? buildAutoColorPlanContext(parsedData, viewport.autoColor) : null),
     [parsedData, viewport.autoColor]
   );
+  const liveTaskCount = React.useMemo(
+    () => (parsedData?.tasks || []).filter((t) => !t._deleted).length,
+    [parsedData]
+  );
+  const availableCategoryKeys = React.useMemo(
+    () => categoryFilter?.categoryOptions.map((c) => c.key) || [],
+    [categoryFilter?.categoryOptions]
+  );
+  const isAllChartTasksHidden = Boolean(
+    (activeView === "gantt" || activeView === "canvas") &&
+    liveTaskCount > 0 &&
+    ganttDisplayData &&
+    ganttDisplayData.tasks.length === 0
+  );
 
   if (!parsedData) {
     return <EmptyChartState />;
   }
 
   const commitFullPlan = commitPlan ?? handleGanttCommit;
-  const liveTaskCount = React.useMemo(
-    () => (parsedData.tasks || []).filter((t) => !t._deleted).length,
-    [parsedData.tasks]
-  );
-  const availableCategoryKeys = React.useMemo(
-    () => categoryFilter?.categoryOptions.map((c) => c.key) || [],
-    [categoryFilter?.categoryOptions]
-  );
 
   return (
     <>
@@ -226,6 +240,8 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           dateFilter={dateFilter}
           people={people}
           categoryFilter={categoryFilter}
+          attributeFilter={attributeFilter}
+          exclusions={exclusions}
           tasks={parsedData.tasks}
           cpmOptions={{
             defaultGapDays: parsedData.meta?.defaultGapDays,
@@ -257,17 +273,76 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           onDismiss={() => setDismissedLegendStrategy(autoColorCtx.config.strategy)}
           onTurnOff={() => viewport.setAutoColorStrategy?.("off")}
           selectedCategories={categoryFilter?.selectedCategories}
+          excludedCategories={exclusions?.exclusions.categories}
           availableCategoryKeys={availableCategoryKeys}
           uncategorizedCount={categoryFilter?.uncategorizedCount}
           onToggleCategory={categoryFilter?.toggleCategoryFilter}
+          onToggleExcludedCategory={exclusions?.toggleExcludedCategory}
           onClearCategories={categoryFilter?.clearCategoryFilter}
+          onClearExcludedCategories={
+            exclusions ? () => exclusions.setExclusions((prev) => ({ ...prev, categories: [] })) : undefined
+          }
         />
       )}
 
       <ViewErrorBoundary resetKey={activeView}>
         <React.Suspense fallback={viewLoadingFallback}>
-          {activeView === "gantt" && ganttDisplayData && (
-            <Jantt
+          {isAllChartTasksHidden ? (
+            <div className="chart-empty-filter-overlay" role="status" aria-live="polite">
+              <div className="today-empty-state">
+                <h3>No matching tasks</h3>
+                <p>
+                  {dateFilter.excludedTasksCount > 0
+                    ? `${dateFilter.excludedTasksCount} excluded • All ${liveTaskCount} task${liveTaskCount === 1 ? "" : "s"} filtered out of view.`
+                    : `All ${liveTaskCount} task${liveTaskCount === 1 ? "" : "s"} hidden by active filters or exclusions.`}
+                </p>
+                <div className="chart-empty-filter-actions">
+                  {activeView === "gantt" && viewport.showCriticalPath && viewport.hideNonCriticalTasks && (
+                    <button
+                      type="button"
+                      className="date-filter-reset-btn"
+                      onClick={() => viewport.setHideNonCriticalTasks?.(false)}
+                    >
+                      Show Non-Critical Tasks
+                    </button>
+                  )}
+                  {exclusions?.isExclusionActive && (
+                    <button
+                      type="button"
+                      className="date-filter-reset-btn"
+                      onClick={() => exclusions.clearExclusions()}
+                    >
+                      Clear Exclusions
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`date-filter-reset-btn ${exclusions?.isExclusionActive ? "is-secondary" : ""}`}
+                    onClick={() => {
+                      dateFilter.setDateFilterMode("all");
+                      dateFilter.setDateFilterRangeStart("");
+                      dateFilter.setDateFilterRangeEnd("");
+                      dateFilter.setDateFilterBehavior("dim");
+                      dateFilter.setCompletedFilterMode?.("show");
+                      if (people.selectedPersonFilter !== "all" && !people.selectedPersonFilter.startsWith("sort:")) {
+                        people.setSelectedPersonFilter("all");
+                      }
+                      categoryFilter?.clearCategoryFilter();
+                      attributeFilter?.clearAttributeFilter();
+                      exclusions?.clearExclusions();
+                      viewport.setHideNonCriticalTasks?.(false);
+                      viewport.setShowCriticalPath?.(false);
+                    }}
+                  >
+                    Reset All Filters
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              {activeView === "gantt" && ganttDisplayData && (
+                <Jantt
               showSplit={showMobileTaskList}
               onToggleSplit={isMobile ? handleToggleMobileTaskList : undefined}
               onPreviewOpen={taskDetail.openTaskDetailSidebar}
@@ -409,6 +484,8 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               scrollToTodayTrigger={jumpToTodayCount}
             />
           )}
+            </>
+          )}
 
           {activeView === "kanban" && (
             <KanbanView
@@ -427,6 +504,26 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               teams={people.teams}
               selectedPersonFilter={people.selectedPersonFilter}
               selectedCategoryFilter={categoryFilter?.selectedCategories}
+              attributeFilter={attributeFilter?.attributeFilter}
+              exclusions={exclusions?.exclusions}
+              exclusionBehavior={exclusions?.exclusionBehavior}
+              criticalTaskIds={criticalTaskIds}
+              onClearAttributes={attributeFilter?.clearAttributeFilter}
+              onClearExclusions={exclusions?.clearExclusions}
+              onResetAllFilters={() => {
+                dateFilter.setDateFilterMode("all");
+                dateFilter.setDateFilterRangeStart("");
+                dateFilter.setDateFilterRangeEnd("");
+                dateFilter.setDateFilterBehavior("dim");
+                dateFilter.setCompletedFilterMode?.("show");
+                if (people.selectedPersonFilter !== "all" && !people.selectedPersonFilter.startsWith("sort:")) {
+                  people.setSelectedPersonFilter("all");
+                }
+                categoryFilter?.clearCategoryFilter();
+                attributeFilter?.clearAttributeFilter();
+                exclusions?.clearExclusions();
+                tasks.setTasksSearchQuery("");
+              }}
               openTaskDetailSidebar={taskDetail.openTaskDetailSidebar}
               timeFormat={viewport.timeFormat}
               autoColor={viewport.autoColor}
@@ -453,6 +550,12 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               setSelectedPersonFilter={people.setSelectedPersonFilter}
               selectedCategoryFilter={categoryFilter?.selectedCategories}
               setSelectedCategoryFilter={categoryFilter?.setSelectedCategoryFilter}
+              attributeFilter={attributeFilter?.attributeFilter}
+              exclusions={exclusions?.exclusions}
+              exclusionBehavior={exclusions?.exclusionBehavior}
+              criticalTaskIds={criticalTaskIds}
+              onClearAttributes={attributeFilter?.clearAttributeFilter}
+              onClearExclusions={exclusions?.clearExclusions}
               teams={people.teams}
               effectivePeople={people.effectivePeople}
               handleAddNewTask={tasks.handleAddNewTask}
@@ -484,6 +587,12 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               teams={people.teams}
               selectedPersonFilter={people.selectedPersonFilter}
               selectedCategoryFilter={categoryFilter?.selectedCategories}
+              attributeFilter={attributeFilter?.attributeFilter}
+              exclusions={exclusions?.exclusions}
+              exclusionBehavior={exclusions?.exclusionBehavior}
+              criticalTaskIds={criticalTaskIds}
+              onClearAttributes={attributeFilter?.clearAttributeFilter}
+              onClearExclusions={exclusions?.clearExclusions}
               dateFilterBehavior={dateFilter.dateFilterBehavior}
               completedFilterMode={dateFilter.completedFilterMode}
               onOpenMonteCarlo={onOpenMonteCarlo}

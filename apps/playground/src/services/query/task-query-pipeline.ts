@@ -3,6 +3,8 @@ import { ITaskFilterStage, ITaskSorter, TaskQueryContext } from "./contracts";
 import { DateFilterStage } from "./filters/date-filter-stage";
 import { AssigneeFilterStage } from "./filters/assignee-filter-stage";
 import { CategoryFilterStage } from "./filters/category-filter-stage";
+import { AttributeFilterStage } from "./filters/attribute-filter-stage";
+import { ExclusionFilterStage } from "./filters/exclusion-filter-stage";
 import { CompletionFilterStage } from "./filters/completion-filter-stage";
 import { SearchQueryFilterStage } from "./filters/search-query-filter-stage";
 
@@ -27,6 +29,8 @@ export class TaskQueryPipeline {
       new DateFilterStage(),
       new AssigneeFilterStage(),
       new CategoryFilterStage(),
+      new AttributeFilterStage(),
+      new ExclusionFilterStage(),
       new CompletionFilterStage(),
       new SearchQueryFilterStage()
     ]);

@@ -176,6 +176,10 @@
     font: 550 12px var(--jantt-font-sans);
     color: var(--jantt-text);
   }
+  .is-mobile-device .mobile-toolbar-row:has(.mobile-scale-picker) .mobile-toolbar-critical-btn {
+    width: 36px;
+    padding-inline: 0;
+  }
   .is-mobile-device .mobile-scale-picker {
     min-width: max-content;
     padding-inline: 4px;

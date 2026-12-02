@@ -18,8 +18,11 @@ import {
   ChevronDown
 } from "lucide-react";
 import {
+  compileTaskFilterEvaluator,
   type JanttData,
   type Task,
+  type TaskAttributeFilter,
+  type TaskExclusionConfig,
   type Team,
   type ScheduleHealthOptions,
   resolveTaskAssignee,
@@ -33,6 +36,7 @@ import {
   normalizeSelectedCategories,
   sanitizeCssColor
 } from "@jantt/core";
+import type { ExclusionBehavior } from "../../hooks/useWorksheetExclusions";
 import type { SummarySortConfig, CompletedFilterMode, EffectivePerson } from "../../types";
 import { isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter } from "../../utils";
 import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
@@ -58,6 +62,12 @@ interface BudgetKpiViewProps {
   teams: Team[];
   selectedPersonFilter?: string;
   selectedCategoryFilter?: string | readonly string[];
+  attributeFilter?: TaskAttributeFilter | null;
+  exclusions?: TaskExclusionConfig | null;
+  exclusionBehavior?: ExclusionBehavior;
+  criticalTaskIds?: ReadonlySet<string> | null;
+  onClearAttributes?: () => void;
+  onClearExclusions?: () => void;
   dateFilterBehavior?: "dim" | "hide";
   completedFilterMode?: CompletedFilterMode;
   /**
@@ -122,6 +132,12 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
   teams,
   selectedPersonFilter = "all",
   selectedCategoryFilter = "all",
+  attributeFilter = null,
+  exclusions = null,
+  exclusionBehavior = "hide",
+  criticalTaskIds = null,
+  onClearAttributes,
+  onClearExclusions,
   dateFilterBehavior = "dim",
   completedFilterMode = "show",
   onCommit,
@@ -177,6 +193,18 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
     });
   }, [allProjectTasks, targetDate, parsedData.meta, parsedData.calendars, parsedData.people]);
 
+  const filterEvaluator = useMemo(
+    () =>
+      compileTaskFilterEvaluator({
+        includeAttributes: attributeFilter,
+        exclusions,
+        people: effectivePeople,
+        teams,
+        criticalTaskIds: criticalTaskIds ?? cpm.criticalTaskIds
+      }),
+    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds, cpm.criticalTaskIds]
+  );
+
   const evm = useMemo(() => calculateEVM(allProjectTasks), [allProjectTasks]);
 
   // DCMA float/duration thresholds are working days: measure them on the plan's calendar when it
@@ -218,6 +246,14 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
     const visibleIds = new Set(summaryKpiTasks.map((t) => t.id));
     let tasks = sortedSummaryTasks.filter((t) => visibleIds.has(t.id));
 
+    if (exclusionBehavior === "hide" && filterEvaluator.hasExclusions) {
+      tasks = tasks.filter((t) => !filterEvaluator.isExcluded(t));
+    }
+
+    if (dateFilterBehavior === "hide" && filterEvaluator.hasIncludeAttributes) {
+      tasks = tasks.filter((t) => filterEvaluator.matchesIncludeAttributes(t));
+    }
+
     if (activeQuickFilter === "ready") {
       tasks = tasks.filter((t) => readyTaskIds.has(t.id));
     } else if (activeQuickFilter === "blocked") {
@@ -240,7 +276,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
     }
 
     return tasks;
-  }, [sortedSummaryTasks, summaryKpiTasks, summarySortConfig, cpm, activeQuickFilter, completedFilterMode, readyTaskIds, blockedTaskIds]);
+  }, [sortedSummaryTasks, summaryKpiTasks, exclusionBehavior, dateFilterBehavior, filterEvaluator, summarySortConfig, cpm, activeQuickFilter, completedFilterMode, readyTaskIds, blockedTaskIds]);
 
   // Time remaining is counted to the date that is shown (forecast finish), with the target alongside.
   const today = getTodayISODate();
@@ -675,7 +711,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
           </span>
         </div>
 
-        {isMobile && (
+        {isMobile && displayTasks.length > 0 && (
           <>
             <select
               className="summary-mobile-sort-select"
@@ -692,7 +728,23 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
                 const progress = completed ? 100 : Math.round(Math.min(1, Math.max(0, Number(task.progress) || 0)) * 100);
                 const blocked = blockedTaskIds.has(task.id);
                 const critical = Boolean(metric?.isCritical);
-                return <article className={`summary-mobile-card ${metric?.totalFloat === 0 ? "zero-float" : ""}`} key={task.id}>
+                const isPersonMatch = isTaskMatchingPersonFilter(task, selectedPersonFilter, effectivePeople, teams);
+                const isCategoryMatch = isTaskMatchingCategoryFilter(task, selectedCategoryFilter);
+                const isDateMatch = isTaskMatchingDateFilter(task);
+                const isAttrMatch = filterEvaluator.matchesIncludeAttributes(task);
+                const exclusionMatch = filterEvaluator.getExclusionMatch(task);
+                const isPersonFiltering = selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
+                const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
+                const isExclusionDimmed = exclusionBehavior === "dim" && exclusionMatch !== null;
+                const isDimmed =
+                  isExclusionDimmed ||
+                  (completedFilterMode === "dim" && completed) ||
+                  (dateFilterBehavior === "dim" &&
+                    (!isDateMatch ||
+                      (isPersonFiltering && !isPersonMatch) ||
+                      (isCategoryFiltering && !isCategoryMatch) ||
+                      (filterEvaluator.hasIncludeAttributes && !isAttrMatch)));
+                return <article className={`summary-mobile-card ${metric?.totalFloat === 0 ? "zero-float" : ""} ${isDimmed ? "summary-row-dimmed" : ""}`.trim()} key={task.id}>
                   <div className="summary-mobile-card-top">
                     <span className="kanban-wbs-badge">{task.wbs || "-"}</span>
                     <span className="summary-mobile-card-title">{task.label || task.name || task.id}</span>
@@ -710,7 +762,50 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
             </button>}
           </>
         )}
-        {!isMobile && <table className="summary-table">
+        {displayTasks.length === 0 ? (
+          <div className="today-empty-state" style={{ padding: "28px 16px" }}>
+            <h3>No tasks match current filters</h3>
+            <p>Adjust your Filters or Exclusions to bring tasks back into the breakdown.</p>
+            {(filterEvaluator.hasExclusions || filterEvaluator.hasIncludeAttributes) && (
+              <div className="chart-empty-filter-actions">
+                {filterEvaluator.hasExclusions && onClearExclusions && (
+                  <button type="button" className="date-filter-reset-btn" onClick={onClearExclusions}>
+                    Clear Exclusions
+                  </button>
+                )}
+                {filterEvaluator.hasIncludeAttributes && onClearAttributes && (
+                  <button
+                    type="button"
+                    className={`date-filter-reset-btn ${filterEvaluator.hasExclusions && onClearExclusions ? "is-secondary" : ""}`}
+                    onClick={onClearAttributes}
+                  >
+                    Clear Attributes
+                  </button>
+                )}
+                {activeQuickFilter !== "all" && (
+                  <button
+                    type="button"
+                    className="date-filter-reset-btn is-secondary"
+                    onClick={() => setQuickFilter("all")}
+                  >
+                    Reset Quick Filter
+                  </button>
+                )}
+              </div>
+            )}
+            {!filterEvaluator.hasExclusions && !filterEvaluator.hasIncludeAttributes && activeQuickFilter !== "all" && (
+              <div className="chart-empty-filter-actions">
+                <button
+                  type="button"
+                  className="date-filter-reset-btn"
+                  onClick={() => setQuickFilter("all")}
+                >
+                  Reset Quick Filter
+                </button>
+              </div>
+            )}
+          </div>
+        ) : !isMobile && <table className="summary-table">
           <thead>
             <tr>
               {SORTABLE_COLUMNS.map((col) => {
@@ -756,11 +851,18 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
               const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
               const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
               const isDateMatch = isTaskMatchingDateFilter(t);
+              const isAttrMatch = filterEvaluator.matchesIncludeAttributes(t);
+              const exclusionMatch = filterEvaluator.getExclusionMatch(t);
               const isPersonFiltering = selectedPersonFilter !== "all" && !selectedPersonFilter.startsWith("sort:");
               const isCategoryFiltering = normalizeSelectedCategories(selectedCategoryFilter).length > 0;
+              const isExclusionDimmed = exclusionBehavior === "dim" && exclusionMatch !== null;
               const isFilterDimmed =
-                dateFilterBehavior === "dim" &&
-                ((!isDateMatch) || (isPersonFiltering && !isPersonMatch) || (isCategoryFiltering && !isCategoryMatch));
+                isExclusionDimmed ||
+                (dateFilterBehavior === "dim" &&
+                  ((!isDateMatch) ||
+                    (isPersonFiltering && !isPersonMatch) ||
+                    (isCategoryFiltering && !isCategoryMatch) ||
+                    (filterEvaluator.hasIncludeAttributes && !isAttrMatch)));
               const isCompletedDimmed = completedFilterMode === "dim" && isCompleted;
               const isDimmed = isFilterDimmed || isCompletedDimmed;
               const assigneeInfo = resolveTaskAssignee(t, effectivePeople, teams);
@@ -792,6 +894,11 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
                   <td style={{ fontWeight: 600, color: isCompleted ? "var(--jantt-text-muted)" : "inherit" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                       <span>{t.label || t.name || t.id}</span>
+                      {isExclusionDimmed && exclusionMatch && (
+                        <span className="task-dimmed-tag" title={exclusionMatch.label}>
+                          Excluded
+                        </span>
+                      )}
                       {isCrit && (
                         <span
                           title="Critical: Delaying this task directly delays the final completion date"

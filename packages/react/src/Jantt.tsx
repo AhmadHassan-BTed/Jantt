@@ -11,6 +11,10 @@ import {
   dayShadingKey,
   selectedCategoriesEquals,
   selectedCategoriesKey,
+  taskAttributeFilterEquals,
+  taskAttributeFilterKey,
+  taskExclusionsEquals,
+  taskExclusionsKey,
   taskSortEquals,
   taskSortKey
 } from "@jantt/core";
@@ -92,6 +96,8 @@ const STATEFUL_VIEWPORT_KEYS: (keyof ViewportOptions)[] = [
   "autoColor",
   "selectedDate",
   "selectedCategories",
+  "attributeFilter",
+  "exclusions",
   "taskSort"
 ];
 
@@ -130,7 +136,11 @@ function viewportUpdate(
   engineTaskSort: ViewportOptions["taskSort"] | undefined,
   emittedTaskSortKeys: Set<string>,
   engineSelectedCategories: string[] | undefined,
-  emittedCategoryKeys: Set<string>
+  emittedCategoryKeys: Set<string>,
+  engineAttributeFilter: ViewportOptions["attributeFilter"] | undefined,
+  emittedAttributeFilterKeys: Set<string>,
+  engineExclusions: ViewportOptions["exclusions"] | undefined,
+  emittedExclusionKeys: Set<string>
 ): ViewportOptions | null {
   const changed = new Set(
     WATCHED_VIEWPORT_KEYS.filter((key) =>
@@ -140,6 +150,10 @@ function viewportUpdate(
         ? !dayShadingEquals(prev?.dayShading, next?.dayShading)
         : key === "selectedCategories"
         ? !selectedCategoriesEquals(prev?.selectedCategories, next?.selectedCategories)
+        : key === "attributeFilter"
+        ? !taskAttributeFilterEquals(prev?.attributeFilter, next?.attributeFilter)
+        : key === "exclusions"
+        ? !taskExclusionsEquals(prev?.exclusions, next?.exclusions)
         : key === "taskSort"
         ? !taskSortEquals(prev?.taskSort, next?.taskSort)
         : prev?.[key] !== next?.[key]
@@ -181,9 +195,39 @@ function viewportUpdate(
       else emittedCategoryKeys.delete(nextKey);
     }
   }
+  if (changed.has("attributeFilter") && next && "attributeFilter" in next) {
+    const nextKey = taskAttributeFilterKey(next.attributeFilter);
+    const engineKey = taskAttributeFilterKey(engineAttributeFilter);
+    if (nextKey === engineKey || emittedAttributeFilterKeys.has(nextKey)) {
+      changed.delete("attributeFilter");
+      if (nextKey === engineKey) emittedAttributeFilterKeys.clear();
+      else emittedAttributeFilterKeys.delete(nextKey);
+    }
+  }
+  if (changed.has("exclusions") && next && "exclusions" in next) {
+    const nextKey = taskExclusionsKey(next.exclusions);
+    const engineKey = taskExclusionsKey(engineExclusions);
+    if (nextKey === engineKey || emittedExclusionKeys.has(nextKey)) {
+      changed.delete("exclusions");
+      if (nextKey === engineKey) emittedExclusionKeys.clear();
+      else emittedExclusionKeys.delete(nextKey);
+    }
+  }
   if (changed.size === 0) return null;
 
   const forwarded: ViewportOptions = { ...next };
+  if (changed.has("selectedCategories") && next?.selectedCategories === undefined) {
+    forwarded.selectedCategories = [];
+  }
+  if (changed.has("attributeFilter") && next?.attributeFilter === undefined) {
+    forwarded.attributeFilter = null;
+  }
+  if (changed.has("exclusions") && next?.exclusions === undefined) {
+    forwarded.exclusions = null;
+  }
+  if (changed.has("taskSort") && next?.taskSort === undefined) {
+    forwarded.taskSort = null;
+  }
   STATEFUL_VIEWPORT_KEYS.forEach((key) => {
     if (!changed.has(key)) delete forwarded[key];
   });
@@ -261,6 +305,8 @@ export const Jantt: React.FC<JanttProps> = ({
   const emittedTaskSortKeysRef = useRef<Set<string>>(new Set());
   /** Category filter selections recently emitted by the engine, so echoes skip redundant re-renders. */
   const emittedCategoryKeysRef = useRef<Set<string>>(new Set());
+  const emittedAttributeFilterKeysRef = useRef<Set<string>>(new Set());
+  const emittedExclusionKeysRef = useRef<Set<string>>(new Set());
   const lastTodayTriggerRef = useRef(scrollToTodayTrigger);
   const initialScrollRef = useRef(initialScroll);
   const onSaveScrollRef = useRef(onSaveScroll);
@@ -370,6 +416,12 @@ export const Jantt: React.FC<JanttProps> = ({
       if (vp.dayWidth !== undefined) emittedDayWidthsRef.current.add(vp.dayWidth);
       if ("taskSort" in vp && vp.taskSort !== undefined) emittedTaskSortKeysRef.current.add(taskSortKey(vp.taskSort));
       if (vp.selectedCategories !== undefined) emittedCategoryKeysRef.current.add(selectedCategoriesKey(vp.selectedCategories));
+      if ("attributeFilter" in vp && vp.attributeFilter !== undefined) {
+        emittedAttributeFilterKeysRef.current.add(taskAttributeFilterKey(vp.attributeFilter));
+      }
+      if ("exclusions" in vp && vp.exclusions !== undefined) {
+        emittedExclusionKeysRef.current.add(taskExclusionsKey(vp.exclusions));
+      }
       callbacksRef.current.onViewportChange?.(vp);
     },
     onTaskClick: onTaskClick ? (t: Task) => callbacksRef.current.onTaskClick?.(t) : undefined,
@@ -445,7 +497,11 @@ export const Jantt: React.FC<JanttProps> = ({
       instance ? instance.getTaskSort() : undefined,
       emittedTaskSortKeysRef.current,
       instance ? instance.getSelectedCategories() : undefined,
-      emittedCategoryKeysRef.current
+      emittedCategoryKeysRef.current,
+      instance ? instance.getAttributeFilter() : undefined,
+      emittedAttributeFilterKeysRef.current,
+      instance ? instance.getExclusions() : undefined,
+      emittedExclusionKeysRef.current
     );
     const selectedDateChanged = selectedDate !== prev.selectedDate;
     const autoCascadeChanged = autoCascade !== prev.autoCascade;
@@ -486,6 +542,10 @@ export const Jantt: React.FC<JanttProps> = ({
             ? dayShadingEquals(prev.viewport?.dayShading, viewport?.dayShading)
             : key === "selectedCategories"
             ? selectedCategoriesEquals(prev.viewport?.selectedCategories, viewport?.selectedCategories)
+            : key === "attributeFilter"
+            ? taskAttributeFilterEquals(prev.viewport?.attributeFilter, viewport?.attributeFilter)
+            : key === "exclusions"
+            ? taskExclusionsEquals(prev.viewport?.exclusions, viewport?.exclusions)
             : key === "taskSort"
             ? taskSortEquals(prev.viewport?.taskSort, viewport?.taskSort)
             : prev.viewport?.[key] === viewport?.[key]
@@ -505,6 +565,10 @@ export const Jantt: React.FC<JanttProps> = ({
         ? dayShadingKey(viewport?.dayShading)
         : key === "selectedCategories"
         ? selectedCategoriesKey(viewport?.selectedCategories)
+        : key === "attributeFilter"
+        ? taskAttributeFilterKey(viewport?.attributeFilter)
+        : key === "exclusions"
+        ? taskExclusionsKey(viewport?.exclusions)
         : key === "taskSort"
         ? taskSortKey(viewport?.taskSort)
         : viewport?.[key]

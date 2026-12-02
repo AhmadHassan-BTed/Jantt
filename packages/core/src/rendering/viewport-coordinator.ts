@@ -1,5 +1,22 @@
-import { Task, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, JanttData, JanttOptions, ViewportOptions, AutoColorConfig, NormalizedDayShadingConfig, TaskSortConfig } from "../types";
+import {
+  Task,
+  TimeScale,
+  TimeFormat,
+  LinkRoutingStyle,
+  RowHeightMode,
+  JanttData,
+  JanttOptions,
+  ViewportOptions,
+  AutoColorConfig,
+  NormalizedDayShadingConfig,
+  NormalizedTaskAttributeFilter,
+  NormalizedTaskExclusions,
+  TaskSortConfig,
+  Person,
+  Team
+} from "../types";
 import { diffDays, isTaskOnDate } from "../date-math";
+import { compileTaskFilterEvaluator } from "../task-filter";
 import { buildViewportSnapshot, getTaskDisplayName, isTaskMatchingCategories } from "../utils";
 import { ChartBounds, computeChartBounds, resolveHeaderHeight } from "../layout";
 import {
@@ -24,6 +41,8 @@ export interface ViewportCoordinationState {
   filterQuery: string;
   selectedDateFilter: string | null;
   selectedCategories: string[];
+  attributeFilter: NormalizedTaskAttributeFilter;
+  exclusions: NormalizedTaskExclusions;
   taskSort: TaskSortConfig | null;
   renderedDayWidth: number;
   renderedStartDate: string;
@@ -46,12 +65,35 @@ export class ViewportCoordinator {
     filterQuery: string,
     selectedDateFilter: string | null,
     options: JanttOptions,
-    selectedCategories?: readonly string[]
+    selectedCategories?: readonly string[],
+    filterExtras?: {
+      attributeFilter?: NormalizedTaskAttributeFilter;
+      exclusions?: NormalizedTaskExclusions;
+      people?: readonly Person[];
+      teams?: readonly Team[];
+      criticalTaskIds?: ReadonlySet<string>;
+    }
   ): Task[] {
     let displayTasks = allTasks.some((t) => t._deleted) ? allTasks.filter((t) => !t._deleted) : allTasks;
+    const allKnownTaskIds = new Set(displayTasks.map((t) => t.id));
 
     if (selectedCategories && selectedCategories.length > 0) {
       displayTasks = displayTasks.filter((t) => isTaskMatchingCategories(t, selectedCategories));
+    }
+
+    if (filterExtras?.attributeFilter || filterExtras?.exclusions) {
+      const evaluator = compileTaskFilterEvaluator({
+        includeAttributes: filterExtras.attributeFilter,
+        exclusions: filterExtras.exclusions,
+        people: filterExtras.people,
+        teams: filterExtras.teams,
+        criticalTaskIds: filterExtras.criticalTaskIds,
+        knownTaskIds: allKnownTaskIds,
+        now: options.viewport?.currentTime
+      });
+      if (evaluator.hasIncludeAttributes || evaluator.hasExclusions) {
+        displayTasks = displayTasks.filter((t) => evaluator.passes(t));
+      }
     }
 
     if (filterQuery.trim()) {
@@ -187,6 +229,8 @@ export class ViewportCoordinator {
         autoColor: state.autoColor,
         selectedDate: state.selectedDateFilter,
         selectedCategories: state.selectedCategories,
+        attributeFilter: state.attributeFilter,
+        exclusions: state.exclusions,
         taskSort: state.taskSort,
         showDateFilterBadge: options.showDateFilterBadge ?? options.viewport?.showDateFilterBadge,
         filterTasksByDate: options.filterTasksByDate ?? options.viewport?.filterTasksByDate,

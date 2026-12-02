@@ -149,23 +149,36 @@ describe("useWorksheetCategoryFilter (worksheet-scoped category dropdown)", () =
       Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("Filters"))!;
     act(() => filterBtn.click());
 
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Select category filter"]')!;
-    expect(select).not.toBeNull();
-    const optionTexts = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
-    expect(optionTexts).toEqual(["All Categories", "Design (1 task)", "Engineering (2 tasks)"]);
+    // 1-click "+ Category" inside Filters auto-opens searchable Category picker
+    const addCatBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Add category filter"]')!;
+    expect(addCatBtn).not.toBeNull();
+    act(() => addCatBtn.click());
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Filter by category"]')).not.toBeNull();
 
-    // Pick Engineering from dropdown
-    act(() => {
-      select.value = "eng";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(select.value).toBe("eng");
+    // Search narrows existing categories and never creates a new category on unknown text
+    const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="Search categories"]')!;
+    expect(searchInput).not.toBeNull();
+    const setInputValue = (el: HTMLInputElement, val: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    act(() => setInputValue(searchInput, "zzz-nonexistent"));
+    expect(container.querySelector(".toolbar-picker-empty")?.textContent).toContain("No matching categories");
+    expect(container.textContent).not.toContain("Create");
+
+    act(() => setInputValue(searchInput, "eng"));
+    const matchingRows = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Worksheet categories"] .toolbar-category-row'));
+    expect(matchingRows.map((b) => b.textContent)).toEqual([expect.stringContaining("Engineering")]);
+
+    // Pick Engineering from popup -> renders selected pill + toolbar chip
+    act(() => matchingRows[0].click());
+    expect(container.querySelector('[aria-label="Selected categories"]')?.textContent).toContain("Engineering");
     expect(container.textContent).toContain("Category: Engineering");
 
     // Clear via chip button
     const clearChipBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Remove category filter"]')!;
     act(() => clearChipBtn.click());
-    expect(select.value).toBe("all");
+    expect(container.querySelector('[aria-label="Selected categories"]')).toBeNull();
     expect(container.textContent).not.toContain("Category: Engineering");
 
     act(() => root.unmount());
@@ -258,11 +271,16 @@ describe("useWorksheetCategoryFilter (worksheet-scoped category dropdown)", () =
 
     act(() => root.render(<Harness />));
 
-    const catTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Filter by category"]')!;
-    expect(catTrigger).not.toBeNull();
-    act(() => catTrigger.click());
+    const filtersBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+      b.textContent?.includes("Filters")
+    )!;
+    act(() => filtersBtn.click());
 
-    const popover = container.querySelector<HTMLElement>(".toolbar-category-popover")!;
+    const addCatBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Add category filter"]')!;
+    expect(addCatBtn).not.toBeNull();
+    act(() => addCatBtn.click());
+
+    const popover = container.querySelector<HTMLElement>('[aria-label="Filter by category menu"]')!;
     expect(popover).not.toBeNull();
 
     const engRow = Array.from(popover.querySelectorAll<HTMLButtonElement>(".toolbar-category-row")).find((b) =>
@@ -279,16 +297,19 @@ describe("useWorksheetCategoryFilter (worksheet-scoped category dropdown)", () =
 
     expect(latestFilter.selectedCategories).toEqual(["eng", "qa"]);
     expect(storageService.getItem(categoryFilterStorageKey("sheet-multi"))).toEqual(["eng", "qa"]);
+    expect(container.querySelector('[aria-label="Selected categories"]')?.textContent).toContain("Engineering");
+    expect(container.querySelector('[aria-label="Selected categories"]')?.textContent).toContain("QA");
     expect(container.textContent).toContain("Category: Engineering");
     expect(container.textContent).toContain("Category: QA");
 
-    // Flip non-matching behavior directly inside Category popover
-    const hideBtn = Array.from(popover.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Hide")!;
+    // Flip non-matching behavior inside Filters popover
+    const behaviorGroup = container.querySelector<HTMLElement>('[aria-label="Non-matching tasks display mode"]')!;
+    const hideBtn = Array.from(behaviorGroup.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Hide")!;
     act(() => hideBtn.click());
     expect(setDateFilterBehavior).toHaveBeenCalledWith("hide");
 
-    // Remove just Engineering via its chip
-    const removeEng = container.querySelector<HTMLButtonElement>('button[aria-label="Remove category filter: Engineering"]')!;
+    // Remove just Engineering via its selected pill
+    const removeEng = container.querySelector<HTMLButtonElement>('button[aria-label="Remove Engineering"]')!;
     act(() => removeEng.click());
     expect(latestFilter.selectedCategories).toEqual(["qa"]);
 

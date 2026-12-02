@@ -8,6 +8,9 @@
 import {
   JanttData,
   JanttOptions,
+  TaskAttributeFilter,
+  TaskExclusionConfig,
+  TaskSortConfig,
   TimeScale,
   Task,
   ViewportOptions,
@@ -60,6 +63,11 @@ export class JanttTimelineElement extends ElementBase {
   ];
 
   private _data: JanttData | null = null;
+  private _viewport: ViewportOptions | null = null;
+  private _selectedCategories: string[] | undefined = undefined;
+  private _attributeFilter: TaskAttributeFilter | null | undefined = undefined;
+  private _exclusions: TaskExclusionConfig | null | undefined = undefined;
+  private _taskSort: TaskSortConfig | null | undefined = undefined;
   private _controller: JanttInstance | null = null;
   private _container: HTMLDivElement | null = null;
   /** In-flight `data-src` request; replaced (and aborted) by newer requests. */
@@ -88,12 +96,62 @@ export class JanttTimelineElement extends ElementBase {
     this.applyChanges();
   }
 
+  public get viewport(): ViewportOptions | null {
+    return this._viewport;
+  }
+
+  public set viewport(val: ViewportOptions | null) {
+    this._viewport = val ? { ...val } : null;
+    this.applyChanges({ viewport: this.buildViewportOptions() });
+  }
+
+  public get selectedCategories(): string[] | undefined {
+    return this._selectedCategories;
+  }
+
+  public set selectedCategories(val: string[] | undefined) {
+    this._selectedCategories = val ? [...val] : undefined;
+    this.applyChanges({ selectedCategories: val ?? [] });
+  }
+
+  public get attributeFilter(): TaskAttributeFilter | null | undefined {
+    return this._attributeFilter;
+  }
+
+  public set attributeFilter(val: TaskAttributeFilter | null | undefined) {
+    this._attributeFilter = val;
+    this.applyChanges({ attributeFilter: val ?? null });
+  }
+
+  public get exclusions(): TaskExclusionConfig | null | undefined {
+    return this._exclusions;
+  }
+
+  public set exclusions(val: TaskExclusionConfig | null | undefined) {
+    this._exclusions = val;
+    this.applyChanges({ exclusions: val ?? null });
+  }
+
+  public get taskSort(): TaskSortConfig | null | undefined {
+    return this._taskSort;
+  }
+
+  public set taskSort(val: TaskSortConfig | null | undefined) {
+    this._taskSort = val;
+    this.applyChanges({ taskSort: val ?? null });
+  }
+
   public get controller(): JanttInstance | null {
     return this._controller;
   }
 
   public connectedCallback(): void {
     this.upgradeProperty("data");
+    this.upgradeProperty("viewport");
+    this.upgradeProperty("selectedCategories");
+    this.upgradeProperty("attributeFilter");
+    this.upgradeProperty("exclusions");
+    this.upgradeProperty("taskSort");
 
     if (!this._container) {
       this._container = document.createElement("div");
@@ -282,20 +340,33 @@ export class JanttTimelineElement extends ElementBase {
     this.emit("jantt-ready", { controller: this._controller });
   }
 
-  private buildOptions(): JanttOptions {
-    const viewport: ViewportOptions = {};
+  private buildViewportOptions(): ViewportOptions {
+    const viewport: ViewportOptions = { ...(this._viewport || {}) };
     const scale = this.readScale();
     if (scale) viewport.scale = scale;
     const showCriticalPath = this.readBoolean("show-critical-path");
     if (showCriticalPath !== undefined) viewport.showCriticalPath = showCriticalPath;
     const showBaselines = this.readBoolean("show-baselines");
     if (showBaselines !== undefined) viewport.showBaselines = showBaselines;
+    if (this._selectedCategories !== undefined) viewport.selectedCategories = this._selectedCategories;
+    if (this._attributeFilter !== undefined) viewport.attributeFilter = this._attributeFilter;
+    if (this._exclusions !== undefined) viewport.exclusions = this._exclusions;
+    if (this._taskSort !== undefined) viewport.taskSort = this._taskSort;
+    return viewport;
+  }
+
+  private buildOptions(): JanttOptions {
+    const viewport = this.buildViewportOptions();
 
     return {
       autoCascade: this.readBoolean("auto-cascade"),
       readOnly: this.readBoolean("read-only") ?? false,
       themeClassName: this.readThemeClassName(),
       viewport,
+      ...(this._selectedCategories !== undefined ? { selectedCategories: this._selectedCategories } : {}),
+      ...(this._attributeFilter !== undefined ? { attributeFilter: this._attributeFilter } : {}),
+      ...(this._exclusions !== undefined ? { exclusions: this._exclusions } : {}),
+      ...(this._taskSort !== undefined ? { taskSort: this._taskSort } : {}),
       onTaskClick: (task: Task) => this.emit("jantt-task-click", { task }),
       onTaskAdd: (task: Task) => this.emit("jantt-task-add", { task }),
       onTaskDelete: (taskId: string) => this.emit("jantt-task-delete", { taskId }),
@@ -349,11 +420,30 @@ export class JanttTimelineElement extends ElementBase {
    * A property set before the element was defined shadows the class accessor; re-assign it
    * through the setter (the standard custom-element upgrade pattern).
    */
-  private upgradeProperty(prop: "data"): void {
+  private upgradeProperty(prop: "data" | "viewport" | "selectedCategories" | "attributeFilter" | "exclusions" | "taskSort"): void {
     if (Object.prototype.hasOwnProperty.call(this, prop)) {
       const value = (this as unknown as Record<string, unknown>)[prop];
       delete (this as unknown as Record<string, unknown>)[prop];
-      this._data = (value as JanttData | null) ?? null;
+      switch (prop) {
+        case "data":
+          this._data = (value as JanttData | null) ?? null;
+          break;
+        case "viewport":
+          this._viewport = value ? { ...(value as ViewportOptions) } : null;
+          break;
+        case "selectedCategories":
+          this._selectedCategories = Array.isArray(value) ? [...(value as string[])] : undefined;
+          break;
+        case "attributeFilter":
+          this._attributeFilter = (value as TaskAttributeFilter | null | undefined) ?? undefined;
+          break;
+        case "exclusions":
+          this._exclusions = (value as TaskExclusionConfig | null | undefined) ?? undefined;
+          break;
+        case "taskSort":
+          this._taskSort = (value as TaskSortConfig | null | undefined) ?? undefined;
+          break;
+      }
     }
   }
 

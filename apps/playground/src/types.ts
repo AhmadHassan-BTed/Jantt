@@ -27,7 +27,7 @@ export interface SavedProject {
   forkedFromRoomId?: string;
 }
 
-export type DateFilterMode = "all" | "today" | "week" | "date" | "range";
+export type DateFilterMode = "all" | "today" | "week" | "overdue" | "date" | "range";
 export type CompletedFilterMode = "show" | "dim" | "filter";
 export type ActiveView = "gantt" | "canvas" | "kanban" | "tasks" | "summary" | "notes";
 

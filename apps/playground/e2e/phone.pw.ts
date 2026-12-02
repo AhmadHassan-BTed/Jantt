@@ -4,8 +4,11 @@ import { expect, test, type Page } from "@playwright/test";
 const destinations = ["Timeline", "Board", "Tasks", "Project health", "Notes"];
 const surfaces = [".planning-timeline", ".kanban-outer-wrap", ".tasks-view-container", ".summary-view-container", ".notes-view-container"];
 
+type AxePage = ConstructorParameters<typeof AxeBuilder>[0]["page"];
+
 async function checkAccessibility(page: Page) {
-  const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  // @playwright/test and @axe-core/playwright can resolve separate playwright-core copies with incompatible ElementHandle d.ts types.
+  const result = await new AxeBuilder({ page: page as unknown as AxePage }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   expect(result.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
 }
 
@@ -49,7 +52,7 @@ test("theme picker updates the phone workspace and browser chrome together", asy
   await page.goto("/");
   await page.getByRole("button", { name: "Open tools and settings menu" }).tap();
   const themePicker = page.getByLabel("Theme", { exact: true });
-  const options = await themePicker.locator("option").evaluateAll(nodes => nodes.map(node => node.value));
+  const options = await themePicker.locator("option").evaluateAll((nodes: HTMLOptionElement[]) => nodes.map(node => node.value));
   for (const id of options) {
     await themePicker.selectOption(id);
     await expect(page.locator("html")).toHaveAttribute("data-theme", id);
@@ -97,4 +100,26 @@ test("phone filters and chart options retain their selections", async ({ page })
   await options.getByRole("button", { name: /close/i }).tap();
   await page.getByRole("button", { name: "Chart settings" }).tap();
   await expect(options.getByRole("switch", { name: /baseline/i })).toHaveAttribute("aria-checked", String(!wasChecked));
+});
+
+test("phone Exclusions tab inside Filters fits 320px width and passes WCAG", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Filters", exact: true }).tap();
+  const filterDialog = page.getByRole("dialog", { name: "Filters" });
+  await filterDialog.getByRole("tab", { name: /Exclusions/i }).tap();
+  const exclDialog = page.getByRole("dialog", { name: "Exclusions" });
+  await expect(exclDialog.getByRole("group", { name: "Excluded tasks display mode" })).toBeVisible();
+  await exclDialog.getByRole("button", { name: "Add category exclusion" }).tap();
+  const catPickerMenu = page.getByRole("dialog", { name: "Exclude categories menu" });
+  await expect(catPickerMenu).toBeVisible();
+  await catPickerMenu.locator('[aria-label="Exclude worksheet categories"] button').nth(1).tap();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  await exclDialog.getByRole("button", { name: "Exclude categories" }).tap();
+  await expect(exclDialog.locator('[aria-label="Excluded categories"] button')).toHaveCount(1);
+  await exclDialog.getByRole("group", { name: "Exclude date presets" }).getByRole("button", { name: "Overdue" }).tap();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  await checkAccessibility(page);
+  await exclDialog.getByRole("button", { name: "Close filters" }).tap();
+  await expect(page.getByRole("button", { name: "Filters", exact: true })).toHaveClass(/has-exclusions/);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 });
