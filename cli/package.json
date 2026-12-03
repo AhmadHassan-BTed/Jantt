@@ -18,9 +18,11 @@
   },
   "files": [
     "bin",
+    "dist/viewer",
     "README.md"
   ],
   "scripts": {
+    "build": "node scripts/copy-viewer.mjs",
     "test": "vitest run"
   },
   "publishConfig": {

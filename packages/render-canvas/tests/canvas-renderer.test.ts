@@ -1,3 +1,4 @@
+import zhCN from "@jantt/core/locales/zh-CN";
 import { describe, it, expect, vi } from "vitest";
 import { CanvasTimelineRenderer } from "../src/canvas-renderer.js";
 import { SpatialGanttGrid } from "../src/spatial-grid.js";
@@ -48,6 +49,24 @@ function createMockContext(backingWidth?: number): any {
 }
 
 const viewport = { scrollX: 0, scrollY: 0, width: 800, height: 600 };
+
+it("localizes Canvas headers and updates the language without changing the plan", () => {
+  const plan: JanttData = { tasks: [{ id: "t1", label: "Spec", category: "dev", start: "2026-11-01", end: "2026-11-05" }] };
+  const renderer = new CanvasTimelineRenderer(plan, { locale: zhCN });
+  const chinese = createMockContext();
+  renderer.render(chinese, viewport);
+  expect(chinese.texts.map(({ text }: { text: string }) => text)).toContain("2026年11月");
+
+  renderer.updateOptions({ locale: zhCN, dayWidth: 320 });
+  const subday = createMockContext();
+  renderer.render(subday, viewport);
+  expect(subday.texts.some(({ text }: { text: string }) => text.includes("2026年") || text.includes("11月"))).toBe(true);
+
+  renderer.updateOptions({ locale: "en", dayWidth: 40 });
+  const english = createMockContext();
+  renderer.render(english, viewport);
+  expect(english.texts.map(({ text }: { text: string }) => text)).toContain("Nov 2026");
+});
 
 describe("SpatialGanttGrid", () => {
   const sampleTasks: Task[] = [

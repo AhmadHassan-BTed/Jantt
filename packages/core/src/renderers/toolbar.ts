@@ -3,12 +3,12 @@ import { AUTO_COLOR_STRATEGIES, normalizeAutoColorConfig } from "../auto-color";
 import {
   WEEKDAY_OPTIONS,
   areWeekendsSelected,
-  describeDayShading,
   normalizeDayShadingConfig,
   toggleWeekdayInConfig,
   toggleWeekendsInConfig
 } from "../day-shading";
 import { dayWidthToSlider, escapeHtml, formatZoomReadout, sliderToDayWidth, UNCATEGORIZED_CATEGORY_KEY } from "../utils";
+import { formatTimelineLabel } from "../timeline-labels";
 import type { PlanCategoryOption } from "../field-options";
 import {
   DAY_WIDTH_MIN,
@@ -17,7 +17,205 @@ import {
   MAX_ROW_HEIGHT
 } from "../constants";
 
+const TOOLBAR_LABELS = {
+  timeClock: "Time Clock",
+  twelveHour: "12h AM/PM",
+  twentyFourHour: "24h",
+  rowHeightDecrease: "Decrease row height",
+  rowHeightDecreaseTitle: "Decrease row height (−2px)",
+  rowHeightIncrease: "Increase row height",
+  rowHeightIncreaseTitle: "Increase row height (+2px)",
+  coloring: "Task Coloring (Auto-Color)",
+  autoColorMode: "Auto-Color Mode",
+  muteDoneTitle: "Keep completed tasks muted grey/slate while Auto-Color is active",
+  muteDone: "Keep Done Tasks Muted",
+  muteDoneHint: "Completed tasks keep muted look instead of lens color",
+  dayShading: "Day Shading (Gray Out)",
+  dayShadingTitle: "Gray out selected calendar days across the timeline",
+  shadeDays: "Gray Out Days",
+  shadingHint: "Combine weekends, odd/even days, month ends, or weekdays",
+  shadingRules: "Day shading rules",
+  shadeWeekends: "Shade Saturdays and Sundays",
+  weekends: "Weekends",
+  shadeOdd: "Shade odd calendar days (1, 3, 5...)",
+  oddDays: "Odd Days",
+  shadeEven: "Shade even calendar days (2, 4, 6...)",
+  evenDays: "Even Days",
+  shadeMonthEnds: "Shade the last day of each month (28/29, 30, 31)",
+  monthEnds: "Month Ends",
+  shadedWeekdays: "Custom shaded weekdays",
+  filterCategory: "Filter by category",
+  filterCategoryTitle: "Filter tasks by category",
+  allCategories: "All Categories",
+  categoriesCount: "{count} Categories",
+  uncategorizedCount: "Uncategorized ({count})",
+  cascadeReadOnly: "View only: the scheduling rule cannot be changed",
+  cascadeTitle: "Click to toggle auto-cascading dependencies",
+  addTaskTitle: "Add a new task to this schedule",
+  addTask: "Add Task",
+  projectTitle: "Project Schedule",
+  taskCount: "{count} tasks",
+  scales: "Timeline Scale Presets (Minute / Hour / Day / Week / Month / Quarter / Year)",
+  minute: "minute",
+  hour: "hour",
+  day: "day",
+  week: "week",
+  month: "month",
+  quarter: "quarter",
+  year: "year",
+  scaleTitle: "Switch to {scale} scale view",
+  density: "Task Row Density (Compact / Default / Spacious / Fit)",
+  compactTitle: "Compact rows (32px)",
+  compact: "Compact",
+  defaultTitle: "Default rows (46px)",
+  default: "Default",
+  spaciousTitle: "Spacious rows (64px)",
+  spacious: "Spacious",
+  fitTitle: "Fit mode: dynamically scale row heights so all tasks fit without scrolling",
+  fit: "Fit",
+  dateFilterTitle: "Filtered to {date} - click to clear filter",
+  clearDate: "Clear date filter",
+  clearFilter: "Clear filter",
+  criticalTitle: "Highlight the critical chain of dependent tasks controlling project duration",
+  critical: "Critical Path ({count})",
+  searchPlaceholder: "Search tasks...",
+  search: "Search tasks",
+  settingsTitle: "Chart Settings (Link routing, auto-cascade engine, baselines)",
+  settings: "Chart Settings",
+  settingsShort: "Settings",
+  data: "Data & Persistence",
+  autosaveTitle: "Configure auto-save cadence and browser storage",
+  autosave: "Auto-Save & Storage Settings",
+  importTitle: "Upload and load a Jantt JSON file",
+  import: "Import JSON",
+  exportJsonTitle: "Download project schedule as JSON",
+  exportJson: "Export JSON",
+  exportCsvTitle: "Download tasks as spreadsheet CSV",
+  exportCsv: "Export CSV",
+  closeSettings: "Close settings",
+  zoomSizing: "Timeline Zoom & Row Sizing",
+  dayWidth: "Day Width",
+  zoomOutTitle: "Zoom out (\u2212)",
+  zoomOut: "Zoom out",
+  zoomInTitle: "Zoom in (+)",
+  zoomIn: "Zoom in",
+  zoomSlider: "Timeline zoom (pixels per day)",
+  rowHeight: "Row Height",
+  rowHeightSlider: "Task row height (pixels)",
+  connectors: "Dependencies & Connectors",
+  routing: "Line Routing",
+  orthogonal: "90\u00b0 Turn",
+  curved: "Curved",
+  direct: "Direct",
+  engine: "Scheduling Engine",
+  cascade: "Auto-Cascade Tasks",
+  cascadeHint: "Downstream tasks shift automatically when predecessor moves",
+  cascadeSwitch: "Toggle Auto-Cascade",
+  baselinesTitle: "Click to toggle baseline comparison bars",
+  baselines: "Show Baselines",
+  baselinesHint: "Display original planned schedule bars beneath active tasks",
+  baselinesSwitch: "Toggle Baselines",
+  rowHeightTitle: "Drag to adjust task row height ({height}px)",
+  autoColorOff: "Manual",
+  autoColorOffDesc: "Displays each task's custom color or category color.",
+  autoColorCategory: "Category",
+  autoColorCategoryDesc: "Assigns a distinct collision-free color per category.",
+  autoColorDependency: "Dependencies",
+  autoColorDependencyDesc: "Highlights critical chain drivers, blocked tasks, and downstream bottlenecks.",
+  autoColorTime: "Time",
+  autoColorTimeDesc: "Colors overdue/slipping, active today, starting soon, and future runway.",
+  autoColorImportance: "Importance",
+  autoColorImportanceDesc: "Scores priority, urgent flags, milestones, criticality, and downstream fan-out.",
+  autoColorStatus: "Status",
+  autoColorStatusDesc: "Colors tasks using canonical workflow status semantics.",
+  autoColorAssignee: "Assignee",
+  autoColorAssigneeDesc: "Assigns a distinct color per task owner or team.",
+  autoColorSheetHint: "{description} Sheet property — saved custom colors stay intact.",
+  shadeWeekday: "Shade {day}",
+  weekday0: "Sunday",
+  weekday1: "Monday",
+  weekday2: "Tuesday",
+  weekday3: "Wednesday",
+  weekday4: "Thursday",
+  weekday5: "Friday",
+  weekday6: "Saturday",
+  weekdayShort0: "Sun",
+  weekdayShort1: "Mon",
+  weekdayShort2: "Tue",
+  weekdayShort3: "Wed",
+  weekdayShort4: "Thu",
+  weekdayShort5: "Fri",
+  weekdayShort6: "Sat",
+  weekdayLetter0: "S",
+  weekdayLetter1: "M",
+  weekdayLetter2: "T",
+  weekdayLetter3: "W",
+  weekdayLetter4: "T",
+  weekdayLetter5: "F",
+  weekdayLetter6: "S",
+  shadingOff: "Off — all calendar days appear uniform.",
+  shadingPickRule: "Enabled — pick any rule or weekday above.",
+  shadingSummary: "Shading: {rules}",
+  shadingWeekendsPair: "Weekends (Sat, Sun)",
+  shadingWeekendsPlus: "Weekends + {days}",
+  shadingOddEven: "Odd & Even days (all days)",
+  shadingOdd: "Odd days",
+  shadingEven: "Even days",
+  shadingMonthEnds: "Month ends"
+};
+
+type ToolbarLabelKey = keyof typeof TOOLBAR_LABELS;
+export type ToolbarTranslation = (key: ToolbarLabelKey) => string | undefined;
+
+const AUTO_COLOR_LABEL_KEYS: Record<AutoColorStrategy, { label: ToolbarLabelKey; desc: ToolbarLabelKey }> = {
+  off: { label: "autoColorOff", desc: "autoColorOffDesc" },
+  category: { label: "autoColorCategory", desc: "autoColorCategoryDesc" },
+  dependency: { label: "autoColorDependency", desc: "autoColorDependencyDesc" },
+  time: { label: "autoColorTime", desc: "autoColorTimeDesc" },
+  importance: { label: "autoColorImportance", desc: "autoColorImportanceDesc" },
+  status: { label: "autoColorStatus", desc: "autoColorStatusDesc" },
+  assignee: { label: "autoColorAssignee", desc: "autoColorAssigneeDesc" }
+};
+
+const WEEKDAY_LABEL_KEYS: ReadonlyArray<{ name: ToolbarLabelKey; short: ToolbarLabelKey; letter: ToolbarLabelKey }> = [
+  { name: "weekday0", short: "weekdayShort0", letter: "weekdayLetter0" },
+  { name: "weekday1", short: "weekdayShort1", letter: "weekdayLetter1" },
+  { name: "weekday2", short: "weekdayShort2", letter: "weekdayLetter2" },
+  { name: "weekday3", short: "weekdayShort3", letter: "weekdayLetter3" },
+  { name: "weekday4", short: "weekdayShort4", letter: "weekdayLetter4" },
+  { name: "weekday5", short: "weekdayShort5", letter: "weekdayLetter5" },
+  { name: "weekday6", short: "weekdayShort6", letter: "weekdayLetter6" }
+];
+
+function formatDayShadingSummary(props: ToolbarProps, cfg: ReturnType<typeof normalizeDayShadingConfig>): string {
+  if (!cfg.enabled) return text(props, "shadingOff");
+  const parts: string[] = [];
+  const hasWeekends = areWeekendsSelected(cfg);
+  const otherWeekdays = WEEKDAY_OPTIONS.filter(
+    (opt) => cfg.weekdays.includes(opt.dow) && (!hasWeekends || (opt.dow !== 0 && opt.dow !== 6))
+  ).map((opt) => text(props, WEEKDAY_LABEL_KEYS[opt.dow].short));
+  if (hasWeekends && otherWeekdays.length === 0) {
+    parts.push(text(props, "shadingWeekendsPair"));
+  } else if (hasWeekends) {
+    parts.push(text(props, "shadingWeekendsPlus", { days: otherWeekdays.join(", ") }));
+  } else if (otherWeekdays.length > 0) {
+    parts.push(otherWeekdays.join(", "));
+  }
+  if (cfg.oddDays && cfg.evenDays) parts.push(text(props, "shadingOddEven"));
+  else if (cfg.oddDays) parts.push(text(props, "shadingOdd"));
+  else if (cfg.evenDays) parts.push(text(props, "shadingEven"));
+  if (cfg.monthEnds) parts.push(text(props, "shadingMonthEnds"));
+  if (parts.length === 0) return text(props, "shadingPickRule");
+  return text(props, "shadingSummary", { rules: parts.join(" · ") });
+}
+
+function text(props: ToolbarProps, key: keyof typeof TOOLBAR_LABELS, values?: Record<string, string | number>): string {
+  const label = props.translate?.(key) ?? TOOLBAR_LABELS[key];
+  return values ? formatTimelineLabel(label, values) : label;
+}
+
 export interface ToolbarProps {
+  translate?: ToolbarTranslation;
   meta?: JanttMeta;
   taskCount: number;
   currentScale: TimeScale;
@@ -78,24 +276,25 @@ function syncCascadeSwitch(scope: ParentNode, props: ToolbarProps): void {
   btn.setAttribute("aria-disabled", String(locked));
   row.classList.toggle("is-disabled", locked);
   row.title = locked
-    ? "View only: the scheduling rule cannot be changed"
-    : "Click to toggle auto-cascading dependencies";
+    ? text(props, "cascadeReadOnly")
+    : text(props, "cascadeTitle");
 }
 
 function syncAutoColorControls(scope: ParentNode, props: ToolbarProps): void {
   const cfg = normalizeAutoColorConfig(props.autoColor);
-  const meta = AUTO_COLOR_STRATEGIES.find((s) => s.id === cfg.strategy);
+  const metaKeys = AUTO_COLOR_LABEL_KEYS[cfg.strategy];
   scope.querySelectorAll<HTMLButtonElement>("[data-autocolor-strategy]").forEach((btn) => {
     const active = btn.dataset.autocolorStrategy === cfg.strategy;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", String(active));
   });
   const desc = scope.querySelector<HTMLElement>(".jantt-autocolor-desc");
-  if (desc && meta) {
+  if (desc && metaKeys) {
+    const baseDesc = text(props, metaKeys.desc);
     desc.textContent =
       cfg.strategy === "off"
-        ? meta.description
-        : `${meta.description} Sheet property — saved custom colors stay intact.`;
+        ? baseDesc
+        : text(props, "autoColorSheetHint", { description: baseDesc });
   }
   const muteRow = scope.querySelector<HTMLElement>('[data-action="toggle-autocolor-mute-done"]');
   const muteBtn = scope.querySelector<HTMLButtonElement>('[data-switch="autocolor-mute-done"]');
@@ -141,7 +340,7 @@ function syncDayShadingControls(scope: ParentNode, props: ToolbarProps): void {
 
   const desc = scope.querySelector<HTMLElement>(".jantt-dayshading-desc");
   if (desc) {
-    desc.textContent = describeDayShading(cfg);
+    desc.textContent = formatDayShadingSummary(props, cfg);
   }
 }
 
@@ -156,14 +355,14 @@ function populateCategorySelect(select: HTMLSelectElement, props: ToolbarProps):
 
   const allOpt = document.createElement("option");
   allOpt.value = "all";
-  allOpt.textContent = "All Categories";
+  allOpt.textContent = text(props, "allCategories");
   select.appendChild(allOpt);
 
   if (selected.length > 1) {
     const multiOpt = document.createElement("option");
     multiOpt.value = "__multi__";
     multiOpt.hidden = true;
-    multiOpt.textContent = `${selected.length} Categories`;
+    multiOpt.textContent = text(props, "categoriesCount", { count: selected.length });
     select.appendChild(multiOpt);
   }
 
@@ -177,7 +376,7 @@ function populateCategorySelect(select: HTMLSelectElement, props: ToolbarProps):
   if (uncategorized > 0) {
     const opt = document.createElement("option");
     opt.value = UNCATEGORIZED_CATEGORY_KEY;
-    opt.textContent = `Uncategorized (${uncategorized})`;
+    opt.textContent = text(props, "uncategorizedCount", { count: uncategorized });
     select.appendChild(opt);
   }
 
@@ -196,13 +395,13 @@ function createAddTaskButton(propsRef: ToolbarPropsRef): HTMLButtonElement {
   const addBtn = document.createElement("button");
   addBtn.type = "button";
   addBtn.className = "jantt-add-task-btn";
-  addBtn.title = "Add a new task to this schedule";
+  addBtn.title = text(propsRef.current, "addTaskTitle");
   addBtn.innerHTML = `
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
       <line x1="12" y1="5" x2="12" y2="19"></line>
       <line x1="5" y1="12" x2="19" y2="12"></line>
     </svg>
-    <span>Add Task</span>
+    <span>${escapeHtml(text(propsRef.current, "addTask"))}</span>
   `;
   addBtn.addEventListener("click", () => propsRef.current.onAddTask?.());
   return addBtn;
@@ -230,9 +429,9 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
 
   const titleBlock = document.createElement("div");
   titleBlock.className = "jantt-title-block";
-  const title = escapeHtml(props.meta?.title || "Project Schedule");
+  const title = escapeHtml(props.meta?.title || text(props, "projectTitle"));
   titleBlock.innerHTML = `
-    <span class="jantt-badge">${props.taskCount} tasks</span>
+    <span class="jantt-badge">${escapeHtml(text(props, "taskCount", { count: props.taskCount }))}</span>
     <span class="jantt-title" style="display: none;">${title}</span>
   `;
   leftZone.appendChild(titleBlock);
@@ -253,15 +452,15 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
   // 2a. Timeline Scale Presets Group
   const scaleGroup = document.createElement("div");
   scaleGroup.className = "jantt-scale-group jantt-time-scale-group";
-  scaleGroup.title = "Timeline Scale Presets (Minute / Hour / Day / Week / Month / Quarter / Year)";
+  scaleGroup.title = text(props, "scales");
 
   (["minute", "hour", "day", "week", "month", "quarter", "year"] as TimeScale[]).forEach((s) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `jantt-scale-btn ${s === props.currentScale ? "is-active" : ""}`;
     btn.dataset.scale = s;
-    btn.textContent = s;
-    btn.title = `Switch to ${s} scale view`;
+    btn.textContent = text(props, s);
+    btn.title = text(props, "scaleTitle", { scale: btn.textContent });
     btn.setAttribute("aria-pressed", String(s === props.currentScale));
     btn.addEventListener("click", () => propsRef.current.onScaleChange(s));
     scaleGroup.appendChild(btn);
@@ -271,12 +470,12 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
   // 2b. Row Density Presets Group
   const densityGroup = document.createElement("div");
   densityGroup.className = "jantt-scale-group jantt-density-group";
-  densityGroup.title = "Task Row Density (Compact / Default / Spacious / Fit)";
+  densityGroup.title = text(props, "density");
   densityGroup.innerHTML = `
-    <button type="button" class="jantt-scale-btn ${props.rowHeightMode === "custom" && props.rowHeight === 32 ? "is-active" : ""}" data-val="32" title="Compact rows (32px)">Compact</button>
-    <button type="button" class="jantt-scale-btn ${props.rowHeightMode === "custom" && props.rowHeight === 46 ? "is-active" : ""}" data-val="46" title="Default rows (46px)">Default</button>
-    <button type="button" class="jantt-scale-btn ${props.rowHeightMode === "custom" && props.rowHeight === 64 ? "is-active" : ""}" data-val="64" title="Spacious rows (64px)">Spacious</button>
-    <button type="button" class="jantt-scale-btn ${props.rowHeightMode === "fit" ? "is-active" : ""}" data-mode="fit" title="Fit mode: dynamically scale row heights so all tasks fit without scrolling">Fit</button>
+    <button type="button" class="jantt-scale-btn ${props.rowHeightMode === "custom" && props.rowHeight === 32 ? "is-active" : ""}" data-val="32" title="${escapeHtml(text(props, "compactTitle"))}">${escapeHtml(text(props, "compact"))}</button>
+    <button type="button" class="jantt-scale-btn ${props.rowHeightMode === "custom" && props.rowHeight === 46 ? "is-active" : ""}" data-val="46" title="${escapeHtml(text(props, "defaultTitle"))}">${escapeHtml(text(props, "default"))}</button>
+    <button type="button" class="jantt-scale-btn ${props.rowHeightMode === "custom" && props.rowHeight === 64 ? "is-active" : ""}" data-val="64" title="${escapeHtml(text(props, "spaciousTitle"))}">${escapeHtml(text(props, "spacious"))}</button>
+    <button type="button" class="jantt-scale-btn ${props.rowHeightMode === "fit" ? "is-active" : ""}" data-mode="fit" title="${escapeHtml(text(props, "fitTitle"))}">${escapeHtml(text(props, "fit"))}</button>
   `;
 
   densityGroup.querySelectorAll<HTMLButtonElement>(".jantt-scale-btn").forEach((btn) => {
@@ -297,7 +496,7 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
   if (props.selectedDate && props.showDateFilterBadge !== false) {
     const dateFilterBadge = document.createElement("div");
     dateFilterBadge.className = "jantt-date-filter-badge";
-    dateFilterBadge.title = `Filtered to ${props.selectedDate} - click to clear filter`;
+    dateFilterBadge.title = text(props, "dateFilterTitle", { date: props.selectedDate });
     dateFilterBadge.innerHTML = `
       <span class="jantt-date-filter-icon">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -308,7 +507,7 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
         </svg>
       </span>
       <span class="jantt-date-filter-text">${escapeHtml(props.selectedDate)}</span>
-      <button type="button" class="jantt-date-filter-clear" aria-label="Clear date filter" title="Clear filter">
+      <button type="button" class="jantt-date-filter-clear" aria-label="${escapeHtml(text(props, "clearDate"))}" title="${escapeHtml(text(props, "clearFilter"))}">
         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -331,13 +530,13 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
   const critBtn = document.createElement("button");
   critBtn.type = "button";
   critBtn.className = `jantt-critical-btn ${props.showCritical ? "is-active" : ""}`;
-  critBtn.title = "Highlight the critical chain of dependent tasks controlling project duration";
+  critBtn.title = text(props, "criticalTitle");
   critBtn.setAttribute("aria-pressed", String(props.showCritical));
   critBtn.innerHTML = `
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
       <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
     </svg>
-    <span>Critical Path (${props.criticalCount})</span>
+    <span>${escapeHtml(text(props, "critical", { count: props.criticalCount }))}</span>
   `;
   critBtn.addEventListener("click", () => propsRef.current.onCriticalToggle());
   rightZone.appendChild(critBtn);
@@ -349,8 +548,8 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
   );
   const catSelect = document.createElement("select");
   catSelect.className = "jantt-category-select";
-  catSelect.setAttribute("aria-label", "Filter by category");
-  catSelect.title = "Filter tasks by category";
+  catSelect.setAttribute("aria-label", text(props, "filterCategory"));
+  catSelect.title = text(props, "filterCategoryTitle");
   catSelect.hidden = !hasCategories;
   if (hasCategories) {
     populateCategorySelect(catSelect, props);
@@ -372,7 +571,7 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
         <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
       </svg>
     </span>
-    <input type="text" class="jantt-search-input" placeholder="Search tasks..." aria-label="Search tasks" value="${escapeHtml(props.searchQuery)}" />
+    <input type="text" class="jantt-search-input" placeholder="${escapeHtml(text(props, "searchPlaceholder"))}" aria-label="${escapeHtml(text(props, "search"))}" value="${escapeHtml(props.searchQuery)}" />
   `;
   const sInput = searchBox.querySelector<HTMLInputElement>(".jantt-search-input")!;
   sInput.addEventListener("input", (e) => {
@@ -388,8 +587,8 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
   const settingsBtn = document.createElement("button");
   settingsBtn.type = "button";
   settingsBtn.className = "jantt-settings-btn";
-  settingsBtn.title = "Chart Settings (Link routing, auto-cascade engine, baselines)";
-  settingsBtn.setAttribute("aria-label", "Chart Settings");
+  settingsBtn.title = text(props, "settingsTitle");
+  settingsBtn.setAttribute("aria-label", text(props, "settings"));
   settingsBtn.setAttribute("aria-haspopup", "dialog");
   settingsBtn.setAttribute("aria-controls", popoverId);
   settingsBtn.setAttribute("aria-expanded", "false");
@@ -398,7 +597,7 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
       <circle cx="12" cy="12" r="3"></circle>
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
     </svg>
-    <span>Settings</span>
+    <span>${escapeHtml(text(props, "settingsShort"))}</span>
   `;
   settingsWrap.appendChild(settingsBtn);
 
@@ -503,9 +702,9 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
 
   // 1. Left Zone
   const titleSpan = toolbar.querySelector<HTMLSpanElement>(".jantt-title");
-  if (titleSpan) titleSpan.textContent = nextProps.meta?.title || "Project Schedule";
+  if (titleSpan) titleSpan.textContent = nextProps.meta?.title || text(nextProps, "projectTitle");
   const badgeSpan = toolbar.querySelector<HTMLSpanElement>(".jantt-badge");
-  if (badgeSpan) badgeSpan.textContent = `${nextProps.taskCount} tasks`;
+  if (badgeSpan) badgeSpan.textContent = text(nextProps, "taskCount", { count: nextProps.taskCount });
 
   // 2. Center Zone
   // 2a. Zoom Slider & Presets
@@ -525,6 +724,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
   // 2b. Row Height Slider & Presets
   const rhSlider = toolbar.querySelector<HTMLInputElement>(".jantt-rowheight-slider");
   if (rhSlider) {
+    rhSlider.title = text(nextProps, "rowHeightTitle", { height: nextProps.rowHeight });
     if (document.activeElement !== rhSlider) {
       rhSlider.value = String(nextProps.rowHeight);
     }
@@ -542,7 +742,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
   }
   const rhLabel = toolbar.querySelector<HTMLSpanElement>(".jantt-rowheight-label");
   if (rhLabel) {
-    rhLabel.textContent = nextProps.rowHeightMode === "fit" ? "Fit" : `${nextProps.rowHeight}px`;
+    rhLabel.textContent = nextProps.rowHeightMode === "fit" ? text(nextProps, "fit") : `${nextProps.rowHeight}px`;
   }
 
   toolbar.querySelectorAll<HTMLButtonElement>(".jantt-density-group .jantt-scale-btn, .jantt-rowheight-strip .jantt-scale-btn").forEach((btn) => {
@@ -558,7 +758,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
     critBtn.classList.toggle("is-active", nextProps.showCritical);
     critBtn.setAttribute("aria-pressed", String(nextProps.showCritical));
     const span = critBtn.querySelector("span");
-    if (span) span.textContent = `Critical Path (${nextProps.criticalCount})`;
+    if (span) span.textContent = text(nextProps, "critical", { count: nextProps.criticalCount });
   }
 
   // 2d. Date Filter Badge
@@ -569,7 +769,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
     if (!dateFilterBadge && centerZone) {
       dateFilterBadge = document.createElement("div");
       dateFilterBadge.className = "jantt-date-filter-badge";
-      dateFilterBadge.title = `Filtered to ${nextProps.selectedDate} - click to clear filter`;
+      dateFilterBadge.title = text(nextProps, "dateFilterTitle", { date: nextProps.selectedDate! });
       dateFilterBadge.innerHTML = `
         <span class="jantt-date-filter-icon">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -580,7 +780,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
           </svg>
         </span>
         <span class="jantt-date-filter-text">${escapeHtml(nextProps.selectedDate!)}</span>
-        <button type="button" class="jantt-date-filter-clear" aria-label="Clear date filter" title="Clear filter">
+        <button type="button" class="jantt-date-filter-clear" aria-label="${escapeHtml(text(nextProps, "clearDate"))}" title="${escapeHtml(text(nextProps, "clearFilter"))}">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -590,7 +790,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
       dateFilterBadge.addEventListener("click", () => propsRef?.current.onClearDateFilter?.());
       centerZone.appendChild(dateFilterBadge);
     } else if (dateFilterBadge) {
-      dateFilterBadge.title = `Filtered to ${nextProps.selectedDate} - click to clear filter`;
+      dateFilterBadge.title = text(nextProps, "dateFilterTitle", { date: nextProps.selectedDate! });
       const txt = dateFilterBadge.querySelector<HTMLSpanElement>(".jantt-date-filter-text");
       if (txt) txt.textContent = nextProps.selectedDate!;
     }
@@ -680,47 +880,47 @@ function renderDataSection(propsRef: ToolbarPropsRef, onClose: () => void): HTML
   section.innerHTML = `
     <div class="jantt-settings-divider"></div>
     <div class="jantt-settings-section">
-      <div class="jantt-settings-section-title">Data &amp; Persistence</div>
+      <div class="jantt-settings-section-title">${escapeHtml(text(props, "data"))}</div>
       ${props.onOpenAutoSave ? `
-        <button type="button" class="jantt-settings-action-btn" data-action="open-autosave" title="Configure auto-save cadence and browser storage">
+        <button type="button" class="jantt-settings-action-btn" data-action="open-autosave" title="${escapeHtml(text(props, "autosaveTitle"))}">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
             <polyline points="17 21 17 13 7 13 7 21"></polyline>
             <polyline points="7 3 7 8 15 8"></polyline>
           </svg>
-          <span>Auto-Save &amp; Storage Settings</span>
+          <span>${escapeHtml(text(props, "autosave"))}</span>
         </button>
       ` : ""}
       <div class="jantt-settings-action-grid">
         ${props.onImportJson ? `
-          <button type="button" class="jantt-settings-action-btn" data-action="import-json" title="Upload and load a Jantt JSON file">
+          <button type="button" class="jantt-settings-action-btn" data-action="import-json" title="${escapeHtml(text(props, "importTitle"))}">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="17 8 12 3 7 8"></polyline>
               <line x1="12" y1="3" x2="12" y2="15"></line>
             </svg>
-            <span>Import JSON</span>
+            <span>${escapeHtml(text(props, "import"))}</span>
           </button>
         ` : ""}
         ${props.onExportJson ? `
-          <button type="button" class="jantt-settings-action-btn" data-action="export-json" title="Download project schedule as JSON">
+          <button type="button" class="jantt-settings-action-btn" data-action="export-json" title="${escapeHtml(text(props, "exportJsonTitle"))}">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
-            <span>Export JSON</span>
+            <span>${escapeHtml(text(props, "exportJson"))}</span>
           </button>
         ` : ""}
         ${props.onExportCsv ? `
-          <button type="button" class="jantt-settings-action-btn" data-action="export-csv" title="Download tasks as spreadsheet CSV">
+          <button type="button" class="jantt-settings-action-btn" data-action="export-csv" title="${escapeHtml(text(props, "exportCsvTitle"))}">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
               <polyline points="14 2 14 8 20 8"></polyline>
               <line x1="16" y1="13" x2="8" y2="13"></line>
               <line x1="16" y1="17" x2="8" y2="17"></line>
             </svg>
-            <span>Export CSV</span>
+            <span>${escapeHtml(text(props, "exportCsv"))}</span>
           </button>
         ` : ""}
       </div>
@@ -753,7 +953,7 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
   const panel = document.createElement("div");
   panel.className = "jantt-settings-popover";
   panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", "Chart Settings");
+  panel.setAttribute("aria-label", text(propsRef.current, "settings"));
   panel.tabIndex = -1;
 
   const props = propsRef.current;
@@ -765,9 +965,9 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
           <circle cx="12" cy="12" r="3"></circle>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
         </svg>
-        <span>Chart Settings</span>
+        <span>${escapeHtml(text(props, "settings"))}</span>
       </div>
-      <button type="button" class="jantt-settings-close-btn" aria-label="Close settings">
+      <button type="button" class="jantt-settings-close-btn" aria-label="${escapeHtml(text(props, "closeSettings"))}">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -777,48 +977,48 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
 
     <!-- Section 0: Timeline Zoom & Row Sizing -->
     <div class="jantt-settings-section">
-      <div class="jantt-settings-section-title">Timeline Zoom &amp; Row Sizing</div>
+      <div class="jantt-settings-section-title">${escapeHtml(text(props, "zoomSizing"))}</div>
       <div class="jantt-settings-row">
-        <label class="jantt-settings-label">Day Width</label>
+        <label class="jantt-settings-label">${escapeHtml(text(props, "dayWidth"))}</label>
         <div class="jantt-settings-slider-wrap">
-          <button type="button" class="jantt-zoom-btn is-zoom-out" aria-label="Zoom out" title="Zoom out (−)">
+          <button type="button" class="jantt-zoom-btn is-zoom-out" aria-label="${escapeHtml(text(props, "zoomOut"))}" title="${escapeHtml(text(props, "zoomOutTitle"))}">
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
           </button>
-          <input type="range" class="jantt-zoom-slider" min="0" max="1000" step="1" value="${dayWidthToSlider(props.dayWidth)}" aria-label="Timeline zoom density" />
-          <button type="button" class="jantt-zoom-btn is-zoom-in" aria-label="Zoom in" title="Zoom in (+)">
+          <input type="range" class="jantt-zoom-slider" min="0" max="1000" step="1" aria-label="${escapeHtml(text(props, "zoomSlider"))}" />
+          <button type="button" class="jantt-zoom-btn is-zoom-in" aria-label="${escapeHtml(text(props, "zoomIn"))}" title="${escapeHtml(text(props, "zoomInTitle"))}">
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <line x1="12" y1="5" x2="12" y2="19"></line>
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
           </button>
-          <span class="jantt-zoom-label">${formatZoomReadout(props.dayWidth)}</span>
+          <span class="jantt-zoom-label"></span>
         </div>
       </div>
       <div class="jantt-settings-row">
-        <label class="jantt-settings-label">Time Clock</label>
+        <label class="jantt-settings-label">${escapeHtml(text(props, "timeClock"))}</label>
         <div class="jantt-scale-group jantt-timeformat-group">
-          <button type="button" class="jantt-scale-btn ${(props.timeFormat || "12h") === "12h" ? "is-active" : ""}" data-timeformat="12h" aria-pressed="${(props.timeFormat || "12h") === "12h"}">12h AM/PM</button>
-          <button type="button" class="jantt-scale-btn ${props.timeFormat === "24h" ? "is-active" : ""}" data-timeformat="24h" aria-pressed="${props.timeFormat === "24h"}">24h</button>
+          <button type="button" class="jantt-scale-btn ${(props.timeFormat || "12h") === "12h" ? "is-active" : ""}" data-timeformat="12h" aria-pressed="${(props.timeFormat || "12h") === "12h"}">${escapeHtml(text(props, "twelveHour"))}</button>
+          <button type="button" class="jantt-scale-btn ${props.timeFormat === "24h" ? "is-active" : ""}" data-timeformat="${escapeHtml(text(props, "twentyFourHour"))}" aria-pressed="${props.timeFormat === "24h"}">${escapeHtml(text(props, "twentyFourHour"))}</button>
         </div>
       </div>
       <div class="jantt-settings-row">
-        <label class="jantt-settings-label">Row Height</label>
+        <label class="jantt-settings-label">${escapeHtml(text(props, "rowHeight"))}</label>
         <div class="jantt-settings-slider-wrap">
-          <button type="button" class="jantt-zoom-btn is-rh-dec" aria-label="Decrease row height" title="Decrease row height (−2px)" ${props.rowHeightMode === "fit" || props.rowHeight <= MIN_ROW_HEIGHT ? "disabled" : ""}>
+          <button type="button" class="jantt-zoom-btn is-rh-dec" aria-label="${escapeHtml(text(props, "rowHeightDecrease"))}" title="${escapeHtml(text(props, "rowHeightDecreaseTitle"))}" ${props.rowHeightMode === "fit" || props.rowHeight <= MIN_ROW_HEIGHT ? "disabled" : ""}>
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
           </button>
-          <input type="range" class="jantt-rowheight-slider" min="${MIN_ROW_HEIGHT}" max="${MAX_ROW_HEIGHT}" step="2" value="${props.rowHeight}" title="Drag to adjust task row height (${props.rowHeight}px)" aria-label="Task row height (pixels)" ${props.rowHeightMode === "fit" ? "disabled style='opacity: 0.45; pointer-events: none;'" : ""} />
-          <button type="button" class="jantt-zoom-btn is-rh-inc" aria-label="Increase row height" title="Increase row height (+2px)" ${props.rowHeightMode === "fit" || props.rowHeight >= MAX_ROW_HEIGHT ? "disabled" : ""}>
+          <input type="range" class="jantt-rowheight-slider" min="${MIN_ROW_HEIGHT}" max="${MAX_ROW_HEIGHT}" step="2" aria-label="${escapeHtml(text(props, "rowHeightSlider"))}" ${props.rowHeightMode === "fit" ? "disabled style='opacity: 0.45; pointer-events: none;'" : ""} />
+          <button type="button" class="jantt-zoom-btn is-rh-inc" aria-label="${escapeHtml(text(props, "rowHeightIncrease"))}" title="${escapeHtml(text(props, "rowHeightIncreaseTitle"))}" ${props.rowHeightMode === "fit" || props.rowHeight >= MAX_ROW_HEIGHT ? "disabled" : ""}>
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <line x1="12" y1="5" x2="12" y2="19"></line>
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
           </button>
-          <span class="jantt-rowheight-label">${props.rowHeightMode === "fit" ? "Fit" : `${props.rowHeight}px`}</span>
+          <span class="jantt-rowheight-label"></span>
         </div>
       </div>
     </div>
@@ -827,13 +1027,13 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
 
     <!-- Section 1: Dependencies & Routing -->
     <div class="jantt-settings-section">
-      <div class="jantt-settings-section-title">Dependencies &amp; Connectors</div>
+      <div class="jantt-settings-section-title">${escapeHtml(text(props, "connectors"))}</div>
       <div class="jantt-settings-row">
-        <label class="jantt-settings-label">Line Routing</label>
+        <label class="jantt-settings-label">${escapeHtml(text(props, "routing"))}</label>
         <div class="jantt-scale-group jantt-routing-group">
-          <button type="button" class="jantt-scale-btn ${props.currentRouting === "orthogonal" ? "is-active" : ""}" data-routing="orthogonal">90° Turn</button>
-          <button type="button" class="jantt-scale-btn ${props.currentRouting === "curved" ? "is-active" : ""}" data-routing="curved">Curved</button>
-          <button type="button" class="jantt-scale-btn ${props.currentRouting === "direct" ? "is-active" : ""}" data-routing="direct">Direct</button>
+          <button type="button" class="jantt-scale-btn ${props.currentRouting === "orthogonal" ? "is-active" : ""}" data-routing="orthogonal">${escapeHtml(text(props, "orthogonal"))}</button>
+          <button type="button" class="jantt-scale-btn ${props.currentRouting === "curved" ? "is-active" : ""}" data-routing="curved">${escapeHtml(text(props, "curved"))}</button>
+          <button type="button" class="jantt-scale-btn ${props.currentRouting === "direct" ? "is-active" : ""}" data-routing="direct">${escapeHtml(text(props, "direct"))}</button>
         </div>
       </div>
     </div>
@@ -842,26 +1042,26 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
 
     <!-- Section 2: Engine & Rules -->
     <div class="jantt-settings-section">
-      <div class="jantt-settings-section-title">Scheduling Engine</div>
+      <div class="jantt-settings-section-title">${escapeHtml(text(props, "engine"))}</div>
 
       <!-- Auto-Cascade Toggle -->
-      <div class="jantt-settings-switch-row" data-action="toggle-cascade" title="Click to toggle auto-cascading dependencies">
+      <div class="jantt-settings-switch-row" data-action="toggle-cascade" title="${escapeHtml(text(props, "cascadeTitle"))}">
         <div class="jantt-settings-switch-info">
-          <span class="jantt-settings-switch-label">Auto-Cascade Tasks</span>
-          <span class="jantt-settings-switch-sub">Downstream tasks shift automatically when predecessor moves</span>
+          <span class="jantt-settings-switch-label">${escapeHtml(text(props, "cascade"))}</span>
+          <span class="jantt-settings-switch-sub">${escapeHtml(text(props, "cascadeHint"))}</span>
         </div>
-        <button type="button" class="jantt-toggle-switch ${props.autoCascade ? "is-active" : ""}" role="switch" aria-checked="${props.autoCascade}" data-switch="auto-cascade" aria-label="Toggle Auto-Cascade">
+        <button type="button" class="jantt-toggle-switch" role="switch" data-switch="auto-cascade" aria-label="${escapeHtml(text(props, "cascadeSwitch"))}">
           <span class="jantt-toggle-thumb"></span>
         </button>
       </div>
 
       <!-- Baselines Toggle -->
-      <div class="jantt-settings-switch-row" data-action="toggle-baselines" title="Click to toggle baseline comparison bars">
+      <div class="jantt-settings-switch-row" data-action="toggle-baselines" title="${escapeHtml(text(props, "baselinesTitle"))}">
         <div class="jantt-settings-switch-info">
-          <span class="jantt-settings-switch-label">Show Baselines</span>
-          <span class="jantt-settings-switch-sub">Display original planned schedule bars beneath active tasks</span>
+          <span class="jantt-settings-switch-label">${escapeHtml(text(props, "baselines"))}</span>
+          <span class="jantt-settings-switch-sub">${escapeHtml(text(props, "baselinesHint"))}</span>
         </div>
-        <button type="button" class="jantt-toggle-switch ${props.showBaselines ? "is-active" : ""}" role="switch" aria-checked="${Boolean(props.showBaselines)}" data-switch="baselines" aria-label="Toggle Baselines">
+        <button type="button" class="jantt-toggle-switch ${props.showBaselines ? "is-active" : ""}" role="switch" aria-checked="${Boolean(props.showBaselines)}" data-switch="baselines" aria-label="${escapeHtml(text(props, "baselinesSwitch"))}">
           <span class="jantt-toggle-thumb"></span>
         </button>
       </div>
@@ -871,23 +1071,24 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
 
     <!-- Section 3: Task Coloring (Non-Destructive Worksheet Lens) -->
     <div class="jantt-settings-section">
-      <div class="jantt-settings-section-title">Task Coloring (Auto-Color)</div>
+      <div class="jantt-settings-section-title">${escapeHtml(text(props, "coloring"))}</div>
       <div class="jantt-settings-row">
-        <div class="jantt-autocolor-grid" role="group" aria-label="Auto-Color Mode">
+        <div class="jantt-autocolor-grid" role="group" aria-label="${escapeHtml(text(props, "autoColorMode"))}">
           ${AUTO_COLOR_STRATEGIES.map((s) => {
             const active = normalizeAutoColorConfig(props.autoColor).strategy === s.id;
-            return `<button type="button" class="jantt-scale-btn ${active ? "is-active" : ""}" data-autocolor-strategy="${s.id}" aria-pressed="${active}" title="${escapeHtml(s.description)}">${escapeHtml(s.shortLabel)}</button>`;
+            const keys = AUTO_COLOR_LABEL_KEYS[s.id];
+            return `<button type="button" class="jantt-scale-btn ${active ? "is-active" : ""}" data-autocolor-strategy="${s.id}" aria-pressed="${active}" title="${escapeHtml(text(props, keys.desc))}">${escapeHtml(text(props, keys.label))}</button>`;
           }).join("")}
         </div>
         <div class="jantt-autocolor-desc"></div>
       </div>
 
-      <div class="jantt-settings-switch-row" data-action="toggle-autocolor-mute-done" title="Keep completed tasks muted grey/slate while Auto-Color is active">
+      <div class="jantt-settings-switch-row" data-action="toggle-autocolor-mute-done" title="${escapeHtml(text(props, "muteDoneTitle"))}">
         <div class="jantt-settings-switch-info">
-          <span class="jantt-settings-switch-label">Keep Done Tasks Muted</span>
-          <span class="jantt-settings-switch-sub">Completed tasks keep muted look instead of lens color</span>
+          <span class="jantt-settings-switch-label">${escapeHtml(text(props, "muteDone"))}</span>
+          <span class="jantt-settings-switch-sub">${escapeHtml(text(props, "muteDoneHint"))}</span>
         </div>
-        <button type="button" class="jantt-toggle-switch ${normalizeAutoColorConfig(props.autoColor).muteCompleted ? "is-active" : ""}" role="switch" aria-checked="${normalizeAutoColorConfig(props.autoColor).muteCompleted}" data-switch="autocolor-mute-done" aria-label="Keep Done Tasks Muted">
+        <button type="button" class="jantt-toggle-switch ${normalizeAutoColorConfig(props.autoColor).muteCompleted ? "is-active" : ""}" role="switch" aria-checked="${normalizeAutoColorConfig(props.autoColor).muteCompleted}" data-switch="autocolor-mute-done" aria-label="${escapeHtml(text(props, "muteDone"))}">
           <span class="jantt-toggle-thumb"></span>
         </button>
       </div>
@@ -897,27 +1098,31 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
 
     <!-- Section 4: Composable Day Shading -->
     <div class="jantt-settings-section">
-      <div class="jantt-settings-section-title">Day Shading (Gray Out)</div>
-      <div class="jantt-settings-switch-row" data-action="toggle-day-shading" title="Gray out selected calendar days across the timeline">
+      <div class="jantt-settings-section-title">${escapeHtml(text(props, "dayShading"))}</div>
+      <div class="jantt-settings-switch-row" data-action="toggle-day-shading" title="${escapeHtml(text(props, "dayShadingTitle"))}">
         <div class="jantt-settings-switch-info">
-          <span class="jantt-settings-switch-label">Gray Out Days</span>
-          <span class="jantt-settings-switch-sub">Combine weekends, odd/even days, month ends, or weekdays</span>
+          <span class="jantt-settings-switch-label">${escapeHtml(text(props, "shadeDays"))}</span>
+          <span class="jantt-settings-switch-sub">${escapeHtml(text(props, "shadingHint"))}</span>
         </div>
-        <button type="button" class="jantt-toggle-switch ${normalizeDayShadingConfig(props.dayShading).enabled ? "is-active" : ""}" role="switch" aria-checked="${normalizeDayShadingConfig(props.dayShading).enabled}" data-switch="day-shading" aria-label="Gray Out Days">
+        <button type="button" class="jantt-toggle-switch ${normalizeDayShadingConfig(props.dayShading).enabled ? "is-active" : ""}" role="switch" aria-checked="${normalizeDayShadingConfig(props.dayShading).enabled}" data-switch="day-shading" aria-label="${escapeHtml(text(props, "shadeDays"))}">
           <span class="jantt-toggle-thumb"></span>
         </button>
       </div>
       <div class="jantt-dayshading-controls"${normalizeDayShadingConfig(props.dayShading).enabled ? "" : " hidden"}>
-        <div class="jantt-dayshading-rules" role="group" aria-label="Day shading rules">
-          <button type="button" class="jantt-scale-btn" data-dayshading-rule="weekends" title="Shade Saturdays and Sundays">Weekends</button>
-          <button type="button" class="jantt-scale-btn" data-dayshading-rule="oddDays" title="Shade odd calendar days (1, 3, 5...)">Odd Days</button>
-          <button type="button" class="jantt-scale-btn" data-dayshading-rule="evenDays" title="Shade even calendar days (2, 4, 6...)">Even Days</button>
-          <button type="button" class="jantt-scale-btn" data-dayshading-rule="monthEnds" title="Shade the last day of each month (28/29, 30, 31)">Month Ends</button>
+        <div class="jantt-dayshading-rules" role="group" aria-label="${escapeHtml(text(props, "shadingRules"))}">
+          <button type="button" class="jantt-scale-btn" data-dayshading-rule="weekends" title="${escapeHtml(text(props, "shadeWeekends"))}">${escapeHtml(text(props, "weekends"))}</button>
+          <button type="button" class="jantt-scale-btn" data-dayshading-rule="oddDays" title="${escapeHtml(text(props, "shadeOdd"))}">${escapeHtml(text(props, "oddDays"))}</button>
+          <button type="button" class="jantt-scale-btn" data-dayshading-rule="evenDays" title="${escapeHtml(text(props, "shadeEven"))}">${escapeHtml(text(props, "evenDays"))}</button>
+          <button type="button" class="jantt-scale-btn" data-dayshading-rule="monthEnds" title="${escapeHtml(text(props, "shadeMonthEnds"))}">${escapeHtml(text(props, "monthEnds"))}</button>
         </div>
-        <div class="jantt-dayshading-weekdays" role="group" aria-label="Custom shaded weekdays">
+        <div class="jantt-dayshading-weekdays" role="group" aria-label="${escapeHtml(text(props, "shadedWeekdays"))}">
           ${WEEKDAY_OPTIONS.map(
-            (opt) =>
-              `<button type="button" class="jantt-weekday-btn" data-dayshading-dow="${opt.dow}" title="${opt.name}" aria-label="Shade ${opt.name}">${opt.letter}</button>`
+            (opt) => {
+              const keys = WEEKDAY_LABEL_KEYS[opt.dow];
+              const dayName = text(props, keys.name);
+              const dayLetter = text(props, keys.letter);
+              return `<button type="button" class="jantt-weekday-btn" data-dayshading-dow="${opt.dow}" title="${escapeHtml(dayName)}" aria-label="${escapeHtml(text(props, "shadeWeekday", { day: dayName }))}">${escapeHtml(dayLetter)}</button>`;
+            }
           ).join("")}
         </div>
         <div class="jantt-dayshading-desc"></div>
@@ -945,6 +1150,8 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
   const zoomOutBtn = panel.querySelector<HTMLButtonElement>(".is-zoom-out");
   const zoomInBtn = panel.querySelector<HTMLButtonElement>(".is-zoom-in");
   const zoomLabel = panel.querySelector<HTMLSpanElement>(".jantt-zoom-label");
+  zoomSlider!.value = String(dayWidthToSlider(props.dayWidth));
+  if (zoomLabel) zoomLabel.textContent = formatZoomReadout(props.dayWidth);
 
   zoomSlider?.addEventListener("input", (e) => {
     const val = parseFloat((e.target as HTMLInputElement).value);
@@ -969,6 +1176,15 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
   const rhDecBtn = panel.querySelector<HTMLButtonElement>(".is-rh-dec");
   const rhIncBtn = panel.querySelector<HTMLButtonElement>(".is-rh-inc");
   const rhLabel = panel.querySelector<HTMLSpanElement>(".jantt-rowheight-label");
+  const fit = props.rowHeightMode === "fit";
+  rhSlider!.value = String(props.rowHeight);
+  rhSlider!.title = text(props, "rowHeightTitle", { height: props.rowHeight });
+  rhSlider!.disabled = fit;
+  if (fit) {
+    rhSlider!.style.opacity = "0.45";
+    rhSlider!.style.pointerEvents = "none";
+  }
+  rhLabel!.textContent = fit ? text(props, "fit") : `${props.rowHeight}px`;
   rhSlider?.addEventListener("input", (e) => {
     const val = parseInt((e.target as HTMLInputElement).value, 10);
     if (!isNaN(val)) {

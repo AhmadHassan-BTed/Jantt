@@ -7,6 +7,27 @@ The framework-agnostic engine behind Jantt: JSON Gantt plan validation, schedule
 
 ---
 
+## Language packs
+
+The chart defaults to English. Import the languages your application uses:
+
+```ts
+import { getLocale, listLocales, registerLocale, renderJantt } from "@jantt/core";
+import zhCN from "@jantt/core/locales/zh-CN";
+
+registerLocale(zhCN);
+const chart = renderJantt(element, plan, { locale: "zh-CN" });
+chart.update(plan, { locale: "en" });
+
+// An individual chart can use a pack without registering it.
+renderJantt(otherElement, plan, { locale: zhCN });
+```
+
+`getLocale(id)` looks up a registered ID or alias. `listLocales()` lists English and all registered packs.
+A custom `JanttLanguagePack` supplies an `id`, `nativeLabel`, and `labels`, with optional
+`aliases`, `dir`, `toolbar`, and `sidebar`. Use BCP 47 language IDs. Omitted labels use English.
+`dir` is available as metadata for host applications. The timeline geometry uses its existing orientation.
+
 ## Capabilities
 
 * **Schedule resolver**: pushes every unlocked task to the earliest start its dependencies allow (FS/SS/FF/SF links with lead/lag, task or project gap, optional working calendars), preserving durations. Runs in one topological pass; locked tasks never move and links inside a dependency cycle are ignored with a diagnostic.

@@ -62,6 +62,7 @@ export function janttAction(
 
   return {
     update(newParams: JanttActionOptions) {
+      const previousOptions = current.options;
       current = newParams;
       if (destroyed || !newParams.data) return;
       if (!instance) {
@@ -69,7 +70,23 @@ export function janttAction(
         return;
       }
       try {
-        instance.update(newParams.data, newParams.options);
+        let options = newParams.options;
+        const langChanged =
+          options?.locale !== previousOptions?.locale ||
+          options?.labels !== previousOptions?.labels ||
+          options?.translateToolbar !== previousOptions?.translateToolbar ||
+          options?.translateTaskSidebar !== previousOptions?.translateTaskSidebar;
+        if (langChanged) {
+          options = {
+            ...options,
+            locale: options?.locale,
+            labels: options?.labels,
+            translateToolbar: options?.translateToolbar,
+            translateTaskSidebar: options?.translateTaskSidebar,
+          };
+          if (options.viewport === previousOptions?.viewport) delete options.viewport;
+        }
+        instance.update(newParams.data, options);
       } catch (err) {
         reportError(err);
       }

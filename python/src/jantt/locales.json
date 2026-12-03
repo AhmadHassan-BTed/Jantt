@@ -1,0 +1,16 @@
+{
+  "zh-cn": {
+    "id": "zh-CN",
+    "file": "zh-CN.js",
+    "aliases": [
+      "zh",
+      "zh-Hans"
+    ],
+    "viewer": {
+      "pageTitle": "Jantt 时间轴",
+      "embedRenderError": "Jantt 无法渲染此计划：",
+      "embedLoadError": "无法从 {url} 加载 Jantt。请检查网络连接、代理或内容安全策略。"
+    }
+  }
+}
+

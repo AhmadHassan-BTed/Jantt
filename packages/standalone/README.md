@@ -82,6 +82,15 @@ Include the compiled CSS and JS script directly from your CDN or local assets di
 
 ## Global API (`window.Jantt`)
 
+English is the default. In a module script, load the desired pack alongside your pinned standalone version:
+
+```js
+import zhCN from "https://unpkg.com/@jantt/core@1.1.0/dist/locales/zh-CN.js";
+Jantt.mount("#chart", plan, { locale: zhCN });
+```
+
+You can also call `Jantt.registerLocale(zhCN)` and pass `locale: "zh-CN"` to `mount`. Use a release that includes language packs.
+
 * `Jantt.mount(target, data, options)` (alias `Jantt.render`): Mounts a full interactive Gantt chart into an HTMLElement or query selector string and returns the chart instance (`update`, `destroy`, `getData`, ...).
 * `Jantt.validate(data)`: Validates a raw JSON payload against the schema contract and DAG constraints.
 * `Jantt.resolveSchedule(tasks, defaultGapDaysOrOptions)`: Resolves topological dates and dependencies headlessly.

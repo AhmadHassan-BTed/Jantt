@@ -18,6 +18,10 @@ import {
   runMonteCarloSimulation,
   isValidISODate,
   escapeHtml,
+  getLocale,
+  registerLocale,
+  resolveJanttLocale,
+  DEFAULT_VIEWER_MESSAGES,
   DEFAULT_GAP_DAYS
 } from "@jantt/core";
 
@@ -32,8 +36,8 @@ import {
   exportExecutiveReportSvg
 } from "@jantt/interop";
 
-const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 const VERSION = require("../package.json").version;
 
 const EXIT_FAILURE = 1;
@@ -90,10 +94,12 @@ const MAX_PRINTED_WARNINGS = 20;
 
 const COMMANDS = {
   open: {
-    usage: "jantt open <file.json> [--port 3456] [--host 127.0.0.1] [--no-open]",
+    usage: "jantt open <file.json> [--port 3456] [--host 127.0.0.1] [--locale <id>] [--locale-pack <file.json>] [--no-open]",
     options: {
       port: { type: "string", short: "p" },
       host: { type: "string" },
+      locale: { type: "string" },
+      "locale-pack": { type: "string" },
       "no-open": { type: "boolean" }
     },
     run: openCommand
@@ -634,6 +640,16 @@ function openCommand(filePath, flags) {
 
   const port = numberFlag(flags.port ?? (process.env.PORT || undefined), "port", { fallback: 3456, min: 0, max: 65535, integer: true });
   const host = flags.host || "127.0.0.1";
+  const customLocale = flags["locale-pack"] ? readLocalePack(flags["locale-pack"]) : undefined;
+  if (customLocale) registerLocale(customLocale);
+  const requestedLocale = flags.locale ?? customLocale ?? "en";
+  if (typeof requestedLocale === "string" && !getLocale(requestedLocale)) {
+    loadCoreLocaleById(requestedLocale);
+  }
+  const pack = resolveJanttLocale(requestedLocale);
+  const locale = pack.id;
+  const dir = pack.dir;
+  const messages = { ...DEFAULT_VIEWER_MESSAGES, ...(pack.viewer || {}) };
   const planPath = fs.realpathSync(resolvedPath); // write through symlinks instead of replacing them
   const fileName = path.basename(resolvedPath);
   const assets = loadViewerAssets();
@@ -660,7 +676,7 @@ function openCommand(filePath, flags) {
       pageText = readUtf8(planPath);
       plan = JSON.parse(pageText);
     } catch (err) {
-      sendHtml(res, 500, errorPage(`${fileName} cannot be loaded right now: ${err.message}. Fix the file and reload this page.`));
+      sendHtml(res, 500, errorPage(locale, dir, messages, `${fileName}: ${err.message}`));
       return;
     }
     const nonce = crypto.randomBytes(16).toString("base64");
@@ -671,7 +687,7 @@ function openCommand(filePath, flags) {
     sendHtml(
       res,
       200,
-      renderViewerPage({ fileName, nonce, hasCss: Boolean(assets.css), boot: { token, version: contentVersion(pageText), plan } })
+      renderViewerPage({ fileName, nonce, hasCss: Boolean(assets.css), boot: { token, version: contentVersion(pageText), plan, locale, dir, pack, messages } })
     );
   }
 
@@ -887,20 +903,117 @@ ${bold(cyan("└─────────────────────�
   return undefined; // keep running until interrupted
 }
 
-function loadViewerAssets() {
-  const roots = [];
-  try {
-    roots.push(path.dirname(require.resolve("@jantt/standalone/package.json")));
-  } catch {
-    // Not installed as a dependency: fall back to the monorepo checkout below.
+function isValidLocalePack(pack) {
+  return Boolean(
+    pack &&
+      typeof pack.id === "string" &&
+      pack.id.trim() &&
+      typeof pack.nativeLabel === "string" &&
+      pack.labels &&
+      typeof pack.labels === "object" &&
+      !Array.isArray(pack.labels) &&
+      (pack.aliases === undefined ||
+        (Array.isArray(pack.aliases) && pack.aliases.every((alias) => typeof alias === "string"))) &&
+      (pack.dir === undefined || pack.dir === "ltr" || pack.dir === "rtl") &&
+      (pack.viewer === undefined || (pack.viewer && typeof pack.viewer === "object" && !Array.isArray(pack.viewer)))
+  );
+}
+
+function readLocalePack(file) {
+  const pack = JSON.parse(readUtf8(file));
+  if (!isValidLocalePack(pack)) {
+    throw new CliError("A locale pack requires an id, nativeLabel and labels object.");
   }
-  roots.push(path.resolve(__dirname, "../../packages/standalone"));
+  return pack;
+}
+
+function normalizeLocaleKey(value) {
+  return String(value).trim().replace(/_/g, "-").toLowerCase();
+}
+
+function scoreLocaleCandidate(pack, target, scriptKey, baseKey) {
+  const idKey = normalizeLocaleKey(pack.id);
+  const aliases = Array.isArray(pack.aliases)
+    ? pack.aliases.filter((a) => typeof a === "string" && a.trim()).map(normalizeLocaleKey)
+    : [];
+  if (idKey === target || aliases.includes(target)) return 3;
+  if (scriptKey && (idKey === scriptKey || aliases.includes(scriptKey))) return 2;
+  if (baseKey && idKey === baseKey) return 1;
+  return 0;
+}
+
+/**
+ * Dynamically discovers and registers the best matching built-in locale pack shipped under
+ * `@jantt/core/dist/locales` for `requestedId` (exact id/alias > script > base tag).
+ */
+function loadCoreLocaleById(requestedId) {
+  let localesDir;
+  try {
+    const corePkgDir = path.dirname(require.resolve("@jantt/core/package.json"));
+    localesDir = path.join(corePkgDir, "dist", "locales");
+  } catch {
+    return;
+  }
+  if (!fs.existsSync(localesDir)) return;
+  const target = normalizeLocaleKey(requestedId);
+  if (!target) return;
+  const parts = target.split("-");
+  const scriptKey = parts[1]?.length === 4 ? `${parts[0]}-${parts[1]}` : "";
+  const baseKey = parts[0] || "";
+
+  const rankFile = (file) => {
+    const stem = path.basename(file, ".cjs").toLowerCase();
+    if (stem === target) return 0;
+    if (scriptKey && stem === scriptKey) return 1;
+    if (baseKey && stem === baseKey) return 2;
+    if (baseKey && stem.startsWith(`${baseKey}-`)) return 3;
+    return 4;
+  };
+
+  const files = fs
+    .readdirSync(localesDir)
+    .filter((file) => file.endsWith(".cjs"))
+    .sort((a, b) => rankFile(a) - rankFile(b) || a.localeCompare(b));
+
+  let bestPack;
+  let bestScore = 0;
+  for (const file of files) {
+    try {
+      const mod = require(path.join(localesDir, file));
+      const candidate =
+        mod && typeof mod === "object"
+          ? isValidLocalePack(mod.default)
+            ? mod.default
+            : Object.values(mod).find(isValidLocalePack)
+          : undefined;
+      if (!isValidLocalePack(candidate)) continue;
+      const score = scoreLocaleCandidate(candidate, target, scriptKey, baseKey);
+      if (score === 3) {
+        registerLocale(candidate);
+        return;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestPack = candidate;
+      }
+    } catch {
+      // Ignore unrelated or unparseable files in dist/locales
+    }
+  }
+  if (bestPack) registerLocale(bestPack);
+}
+
+function loadViewerAssets() {
+  const roots = [
+    path.resolve(__dirname, "../dist/viewer"),
+    path.resolve(__dirname, "../../packages/standalone/dist")
+  ];
 
   for (const root of roots) {
-    const jsPath = path.join(root, "dist", "jantt.standalone.iife.js");
+    const jsPath = path.join(root, "jantt.standalone.iife.js");
     if (!fs.existsSync(jsPath)) continue;
     // dist/style.css is the published name (package.json "style"); Vite 8 builds without cssFileName emit standalone.css.
-    const cssPath = ["style.css", "standalone.css"].map((name) => path.join(root, "dist", name)).find((p) => fs.existsSync(p));
+    const cssPath = ["style.css", "standalone.css"].map((name) => path.join(root, name)).find((p) => fs.existsSync(p));
     return { js: fs.readFileSync(jsPath), css: cssPath ? fs.readFileSync(cssPath) : null };
   }
   throw new CliError(
@@ -1000,10 +1113,11 @@ function toScriptJson(value) {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
-function errorPage(message) {
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><title>Jantt - error</title></head>
+function errorPage(locale, dir, messages, message) {
+  const dirAttr = dir === "rtl" || dir === "ltr" ? ` dir="${dir}"` : "";
+  return `<!DOCTYPE html><html lang="${escapeHtml(locale)}"${dirAttr}><head><meta charset="UTF-8" /><title>${escapeHtml(messages.errorTitle)}</title></head>
 <body style="font-family: system-ui, sans-serif; padding: 24px; background: #060911; color: #F1F5F9;">
-<h1 style="font-size: 18px;">Jantt could not load the plan</h1><p>${escapeHtml(message)}</p></body></html>`;
+<h1 style="font-size: 18px;">${escapeHtml(messages.loadPlan)}</h1><p>${escapeHtml(message)}. ${escapeHtml(messages.fixFile)}</p></body></html>`;
 }
 
 // Browser-side controller: serialized saves with conflict detection, plus live reload of disk edits.
@@ -1030,7 +1144,7 @@ const VIEWER_BOOT_JS = `
   function showConflict(diskVersion) {
     conflictVersion = diskVersion;
     conflictEl.hidden = false;
-    setStatus("The file changed on disk. Load the disk version, or keep your changes?", "error");
+    setStatus(boot.messages.conflict, "error");
   }
 
   function queueSave(plan) {
@@ -1044,7 +1158,7 @@ const VIEWER_BOOT_JS = `
     while (pending && conflictVersion === null) {
       var plan = pending;
       pending = null;
-      setStatus("Saving...", "busy");
+      setStatus(boot.messages.saving, "busy");
       try {
         var res = await fetch("/api/save", {
           method: "POST",
@@ -1059,18 +1173,18 @@ const VIEWER_BOOT_JS = `
         }
         pending = pending || plan;
         if (res.status === 409) showConflict(body.version);
-        else if (res.status === 403) setStatus("Session expired (was the jantt CLI restarted?). Reload this page.", "error");
-        else setStatus("Save failed: " + (body.error || "HTTP " + res.status) + " Your next edit will retry.", "error");
+        else if (res.status === 403) setStatus(boot.messages.expired, "error");
+        else setStatus(boot.messages.saveFailed + (body.error || "HTTP " + res.status) + boot.messages.retry, "error");
       } catch (err) {
         pending = pending || plan;
-        setStatus("Save failed: the jantt CLI is not reachable. Your next edit will retry.", "error");
+        setStatus(boot.messages.unreachable, "error");
       }
       saving = false;
       return;
     }
     saving = false;
     if (conflictVersion === null) {
-      setStatus(lastIssues ? "Saved to disk (" + lastIssues + " validation issue(s))" : "Saved to disk", lastIssues ? "busy" : "ok");
+      setStatus(lastIssues ? boot.messages.savedIssues.replace("{count}", lastIssues) : boot.messages.saved, lastIssues ? "busy" : "ok");
     }
   }
 
@@ -1095,15 +1209,15 @@ const VIEWER_BOOT_JS = `
 
   var api = window.Jantt && (window.Jantt.default || window.Jantt);
   if (!api || typeof api.mount !== "function") {
-    setStatus("Viewer failed to load", "error");
-    mountEl.textContent = "The Jantt engine bundle did not load. Reinstall @jantt/cli or rebuild @jantt/standalone, then restart 'jantt open'.";
+    setStatus(boot.messages.loadFailed, "error");
+    mountEl.textContent = boot.messages.bundle;
     return;
   }
   try {
-    chart = api.mount(mountEl, boot.plan, { onCommit: queueSave });
+    chart = api.mount(mountEl, boot.plan, { locale: boot.pack, onCommit: queueSave });
   } catch (err) {
-    setStatus("Viewer failed to render", "error");
-    mountEl.textContent = "Could not render this plan: " + (err && err.message ? err.message : err);
+    setStatus(boot.messages.renderFailed, "error");
+    mountEl.textContent = boot.messages.renderPlan + (err && err.message ? err.message : err);
     return;
   }
 
@@ -1121,22 +1235,23 @@ const VIEWER_BOOT_JS = `
     }
     version = msg.version;
     chart.update(msg.plan);
-    setStatus("Reloaded changes from disk", "ok");
+    setStatus(boot.messages.reloaded, "ok");
   };
   events.onerror = function () {
     if (saving || pending || conflictVersion !== null) return;
-    if (events.readyState === EventSource.CLOSED) setStatus("Disconnected from the jantt CLI. Reload this page to reconnect.", "error");
-    else setStatus("Reconnecting to the jantt CLI...", "busy");
+    if (events.readyState === EventSource.CLOSED) setStatus(boot.messages.disconnected, "error");
+    else setStatus(boot.messages.reconnecting, "busy");
   };
   events.onopen = function () {
-    if (!saving && !pending && conflictVersion === null) setStatus("Synced with disk", "ok");
+    if (!saving && !pending && conflictVersion === null) setStatus(boot.messages.synced, "ok");
   };
 })();
 `;
 
 function renderViewerPage({ fileName, nonce, hasCss, boot }) {
+  const dirAttr = boot.dir === "rtl" || boot.dir === "ltr" ? ` dir="${boot.dir}"` : "";
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${escapeHtml(boot.locale)}"${dirAttr}>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1222,10 +1337,10 @@ function renderViewerPage({ fileName, nonce, hasCss, boot }) {
     </div>
     <div class="status-badge" role="status" aria-live="polite">
       <span class="save-indicator" id="save-indicator"></span>
-      <span id="save-status">Synced with disk</span>
+      <span id="save-status">${escapeHtml(boot.messages.synced)}</span>
       <span class="conflict-actions" id="conflict-actions" hidden>
-        <button type="button" id="reload-btn">Load disk version</button>
-        <button type="button" id="overwrite-btn">Keep my changes</button>
+        <button type="button" id="reload-btn">${escapeHtml(boot.messages.loadDisk)}</button>
+        <button type="button" id="overwrite-btn">${escapeHtml(boot.messages.keepChanges)}</button>
       </span>
     </div>
   </div>
@@ -1254,7 +1369,7 @@ ${bold("Usage:")}
   jantt --help                           Show this help menu
 
 ${bold("Options:")}
-  open          --port <n> (default 3456; 0 picks a free port), --host <addr> (default 127.0.0.1), --no-open
+  open          --port <n> (default 3456; 0 picks a free port), --host <addr> (default 127.0.0.1), --locale <id>, --locale-pack <file.json>, --no-open
   validate      --json
   audit         --target <YYYY-MM-DD> (enables negative-float checks; defaults to meta.targetDate), --json
   monte-carlo   --runs <100-50000> (default 2000), --variance <0-2> (default 0.25), --seed <n>, --json

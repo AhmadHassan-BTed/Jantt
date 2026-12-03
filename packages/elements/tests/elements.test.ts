@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { registerLocale } from "@jantt/core";
+import zhCN from "@jantt/core/locales/zh-CN";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderJantt } from "@jantt/core";
 import type { JanttData, JanttOptions } from "@jantt/core";
@@ -69,6 +71,29 @@ describe("<jantt-timeline> Custom Element", () => {
 
     expect(el.getData()).toEqual(samplePlan);
     expect(el.controller).not.toBeNull();
+  });
+
+  it("updates the language from the locale attribute and property without replacing the chart", () => {
+    registerLocale(zhCN);
+    const el = create({ locale: "zh-Hans-CN" });
+    el.data = samplePlan;
+    document.body.appendChild(el);
+    try {
+      expect(root(el)?.lang).toBe("zh-CN");
+      expect(el.querySelector(".jantt-label-header")?.textContent).toContain("任务与分类");
+      const instance = el.controller;
+      el.locale = "en";
+      expect(el.getAttribute("locale")).toBe("en");
+      expect(el.querySelector(".jantt-label-header")?.textContent).toContain("Task & Category");
+      el.locale = zhCN;
+      expect(el.querySelector(".jantt-label-header")?.textContent).toContain("任务与分类");
+      expect(el.getAttribute("locale")).toBeNull();
+      el.labels = { taskColumn: "Custom Tasks" };
+      expect(el.querySelector(".jantt-label-header")?.textContent).toContain("Custom Tasks");
+      expect(el.controller).toBe(instance);
+    } finally {
+      el.remove();
+    }
   });
 
   it("cleans up controller on disconnection", () => {

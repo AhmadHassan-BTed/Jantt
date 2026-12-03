@@ -94,6 +94,10 @@ renderer.setPlan({ ...plan, tasks: [...plan.tasks] });
 renderer.updateOptions({ dayWidth: 48, theme: "swiss-light", colors: { primary: "#7C3AED" } });
 ```
 
+### Language
+
+Import `zhCN` from `@jantt/core/locales/zh-CN` and pass `{ locale: zhCN }` in the renderer options for a Simplified Chinese timeline header. You can also pass the ID after calling `registerLocale(zhCN)` from `@jantt/core`. Call `renderer.updateOptions({ locale: "en" })` to switch back. Explicit `monthLabels`, `quarterLabels`, and `monthYearTemplate` override the preset.
+
 ### Minimap
 
 ```typescript

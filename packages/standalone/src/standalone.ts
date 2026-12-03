@@ -1,4 +1,4 @@
-import { JanttData, JanttOptions, renderJantt, validate, resolveSchedule, layout } from "@jantt/core";
+import { JanttData, JanttOptions, renderJantt, validate, resolveSchedule, layout, registerLocale, getLocale, listLocales } from "@jantt/core";
 import "@jantt/core/theme.css";
 // Named JSON import: the bundler inlines only the version string.
 import { version } from "../package.json";
@@ -22,6 +22,9 @@ export const Jantt = {
   validate,
   resolveSchedule,
   layout,
+  registerLocale,
+  getLocale,
+  listLocales,
   version
 };
 

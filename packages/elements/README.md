@@ -76,6 +76,8 @@ that runs before the module loads) is picked up on upgrade.
 
 ## Attributes & Properties
 
+Import `zhCN` from `@jantt/core/locales/zh-CN` and call `registerLocale(zhCN)` from `@jantt/core` before using `locale="zh-CN"`. You can also assign the pack directly with `element.locale = zhCN`. Set the property or update the attribute to switch languages. English is the default.
+
 Boolean attributes follow HTML conventions: present means on (`show-baselines` or
 `show-baselines="true"`), `="false"` means off, and absent means the plan's `meta` value, then
 the engine default.

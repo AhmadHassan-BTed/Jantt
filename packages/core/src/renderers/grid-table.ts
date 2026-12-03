@@ -1,8 +1,9 @@
-import { TaskLayout, Task, Person, Team, TaskSortColumn, TaskSortConfig } from "../types";
+import { TaskLayout, Task, Person, Team, TaskSortColumn, TaskSortConfig, TimelineLabels } from "../types";
 import { InteractionController } from "../controller";
 import { isTaskDone, sanitizeCssColor } from "../utils";
 import type { AutoColorPlanContext } from "../auto-color";
 import { resolveTaskAssignee } from "../team-resolver";
+import { formatTimelineLabel, resolveTimelineLabels } from "../timeline-labels";
 import { MIN_LABEL_WIDTH, MAX_LABEL_WIDTH } from "../constants";
 
 export interface GridTableProps {
@@ -24,6 +25,8 @@ export interface GridTableProps {
   onAddTask?: () => void;
   /** Keyboard resize of the table (splitter ArrowLeft/ArrowRight/Home/End); the splitter is focusable only when set. */
   onLabelWidthChange?: (width: number) => void;
+  /** Localized table headers and type pills; omitted fields fall back to English. */
+  labels?: Partial<TimelineLabels>;
 }
 
 /** Splitter keyboard step in px (Shift + arrow moves four steps). */
@@ -48,7 +51,7 @@ function typePill(kind: "is-milestone" | "is-locked", text: string): HTMLSpanEle
  * Builds the name cell of a row with DOM APIs only: plan text goes through textContent and colors
  * through allow-listed CSSOM assignments, so no plan value is ever parsed as markup.
  */
-function buildNameCell(item: TaskLayout, isDone: boolean, props: GridTableProps): HTMLElement {
+function buildNameCell(item: TaskLayout, isDone: boolean, props: GridTableProps, labels: TimelineLabels): HTMLElement {
   const cell = document.createElement("div");
   cell.className = "jantt-col-name";
 
@@ -80,8 +83,8 @@ function buildNameCell(item: TaskLayout, isDone: boolean, props: GridTableProps)
     cell.appendChild(avatar);
   }
 
-  if (item.isMilestone) cell.appendChild(typePill("is-milestone", "Milestone"));
-  if (item.task.locked) cell.appendChild(typePill("is-locked", "Locked"));
+  if (item.isMilestone) cell.appendChild(typePill("is-milestone", labels.milestone));
+  if (item.task.locked) cell.appendChild(typePill("is-locked", labels.locked));
   return cell;
 }
 
@@ -101,7 +104,8 @@ function buildSortHeaderCell(
   description: string,
   align: "left" | "center",
   activeSort: TaskSortConfig | null | undefined,
-  onSortChange?: (column: TaskSortColumn) => void,
+  onSortChange: ((column: TaskSortColumn) => void) | undefined,
+  labels: TimelineLabels,
   prefixHash?: boolean
 ): HTMLElement {
   const dir = activeSort?.column === column ? activeSort.direction : null;
@@ -110,10 +114,10 @@ function buildSortHeaderCell(
 
   const nextHint =
     dir === "asc"
-      ? `Sorted by ${description} (ascending) — click for descending`
+      ? formatTimelineLabel(labels.sortAsc, { column: description })
       : dir === "desc"
-      ? `Sorted by ${description} (descending) — click to restore plan order`
-      : `Sort by ${description}`;
+      ? formatTimelineLabel(labels.sortDesc, { column: description })
+      : formatTimelineLabel(labels.sortBy, { column: description });
 
   const btn = document.createElement("button");
   btn.type = "button";
@@ -125,9 +129,10 @@ function buildSortHeaderCell(
   btn.setAttribute("aria-label", nextHint);
   btn.innerHTML = `
     ${prefixHash ? `<span class="jantt-header-hash" aria-hidden="true">#</span>` : ""}
-    <span class="jantt-header-label">${label}</span>
+    <span class="jantt-header-label"></span>
     ${sortIndicatorSvg(dir)}
   `;
+  btn.querySelector(".jantt-header-label")!.textContent = label;
   if (onSortChange) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -150,6 +155,7 @@ export function renderGridTable(props: GridTableProps): {
   labelCol: HTMLElement;
   splitter: HTMLElement;
 } {
+  const labels = resolveTimelineLabels(props.labels);
   const labelCol = document.createElement("div");
   labelCol.className = "jantt-label-column";
   labelCol.style.width = `${props.labelWidth}px`;
@@ -159,32 +165,35 @@ export function renderGridTable(props: GridTableProps): {
   labelHeader.className = "jantt-label-header";
   labelHeader.style.height = `${props.headerHeight}px`;
   labelHeader.setAttribute("role", "group");
-  labelHeader.setAttribute("aria-label", "Sort task columns");
+  labelHeader.setAttribute("aria-label", labels.sortColumns);
   labelHeader.append(
     buildSortHeaderCell(
       "wbs",
-      "Task &amp; Category",
-      "number / hierarchy (# / WBS)",
+      labels.taskColumn,
+      labels.sortWbs,
       "left",
       props.taskSort,
       props.onSortChange,
+      labels,
       true
     ),
     buildSortHeaderCell(
       "days",
-      "Days",
-      "duration (days)",
+      labels.daysColumn,
+      labels.sortDays,
       "center",
       props.taskSort,
-      props.onSortChange
+      props.onSortChange,
+      labels
     ),
     buildSortHeaderCell(
       "progress",
-      "Prog",
-      "progress percentage",
+      labels.progressColumn,
+      labels.sortProgress,
       "center",
       props.taskSort,
-      props.onSortChange
+      props.onSortChange,
+      labels
     )
   );
   labelCol.appendChild(labelHeader);
@@ -215,11 +224,11 @@ export function renderGridTable(props: GridTableProps): {
     progress.className = "jantt-col-progress-pill";
     progress.textContent = progressPct;
 
-    row.append(buildNameCell(item, isDone, props), meta, progress);
+    row.append(buildNameCell(item, isDone, props, labels), meta, progress);
 
     row.setAttribute("tabindex", "0");
     row.setAttribute("role", "button");
-    row.setAttribute("aria-label", `Open task details: ${item.displayLabel}`);
+    row.setAttribute("aria-label", formatTimelineLabel(labels.openTaskDetails, { task: item.displayLabel }));
 
     row.addEventListener("click", () => props.onTaskClick(item.task));
     row.addEventListener("keydown", (e) => {
@@ -250,21 +259,22 @@ export function renderGridTable(props: GridTableProps): {
     const addRow = document.createElement("div");
     addRow.className = "jantt-label-row jantt-label-add-row";
     addRow.style.height = `${Math.min(props.rowHeight, 38)}px`;
-    addRow.title = "Add a new task";
+    addRow.title = labels.addTaskTitle;
     addRow.innerHTML = `
       <div class="jantt-col-name" style="color: var(--jantt-accent); font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
           <line x1="12" y1="5" x2="12" y2="19"></line>
           <line x1="5" y1="12" x2="19" y2="12"></line>
         </svg>
-        <span>Add Task</span>
+        <span></span>
       </div>
       <div></div>
       <div></div>
     `;
+    addRow.querySelector("span")!.textContent = labels.addTask;
     addRow.setAttribute("tabindex", "0");
     addRow.setAttribute("role", "button");
-    addRow.setAttribute("aria-label", "Add a new task");
+    addRow.setAttribute("aria-label", labels.addTaskTitle);
     addRow.addEventListener("click", () => props.onAddTask?.());
     addRow.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
@@ -278,10 +288,10 @@ export function renderGridTable(props: GridTableProps): {
   // Draggable Splitter (positioned by CSS against the sticky column's right edge)
   const splitter = document.createElement("div");
   splitter.className = "jantt-splitter";
-  splitter.title = "Drag to resize table width";
+  splitter.title = labels.resizeTable;
   splitter.setAttribute("role", "separator");
   splitter.setAttribute("aria-orientation", "vertical");
-  splitter.setAttribute("aria-label", "Resize task table");
+  splitter.setAttribute("aria-label", labels.resizeTableAria);
   splitter.setAttribute("aria-valuemin", String(MIN_LABEL_WIDTH));
   splitter.setAttribute("aria-valuemax", String(MAX_LABEL_WIDTH));
   splitter.setAttribute("aria-valuenow", String(Math.round(props.labelWidth)));
@@ -294,7 +304,7 @@ export function renderGridTable(props: GridTableProps): {
   const onLabelWidthChange = props.onLabelWidthChange;
   if (onLabelWidthChange) {
     splitter.tabIndex = 0;
-    splitter.title = "Drag or use the arrow keys to resize the table";
+    splitter.title = labels.resizeTableKeys;
     splitter.addEventListener("keydown", (e) => {
       const step = SPLITTER_KEY_STEP * (e.shiftKey ? 4 : 1);
       let next: number | null = null;
