@@ -272,6 +272,28 @@ describe("Core Task Attribute Filtering & Negative Exclusions", () => {
     ).toBe(false);
   });
 
+  it("includes only tasks active at or after the date scope starts", () => {
+    const now = new Date(2026, 10, 30, 12);
+    const endsAtMidnight = makeTask({ start: "2026-11-29T23:00", end: "2026-11-30T00:00" });
+    const endsAfterMidnight = { ...endsAtMidnight, end: "2026-11-30T00:01" };
+    const allDay = makeTask({ start: "2026-11-29", end: "2026-11-30" });
+    const milestone = makeTask({ start: "2026-11-30T00:00", end: "2026-11-30T00:00", milestone: true });
+    const scopes = [
+      { mode: "today" },
+      { mode: "week" },
+      { mode: "date", date: "2026-11-30" },
+      { mode: "range", rangeStart: "2026-11-30", rangeEnd: "2026-11-30" },
+      { mode: "range", rangeStart: "2026-11-30" },
+    ] as const;
+
+    for (const scope of scopes) {
+      expect(isTaskInDateScope(endsAtMidnight, scope, now), scope.mode).toBe(false);
+      expect(isTaskInDateScope(endsAfterMidnight, scope, now), scope.mode).toBe(true);
+      expect(isTaskInDateScope(allDay, scope, now), scope.mode).toBe(true);
+      expect(isTaskInDateScope(milestone, scope, now), scope.mode).toBe(true);
+    }
+  });
+
   it("collects plan attributes accurately including priorities, flags, tags, phases, and customFields", () => {
     const plan: JanttData = {
       tasks: [
