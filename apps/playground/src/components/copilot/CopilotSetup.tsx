@@ -353,6 +353,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? "API key from Mistral..."
                 : selectedProvider === "xai"
                 ? "xai-..."
+                : selectedProvider === "atlascloud"
+                ? "apikey-..."
                 : selectedProvider === "opendesign-go"
                 ? "sk-..."
                 : selectedProvider === "ollama"
@@ -402,6 +404,9 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
               <a href="https://console.x.ai/" target="_blank" rel="noreferrer">
                 Get xAI API Key <ExternalLink size={10} />
               </a>
+            )}
+            {selectedProvider === "atlascloud" && (
+              <span>Uses the OpenAI-compatible gateway endpoint.</span>
             )}
             {selectedProvider === "opendesign-go" && (
               <span>Uses the OpenAI-compatible gateway endpoint.</span>

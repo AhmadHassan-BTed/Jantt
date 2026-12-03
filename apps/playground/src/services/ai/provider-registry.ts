@@ -338,6 +338,51 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  atlascloud: {
+    id: "atlascloud",
+    label: "Atlas Cloud",
+    description: "OpenAI-compatible multi-model gateway via Atlas Cloud",
+    defaultBaseUrl: "https://api.atlascloud.ai/v1",
+    supportsCustomBaseUrl: true,
+    models: [
+      {
+        id: "deepseek-ai/deepseek-v4-flash",
+        label: "DeepSeek V4 Flash",
+        contextWindow: 128000,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "deepseek-ai/deepseek-v4-pro",
+        label: "DeepSeek V4 Pro",
+        contextWindow: 128000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "moonshotai/kimi-k3",
+        label: "Kimi K3",
+        contextWindow: 128000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "zai-org/glm-5.2",
+        label: "GLM 5.2",
+        contextWindow: 128000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "qwen/qwen3.5-397b-a17b",
+        label: "Qwen 3.5 397B A17B",
+        contextWindow: 128000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
   "opendesign-go": {
     id: "opendesign-go",
     label: "OpenDesign Go",
@@ -470,6 +515,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   openrouter: new OpenAiCompatibleAdapter("openrouter", "https://openrouter.ai/api/v1"),
   mistral: new OpenAiCompatibleAdapter("mistral", "https://api.mistral.ai/v1"),
   xai: new OpenAiCompatibleAdapter("xai", "https://api.x.ai/v1"),
+  atlascloud: new OpenAiCompatibleAdapter("atlascloud", "https://api.atlascloud.ai/v1"),
   "opendesign-go": new OpenAiCompatibleAdapter("opendesign-go", "https://amr-link.open-design.ai/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
