@@ -81,6 +81,7 @@ Your API keys stay strictly in your browser's `localStorage` and connect directl
 | :--- | :--- |
 | **Generous Free Tiers** | **Google Gemini** (Google AI Studio), **Groq**, **OpenRouter** |
 | **Frontier Cloud Models** | **OpenAI**, **Anthropic Claude**, **DeepSeek**, **Mistral**, **xAI Grok** |
+| **Multi-Model Gateways** | **Atlas Cloud** (one key for DeepSeek, Qwen, Kimi, GLM and more), **OpenDesign Go** |
 | **100% Free & Offline Local** | **Ollama** (Llama, Qwen, DeepSeek, Gemma running privately on your own machine) |
 | **Custom Endpoints** | Any **OpenAI-compatible** gateway, corporate endpoint, or local server (LM Studio, vLLM) |
 

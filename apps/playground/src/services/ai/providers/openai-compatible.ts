@@ -36,6 +36,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           else if (this.providerId === "openrouter") baseUrl = "https://openrouter.ai/api/v1";
           else if (this.providerId === "mistral") baseUrl = "https://api.mistral.ai/v1";
           else if (this.providerId === "xai") baseUrl = "https://api.x.ai/v1";
+          else if (this.providerId === "atlascloud") baseUrl = "https://api.atlascloud.ai/v1";
           else if (this.providerId === "opendesign-go") baseUrl = "https://amr-link.open-design.ai/v1";
           else if (this.providerId === "ollama") baseUrl = "http://localhost:11434/v1";
           else {
@@ -73,6 +74,8 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
             model ||
             (this.providerId === "openai"
               ? "gpt-4o"
+              : this.providerId === "atlascloud"
+              ? "deepseek-ai/deepseek-v4-flash"
               : this.providerId === "opendesign-go"
               ? "deepseek-v4.1-flash"
               : "llama-3.3-70b-versatile"),

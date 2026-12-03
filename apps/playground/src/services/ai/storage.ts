@@ -23,6 +23,7 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "openrouter",
   "mistral",
   "xai",
+  "atlascloud",
   "opendesign-go",
   "ollama",
   "openai-compatible"
