@@ -243,10 +243,24 @@ class TestRendering(unittest.TestCase):
         self.assertEqual(mounted_config(to_html(self.records, locale="de-DE"))["locale"], "en")
 
     def test_accepts_a_custom_locale_pack_by_value_and_by_registered_id(self):
-        pack = {"id": "fr-FR", "nativeLabel": "Français", "labels": {"today": "Aujourd’hui"}}
-        self.assertEqual(mounted_config(to_html(self.records, locale=pack))["locale"], pack)
+        pack = {
+            "id": "fr-FR",
+            "nativeLabel": "Français",
+            "dir": "rtl",
+            "labels": {"today": "Aujourd’hui"},
+            "viewer": {
+                "pageTitle": "Chronologie Jantt",
+                "renderError": "Erreur de rendu : ",
+                "loadError": "Impossible de charger depuis {url}",
+            },
+        }
+        rendered = to_html(self.records, locale=pack)
+        self.assertIn('<html lang="fr-FR" dir="rtl">', rendered)
+        self.assertIn("<title>Chronologie Jantt</title>", rendered)
+        self.assertEqual(mounted_config(rendered)["locale"], pack)
+        self.assertEqual(mounted_config(rendered)["renderError"], "Erreur de rendu : ")
         jantt.register_locale(pack)
-        self.assertEqual(mounted_config(to_html(self.records, locale="fr-FR"))["locale"], pack)
+        self.assertEqual(mounted_config(to_html(self.records, locale="fr_FR"))["locale"], pack)
 
     def test_default_theme_is_a_real_engine_theme(self):
         self.assertIn("jantt-theme-light", to_html(self.records))

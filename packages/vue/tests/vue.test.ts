@@ -94,6 +94,17 @@ describe("JanttTimeline Vue 3 Component", () => {
       await nextTick();
       expect(wrapper.lang).toBe("en");
       expect(instance.update).toHaveBeenCalledTimes(1);
+
+      props.value = {
+        ...props.value,
+        locale: { id: "ar-pack", nativeLabel: "Arabic", dir: "rtl", labels: {} },
+        labels: { taskColumn: "المهام" },
+        translateToolbar: (key: string) => (key === "search" ? "بحث" : undefined)
+      };
+      await nextTick();
+      expect(wrapper.dir).toBe("rtl");
+      expect(wrapper.querySelector(".jantt-label-header")?.textContent).toContain("المهام");
+      expect(wrapper.querySelector(".jantt-search-input")?.getAttribute("aria-label")).toBe("بحث");
     } finally {
       app.unmount();
     }

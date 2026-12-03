@@ -18,11 +18,12 @@ import {
   runMonteCarloSimulation,
   isValidISODate,
   escapeHtml,
+  getLocale,
   registerLocale,
   resolveJanttLocale,
+  DEFAULT_VIEWER_MESSAGES,
   DEFAULT_GAP_DAYS
 } from "@jantt/core";
-import zhCN from "@jantt/core/locales/zh-CN";
 
 import {
   exportMsProjectXml,
@@ -639,12 +640,16 @@ function openCommand(filePath, flags) {
 
   const port = numberFlag(flags.port ?? (process.env.PORT || undefined), "port", { fallback: 3456, min: 0, max: 65535, integer: true });
   const host = flags.host || "127.0.0.1";
-  registerLocale(zhCN);
   const customLocale = flags["locale-pack"] ? readLocalePack(flags["locale-pack"]) : undefined;
   if (customLocale) registerLocale(customLocale);
-  const pack = resolveJanttLocale(flags.locale ?? customLocale ?? "en");
+  const requestedLocale = flags.locale ?? customLocale ?? "en";
+  if (typeof requestedLocale === "string" && !getLocale(requestedLocale)) {
+    loadCoreLocaleById(requestedLocale);
+  }
+  const pack = resolveJanttLocale(requestedLocale);
   const locale = pack.id;
-  const messages = locale === zhCN.id ? VIEWER_MESSAGES["zh-CN"] : VIEWER_MESSAGES.en;
+  const dir = pack.dir;
+  const messages = { ...DEFAULT_VIEWER_MESSAGES, ...(pack.viewer || {}) };
   const planPath = fs.realpathSync(resolvedPath); // write through symlinks instead of replacing them
   const fileName = path.basename(resolvedPath);
   const assets = loadViewerAssets();
@@ -671,7 +676,7 @@ function openCommand(filePath, flags) {
       pageText = readUtf8(planPath);
       plan = JSON.parse(pageText);
     } catch (err) {
-      sendHtml(res, 500, errorPage(locale, messages, `${fileName}: ${err.message}`));
+      sendHtml(res, 500, errorPage(locale, dir, messages, `${fileName}: ${err.message}`));
       return;
     }
     const nonce = crypto.randomBytes(16).toString("base64");
@@ -682,7 +687,7 @@ function openCommand(filePath, flags) {
     sendHtml(
       res,
       200,
-      renderViewerPage({ fileName, nonce, hasCss: Boolean(assets.css), boot: { token, version: contentVersion(pageText), plan, locale, pack, messages } })
+      renderViewerPage({ fileName, nonce, hasCss: Boolean(assets.css), boot: { token, version: contentVersion(pageText), plan, locale, dir, pack, messages } })
     );
   }
 
@@ -898,15 +903,62 @@ ${bold(cyan("└─────────────────────�
   return undefined; // keep running until interrupted
 }
 
+function isValidLocalePack(pack) {
+  return Boolean(
+    pack &&
+      typeof pack.id === "string" &&
+      pack.id.trim() &&
+      typeof pack.nativeLabel === "string" &&
+      pack.labels &&
+      typeof pack.labels === "object" &&
+      !Array.isArray(pack.labels) &&
+      (pack.aliases === undefined ||
+        (Array.isArray(pack.aliases) && pack.aliases.every((alias) => typeof alias === "string"))) &&
+      (pack.dir === undefined || pack.dir === "ltr" || pack.dir === "rtl") &&
+      (pack.viewer === undefined || (pack.viewer && typeof pack.viewer === "object" && !Array.isArray(pack.viewer)))
+  );
+}
+
 function readLocalePack(file) {
   const pack = JSON.parse(readUtf8(file));
-  if (!pack || typeof pack.id !== "string" || !pack.id.trim() ||
-    typeof pack.nativeLabel !== "string" || !pack.labels || typeof pack.labels !== "object" ||
-    Array.isArray(pack.labels) || (pack.aliases !== undefined &&
-      (!Array.isArray(pack.aliases) || !pack.aliases.every(alias => typeof alias === "string")))) {
+  if (!isValidLocalePack(pack)) {
     throw new CliError("A locale pack requires an id, nativeLabel and labels object.");
   }
   return pack;
+}
+
+/**
+ * Dynamically discovers and registers any built-in locale pack shipped under `@jantt/core/dist/locales`
+ * matching `requestedId` (by id, alias, or script/base tag), keeping `@jantt/cli` completely locale-agnostic.
+ */
+function loadCoreLocaleById(requestedId) {
+  let localesDir;
+  try {
+    const corePkgDir = path.dirname(require.resolve("@jantt/core/package.json"));
+    localesDir = path.join(corePkgDir, "dist", "locales");
+  } catch {
+    return;
+  }
+  if (!fs.existsSync(localesDir)) return;
+  const files = fs.readdirSync(localesDir).filter((file) => file.endsWith(".cjs"));
+  const target = requestedId.trim().replace(/_/g, "-").toLowerCase();
+  files.sort((a, b) => {
+    const aMatch = path.basename(a, ".cjs").toLowerCase() === target ? -1 : 0;
+    const bMatch = path.basename(b, ".cjs").toLowerCase() === target ? -1 : 0;
+    return aMatch - bMatch;
+  });
+  for (const file of files) {
+    try {
+      const mod = require(path.join(localesDir, file));
+      const candidate = mod && typeof mod === "object" ? (mod.default ?? Object.values(mod)[0]) : undefined;
+      if (isValidLocalePack(candidate)) {
+        registerLocale(candidate);
+        if (getLocale(requestedId)) return;
+      }
+    } catch {
+      // Ignore unrelated or unparseable files in dist/locales
+    }
+  }
 }
 
 function loadViewerAssets() {
@@ -1019,60 +1071,12 @@ function toScriptJson(value) {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
-function errorPage(locale, messages, message) {
-  return `<!DOCTYPE html><html lang="${escapeHtml(locale)}"><head><meta charset="UTF-8" /><title>${messages.errorTitle}</title></head>
+function errorPage(locale, dir, messages, message) {
+  const dirAttr = dir === "rtl" || dir === "ltr" ? ` dir="${dir}"` : "";
+  return `<!DOCTYPE html><html lang="${escapeHtml(locale)}"${dirAttr}><head><meta charset="UTF-8" /><title>${escapeHtml(messages.errorTitle)}</title></head>
 <body style="font-family: system-ui, sans-serif; padding: 24px; background: #060911; color: #F1F5F9;">
-<h1 style="font-size: 18px;">${messages.loadPlan}</h1><p>${escapeHtml(message)}. ${messages.fixFile}</p></body></html>`;
+<h1 style="font-size: 18px;">${escapeHtml(messages.loadPlan)}</h1><p>${escapeHtml(message)}. ${escapeHtml(messages.fixFile)}</p></body></html>`;
 }
-
-const VIEWER_MESSAGES = {
-  "en": {
-    errorTitle: "Jantt - error",
-    loadPlan: "Jantt could not load the plan",
-    fixFile: "Fix the file and reload this page.",
-    loadDisk: "Load disk version",
-    keepChanges: "Keep my changes",
-    synced: "Synced with disk",
-    conflict: "The file changed on disk. Load the disk version, or keep your changes?",
-    saving: "Saving...",
-    expired: "Session expired (was the jantt CLI restarted?). Reload this page.",
-    saveFailed: "Save failed: ",
-    retry: " Your next edit will retry.",
-    unreachable: "Save failed: the jantt CLI is not reachable. Your next edit will retry.",
-    saved: "Saved to disk",
-    savedIssues: "Saved to disk ({count} validation issue(s))",
-    loadFailed: "Viewer failed to load",
-    bundle: "The Jantt engine bundle did not load. Reinstall @jantt/cli or rebuild @jantt/standalone, then restart 'jantt open'.",
-    renderFailed: "Viewer failed to render",
-    renderPlan: "Could not render this plan: ",
-    reloaded: "Reloaded changes from disk",
-    disconnected: "Disconnected from the jantt CLI. Reload this page to reconnect.",
-    reconnecting: "Reconnecting to the jantt CLI..."
-  },
-  "zh-CN": {
-    errorTitle: "Jantt - 错误",
-    loadPlan: "Jantt 无法加载此计划",
-    fixFile: "请修复文件并重新加载页面。",
-    loadDisk: "载入磁盘版本",
-    keepChanges: "保留我的更改",
-    synced: "已与磁盘同步",
-    conflict: "磁盘文件已更改。要载入磁盘版本，还是保留你的更改？",
-    saving: "正在保存…",
-    expired: "会话已过期。请重新加载页面。",
-    saveFailed: "保存失败：",
-    retry: "。下次编辑时会重试。",
-    unreachable: "保存失败，无法连接 Jantt CLI。下次编辑时会重试。",
-    saved: "已保存到磁盘",
-    savedIssues: "已保存到磁盘（有 {count} 项校验问题）",
-    loadFailed: "查看器加载失败",
-    bundle: "Jantt 引擎未能加载。请重新安装 @jantt/cli 或重新构建 @jantt/standalone，然后重新运行 jantt open。",
-    renderFailed: "查看器渲染失败",
-    renderPlan: "无法渲染此计划：",
-    reloaded: "已重新载入磁盘上的更改",
-    disconnected: "已与 Jantt CLI 断开连接。请重新加载页面以重新连接。",
-    reconnecting: "正在重新连接 Jantt CLI…"
-  }
-};
 
 // Browser-side controller: serialized saves with conflict detection, plus live reload of disk edits.
 const VIEWER_BOOT_JS = `
@@ -1203,8 +1207,9 @@ const VIEWER_BOOT_JS = `
 `;
 
 function renderViewerPage({ fileName, nonce, hasCss, boot }) {
+  const dirAttr = boot.dir === "rtl" || boot.dir === "ltr" ? ` dir="${boot.dir}"` : "";
   return `<!DOCTYPE html>
-<html lang="${escapeHtml(boot.locale)}">
+<html lang="${escapeHtml(boot.locale)}"${dirAttr}>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1290,10 +1295,10 @@ function renderViewerPage({ fileName, nonce, hasCss, boot }) {
     </div>
     <div class="status-badge" role="status" aria-live="polite">
       <span class="save-indicator" id="save-indicator"></span>
-      <span id="save-status">${boot.messages.synced}</span>
+      <span id="save-status">${escapeHtml(boot.messages.synced)}</span>
       <span class="conflict-actions" id="conflict-actions" hidden>
-        <button type="button" id="reload-btn">${boot.messages.loadDisk}</button>
-        <button type="button" id="overwrite-btn">${boot.messages.keepChanges}</button>
+        <button type="button" id="reload-btn">${escapeHtml(boot.messages.loadDisk)}</button>
+        <button type="button" id="overwrite-btn">${escapeHtml(boot.messages.keepChanges)}</button>
       </span>
     </div>
   </div>

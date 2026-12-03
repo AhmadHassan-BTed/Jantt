@@ -20,6 +20,7 @@ import {
 import {
   JanttData,
   Task,
+  TimelineLabels,
   ViewportOptions,
   JanttOptions,
   dayShadingEquals,
@@ -147,6 +148,19 @@ export const JanttTimeline = defineComponent({
       type: [String, Object] as PropType<JanttOptions["locale"]>,
       default: undefined
     },
+    /** Partial timeline label overrides; omitted fields stay English. */
+    labels: {
+      type: Object as PropType<Partial<TimelineLabels>>,
+      default: undefined
+    },
+    translateToolbar: {
+      type: Function as PropType<JanttOptions["translateToolbar"]>,
+      default: undefined
+    },
+    translateTaskSidebar: {
+      type: Function as PropType<JanttOptions["translateTaskSidebar"]>,
+      default: undefined
+    },
     theme: {
       type: Object as PropType<Record<string, string>>,
       default: undefined
@@ -249,6 +263,9 @@ export const JanttTimeline = defineComponent({
       props.theme ? JSON.stringify(props.theme) : "",
       props.themeClassName,
       resolveJanttLocale(props.locale),
+      props.labels ? JSON.stringify(props.labels) : "",
+      Boolean(props.translateToolbar),
+      Boolean(props.translateTaskSidebar),
       props.readOnly,
       props.sidebarContainer,
       props.showDateFilterBadge,
@@ -272,6 +289,9 @@ export const JanttTimeline = defineComponent({
       theme: props.theme ? toRaw(props.theme) : undefined,
       themeClassName: props.themeClassName,
       locale: props.locale,
+      labels: props.labels ? toRaw(props.labels) : undefined,
+      translateToolbar: props.translateToolbar ? (key) => props.translateToolbar?.(key) : undefined,
+      translateTaskSidebar: props.translateTaskSidebar ? (key) => props.translateTaskSidebar?.(key) : undefined,
       readOnly: props.readOnly,
       showDateFilterBadge: props.showDateFilterBadge,
       filterTasksByDate: props.filterTasksByDate,
@@ -405,7 +425,8 @@ export const JanttTimeline = defineComponent({
     return () =>
       h("div", {
         ref: containerRef,
-        lang: resolveJanttLocale(props.locale)?.id,
+        lang: props.labels?.locale ?? resolveJanttLocale(props.locale)?.id,
+        dir: props.labels?.dir ?? resolveJanttLocale(props.locale)?.dir,
         class: ["jantt-vue-timeline-container", props.className].filter(Boolean).join(" "),
         style: {
           width: "100%",

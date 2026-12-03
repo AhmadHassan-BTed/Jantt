@@ -628,6 +628,10 @@ export interface TimelineLabels {
   taskBarDuration: string;
   /** Locale for dates within task descriptions. */
   locale?: string;
+  /** Optional BCP-47 locale override used for `Intl` date and number formatting. */
+  intlLocale?: string;
+  /** Text direction for chart overlays such as tooltips and drawers. */
+  dir?: "ltr" | "rtl";
   /** Full month names, January first. */
   monthsLong: string[];
   /** Abbreviated month names, January first. */
@@ -724,6 +728,8 @@ export interface TimelineLabels {
   tooltipBaseline: string;
   tooltipSlip: string;
   tooltipAhead: string;
+  tooltipSlipDuration?: string;
+  tooltipAheadDuration?: string;
   tooltipOnPlan: string;
   tooltipCritical: string;
   tooltipBehind: string;
@@ -734,6 +740,11 @@ export interface TimelineLabels {
   tooltipBudget: string;
   tooltipDependsOn: string;
   tooltipScheduleBuffer: string;
+  tooltipTags?: string;
+  tooltipSheetColoring?: string;
+  tooltipCustomColor?: string;
+  tooltipSavedColor?: string;
+  tooltipSavedColorTitle?: string;
   tooltipOpen: string;
   priorityLow: string;
   priorityMedium: string;

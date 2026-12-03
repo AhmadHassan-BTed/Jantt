@@ -39,6 +39,11 @@ describe("Jantt locale", () => {
       expect(host.querySelector(".jantt-settings-btn")?.getAttribute("aria-label")).toBe("Chart Settings");
       expect(instance.getDayWidth()).toBe(zoom);
       expect(instance.getData().tasks[0].label).toBe("Project task");
+
+      const rtlPack: JanttLocale = { id: "ar-custom", nativeLabel: "العربية", dir: "rtl", labels: { today: "اليوم" } };
+      await act(async () => render(rtlPack));
+      expect(host.firstElementChild?.getAttribute("dir")).toBe("rtl");
+      expect(host.querySelector(".jantt-container")?.getAttribute("dir")).toBe("rtl");
       expect(onInstance).toHaveBeenCalledTimes(1);
       expect(onCommit).not.toHaveBeenCalled();
     } finally {

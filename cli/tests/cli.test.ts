@@ -446,6 +446,29 @@ describe("jantt open (local viewer server)", () => {
     }
   });
 
+  it("loads arbitrary plug-and-play language packs including dir and custom viewer messages", async () => {
+    const packFile = tmp("custom-rtl-pack.json");
+    fs.writeFileSync(
+      packFile,
+      JSON.stringify({
+        id: "ar-test",
+        nativeLabel: "العربية",
+        dir: "rtl",
+        labels: { today: "اليوم" },
+        viewer: { synced: "تمت المزامنة", loadDisk: "تحميل" }
+      })
+    );
+    const viewer = startViewer(planFile, "--locale-pack", packFile);
+    try {
+      const res = await request(await viewer.port);
+      expect(res.body).toContain('<html lang="ar-test" dir="rtl">');
+      expect(res.body).toContain("تمت المزامنة");
+      expect(readBoot(res.body)).toMatchObject({ locale: "ar-test", dir: "rtl", pack: { id: "ar-test", labels: { today: "اليوم" } } });
+    } finally {
+      viewer.child.kill();
+    }
+  });
+
   it("escapes plan data so labels cannot break out of the script element", async () => {
     const res = await request(port);
     expect(res.body).not.toContain(hostileLabel);

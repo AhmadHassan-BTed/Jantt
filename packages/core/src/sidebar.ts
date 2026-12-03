@@ -55,7 +55,7 @@ import {
   resolveCategoryChoice,
   type PlanAssigneeOption
 } from "./field-options";
-import { formatTimelineLabel } from "./timeline-labels";
+import { formatTimelineLabel, resolveIntlLocale } from "./timeline-labels";
 
 const SIDEBAR_LABELS = {
   startTime: "Start time",
@@ -143,7 +143,14 @@ const SIDEBAR_LABELS = {
   removeAttributeNamed: "Remove attribute {name}",
   confirmDelete: "Are you sure you want to delete task \"{task}\"?",
   readOnlyError: "This chart is read-only; task changes are not saved.",
-  lockedError: "Task \"{id}\" is locked; unlock it before changing its schedule."
+  lockedError: "Task \"{id}\" is locked; unlock it before changing its schedule.",
+  notesEmptyHint: "Keep timestamped notes, logs, and @mentions linked directly to this task.",
+  allDayOptional: "All day (optional time)",
+  allDay: "All day",
+  clearTimeTitle: "Clear time (all day)",
+  taskNotes: "Task Notes",
+  addNote: "Add Note",
+  manageNotes: "Manage Notes ({count})"
 };
 
 export type TaskSidebarLabelKey = keyof typeof SIDEBAR_LABELS;
@@ -153,6 +160,8 @@ export interface TaskSidebarOptions {
   /** Translates task details UI. Return undefined to use the English message for a key. */
   translate?: (key: TaskSidebarLabelKey) => string | undefined;
   locale?: string;
+  intlLocale?: string;
+  dir?: "ltr" | "rtl";
   task: Task;
   allTasks?: Task[];
   /** Existing tags across the whole plan (tasks + notes) offered in the Tags dropdown. */
@@ -322,6 +331,7 @@ export function createTaskSidebar(options: TaskSidebarOptions): TaskSidebarInsta
     : `jantt-sidebar-backdrop ${themeClassName || ""}`;
   backdrop.setAttribute("role", "dialog");
   if (options.locale) backdrop.lang = options.locale;
+  if (options.dir) backdrop.dir = options.dir;
   backdrop.setAttribute("aria-label", text("dialog", { task: task.label || task.name || task.id }));
   if (!isCustomContainer) backdrop.setAttribute("aria-modal", "true");
 
@@ -447,7 +457,7 @@ export function createTaskSidebar(options: TaskSidebarOptions): TaskSidebarInsta
       task: currentTask,
       original: task,
       text,
-      locale: options.locale,
+      locale: options.intlLocale ?? options.locale,
       allTasks,
       allTags,
       allCustomFields,
@@ -785,7 +795,8 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
     locale
   } = props;
   const html: TaskSidebarText = (key, values) => escapeHtml(text(key, values));
-  const number = new Intl.NumberFormat(locale);
+  const intlTag = resolveIntlLocale(locale);
+  const number = new Intl.NumberFormat(intlTag);
   const linkedNotes = (Array.isArray(taskNotes) ? taskNotes : [])
     .filter((n) => n && !n._deleted && (!Array.isArray(n.task_ids) || n.task_ids.includes(task.id)))
     .slice()
@@ -812,7 +823,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
             </button>`;
           })
           .join("")}</div>`
-      : `<p class="jantt-sidebar-notes-empty">Keep timestamped notes, logs, and @mentions linked directly to this task.</p>`;
+      : `<p class="jantt-sidebar-notes-empty">${html("notesEmptyHint")}</p>`;
   const hasCategory = typeof task.category === "string" && Object.prototype.hasOwnProperty.call(categories, task.category);
   const cat: Category | undefined = hasCategory ? categories[task.category] : undefined;
   const catLabel = String(cat?.label || task.category || text("general"));
@@ -911,7 +922,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
     return text(days === 1 ? "oneDay" : "manyDays", { days: number.format(days) });
   };
   const previewTimeLabel = (timeVal: string): string => {
-    if (!timeVal) return "All day (optional time)";
+    if (!timeVal) return text("allDayOptional");
     const [hh, mm] = timeVal.split(":").map((n) => parseInt(n, 10));
     if (!Number.isFinite(hh) || !Number.isFinite(mm)) return "";
     return formatTimeOfDay(hh, mm, timeFormat, false);
@@ -1057,7 +1068,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
               <div class="jantt-time-row">
                 <input type="time" id="jantt-sidebar-start-time" aria-label="${html("startTime")}" step="60" class="jantt-input jantt-time-input" value="${escapeHtml(startTimeInit)}" ${disabledIf(editLocked)} />
                 ${!editLocked && timeFormat === "12h" ? `<button type="button" class="jantt-time-ampm-pill" id="jantt-sidebar-start-ampm" title="${html("toggleAmPm")}">${startTimeInit && Number(startTimeInit.slice(0, 2)) >= 12 ? "PM" : "AM"}</button>` : ""}
-                ${!editLocked ? `<button type="button" class="jantt-time-clear-btn" id="jantt-sidebar-start-clear" title="Clear time (all day)" style="display: ${startTimeInit ? "inline-flex" : "none"};">All day</button>` : ""}
+                ${!editLocked ? `<button type="button" class="jantt-time-clear-btn" id="jantt-sidebar-start-clear" title="${html("clearTimeTitle")}" style="display: ${startTimeInit ? "inline-flex" : "none"};">${html("allDay")}</button>` : ""}
               </div>
               <div class="jantt-time-preview" id="jantt-sidebar-start-preview">${escapeHtml(previewTimeLabel(startTimeInit))}</div>
             </div>
@@ -1069,7 +1080,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
               <div class="jantt-time-row">
                 <input type="time" id="jantt-sidebar-end-time" aria-label="${html("endTime")}" step="60" class="jantt-input jantt-time-input" value="${escapeHtml(endTimeInit)}" ${disabledIf(editLocked)} />
                 ${!editLocked && timeFormat === "12h" ? `<button type="button" class="jantt-time-ampm-pill" id="jantt-sidebar-end-ampm" title="${html("toggleAmPm")}">${endTimeInit && Number(endTimeInit.slice(0, 2)) >= 12 ? "PM" : "AM"}</button>` : ""}
-                ${!editLocked ? `<button type="button" class="jantt-time-clear-btn" id="jantt-sidebar-end-clear" title="Clear time (all day)" style="display: ${endTimeInit ? "inline-flex" : "none"};">All day</button>` : ""}
+                ${!editLocked ? `<button type="button" class="jantt-time-clear-btn" id="jantt-sidebar-end-clear" title="${html("clearTimeTitle")}" style="display: ${endTimeInit ? "inline-flex" : "none"};">${html("allDay")}</button>` : ""}
               </div>
               <div class="jantt-time-preview" id="jantt-sidebar-end-preview">${escapeHtml(previewTimeLabel(endTimeInit))}</div>
             </div>
@@ -1224,7 +1235,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
         <div class="jantt-sidebar-notes-head">
           <span class="jantt-form-label" style="margin: 0; display: inline-flex; align-items: center; gap: 6px;">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg>
-            Task Notes
+            ${html("taskNotes")}
           </span>
           <span class="jantt-sidebar-notes-count" id="jantt-sidebar-task-notes-count">${linkedNotes.length}</span>
         </div>
@@ -1234,14 +1245,14 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
             onAddNote
               ? `<button type="button" id="jantt-sidebar-add-note" class="jantt-sidebar-add-note-btn">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                  <span>Add Note</span>
+                  <span>${html("addNote")}</span>
                 </button>`
               : ""
           }
           ${
             onOpenTaskNotes && linkedNotes.length > 0
               ? `<button type="button" id="jantt-sidebar-manage-notes" class="jantt-btn jantt-btn-secondary" style="font-size: 11.5px; padding: 6px 10px;">
-                  Manage Notes (${linkedNotes.length})
+                  ${html("manageNotes", { count: number.format(linkedNotes.length) })}
                 </button>`
               : ""
           }

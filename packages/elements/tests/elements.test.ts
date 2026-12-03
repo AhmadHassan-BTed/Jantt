@@ -88,6 +88,8 @@ describe("<jantt-timeline> Custom Element", () => {
       el.locale = zhCN;
       expect(el.querySelector(".jantt-label-header")?.textContent).toContain("任务与分类");
       expect(el.getAttribute("locale")).toBeNull();
+      el.labels = { taskColumn: "Custom Tasks" };
+      expect(el.querySelector(".jantt-label-header")?.textContent).toContain("Custom Tasks");
       expect(el.controller).toBe(instance);
     } finally {
       el.remove();

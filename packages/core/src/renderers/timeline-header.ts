@@ -296,7 +296,12 @@ export function renderTimelineHeader(header: GridHeader, options?: TimelineHeade
         } ${isSelected ? "is-date-selected" : ""}`.trim();
         dCell.style.left = `${d.x}px`;
         dCell.style.width = `${d.width}px`;
-        dCell.title = `${d.dateStr} (Click to show only tasks on this date)`;
+        const isBoundary = Boolean(d.isTaskBoundary);
+        dCell.title = isSelected
+          ? formatTimelineLabel(labels.activeDateTitle, { date: d.dateStr })
+          : isBoundary
+          ? formatTimelineLabel(labels.boundaryDateTitle, { date: d.dateStr })
+          : formatTimelineLabel(labels.showDateTitle, { date: d.dateStr });
         dCell.setAttribute("data-date", d.dateStr);
         dCell.dataset.zoomCell = "";
         dCell.dataset.cellDays = "1";
@@ -307,14 +312,15 @@ export function renderTimelineHeader(header: GridHeader, options?: TimelineHeade
           dCell.tabIndex = -1;
         }
         const mIdx = parseInt(d.dateStr.slice(5, 7), 10) - 1;
+        const mName = labels.monthsShort[mIdx] ?? MONTH_SHORT[mIdx];
         const label = document.createElement("span");
         label.className = "jantt-tier-label";
-        label.textContent = `${d.dayName}, ${MONTH_SHORT[mIdx]} ${d.dayOfMonth}${d.isToday ? " · Today" : ""}`;
+        label.textContent = `${d.dayName}, ${mName} ${d.dayOfMonth}${d.isToday ? ` · ${labels.today}` : ""}`;
         dCell.appendChild(label);
         if (zoomable) {
           const handle = document.createElement("div");
           handle.className = "jantt-col-resize-handle";
-          handle.title = "Drag to resize column width / zoom timeline";
+          handle.title = labels.dragResizeColumn;
           dCell.appendChild(handle);
         }
         upperRow.appendChild(dCell);
@@ -344,12 +350,13 @@ export function renderTimelineHeader(header: GridHeader, options?: TimelineHeade
         hCell.dataset.cellDays = String(1 / 24);
         const label = document.createElement("span");
         label.className = "jantt-tier-label";
-        label.textContent = showDatePrefix ? `${MONTH_SHORT[mIdx]} ${dayNum} · ${timeText}` : timeText;
+        const mName = labels.monthsShort[mIdx] ?? MONTH_SHORT[mIdx];
+        label.textContent = showDatePrefix ? `${mName} ${dayNum} · ${timeText}` : timeText;
         hCell.appendChild(label);
         if (zoomable && hourW >= 18) {
           const handle = document.createElement("div");
           handle.className = "jantt-col-resize-handle";
-          handle.title = "Drag to resize column width / zoom timeline";
+          handle.title = labels.dragResizeColumn;
           hCell.appendChild(handle);
         }
         upperRow.appendChild(hCell);
@@ -380,7 +387,7 @@ export function renderTimelineHeader(header: GridHeader, options?: TimelineHeade
       if (zoomable && tick.width >= 16) {
         const handle = document.createElement("div");
         handle.className = "jantt-col-resize-handle";
-        handle.title = "Drag to resize column width / zoom timeline";
+        handle.title = labels.dragResizeColumn;
         tCell.appendChild(handle);
       }
       lowerRow.appendChild(tCell);
@@ -452,8 +459,9 @@ export function renderTimelineHeader(header: GridHeader, options?: TimelineHeade
         const todayCls = d.isToday ? " is-today" : "";
         if (d.width >= 96) {
           const mIdx = parseInt(d.dateStr.slice(5, 7), 10) - 1;
+          const mName = labels.monthsShort[mIdx] ?? MONTH_SHORT[mIdx];
           dCell.append(
-            dayLabel(`jantt-day-name${todayCls}`, `${d.dayName} · ${MONTH_SHORT[mIdx]}`),
+            dayLabel(`jantt-day-name${todayCls}`, `${d.dayName} · ${mName}`),
             dayLabel(`jantt-day-num${todayCls}`, d.label)
           );
         } else if (d.width >= 32) {

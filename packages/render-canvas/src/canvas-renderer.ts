@@ -18,7 +18,8 @@ import type {
   HorizontalVirtualWindow,
   VerticalVirtualWindow,
   TimeFormat,
-  JanttLocale
+  JanttLocale,
+  TimelineLabels
 } from "@jantt/core";
 import {
   buildAutoColorPlanContext,
@@ -32,6 +33,7 @@ import {
   isEpochDayShaded,
   isValidISODate,
   resolveJanttLocale,
+  resolveIntlLocale,
   formatTimelineLabel,
   MINUTES_PER_DAY,
   normalizeAutoColorConfig,
@@ -55,8 +57,10 @@ export interface CanvasColorConfig {
 }
 
 export interface CanvasRendererOptions {
-  /** Built-in language for the timeline header. */
+  /** Built-in language or pack for the timeline header. */
   locale?: JanttLocale;
+  /** Partial timeline label overrides; omitted fields fall back to the active locale or English. */
+  labels?: Partial<TimelineLabels>;
   rowHeight?: number;
   dayWidth?: number;
   headerHeight?: number;
@@ -146,10 +150,11 @@ export class CanvasTimelineRenderer {
   private autoColorContext: AutoColorPlanContext | null = null;
   private autoColorCacheKey = "";
   private theme: string;
-  private headerOverrides: Pick<CanvasRendererOptions, "locale" | "monthLabels" | "quarterLabels" | "monthYearTemplate"> = {};
+  private headerOverrides: Pick<CanvasRendererOptions, "locale" | "labels" | "monthLabels" | "quarterLabels" | "monthYearTemplate"> = {};
   private monthLabels: string[] = MONTH_LABELS;
   private quarterLabels: string[] = QUARTER_LABELS;
   private monthYearTemplate = "{month} {year}";
+  private subDayDateFormatter: Intl.DateTimeFormat | null = null;
   private colorOverrides: Partial<CanvasColorConfig>;
   private colors: CanvasColorConfig;
   private spatialGrid: SpatialGanttGrid;
@@ -249,17 +254,30 @@ export class CanvasTimelineRenderer {
   private updateHeaderLabels(options: CanvasRendererOptions) {
     const overrides = this.headerOverrides;
     if ("locale" in options) overrides.locale = options.locale;
+    if ("labels" in options) overrides.labels = options.labels;
     if (options.monthLabels?.length === 12) overrides.monthLabels = options.monthLabels;
     if (options.quarterLabels?.length === 4) overrides.quarterLabels = options.quarterLabels;
     if (options.monthYearTemplate) overrides.monthYearTemplate = options.monthYearTemplate;
 
-    const labels = resolveJanttLocale(overrides.locale)?.labels;
-    const quarterTemplate = labels?.quarter;
-    this.monthLabels = overrides.monthLabels ?? labels?.monthsShort ?? MONTH_LABELS;
+    const pack = resolveJanttLocale(overrides.locale);
+    const labels: Partial<TimelineLabels> = {
+      ...pack?.labels,
+      ...overrides.labels
+    };
+    const quarterTemplate = labels.quarter;
+    this.monthLabels = overrides.monthLabels ?? labels.monthsShort ?? MONTH_LABELS;
     this.quarterLabels = overrides.quarterLabels ?? (quarterTemplate
       ? [1, 2, 3, 4].map(quarter => formatTimelineLabel(quarterTemplate, { quarter }))
       : QUARTER_LABELS);
-    this.monthYearTemplate = overrides.monthYearTemplate ?? labels?.monthYear ?? "{month} {year}";
+    this.monthYearTemplate = overrides.monthYearTemplate ?? labels.monthYear ?? "{month} {year}";
+
+    const intlTag = !overrides.monthLabels
+      ? resolveIntlLocale(labels.intlLocale ?? pack?.intlLocale ?? labels.locale ?? pack?.id)
+      : undefined;
+    this.subDayDateFormatter =
+      intlTag && intlTag !== "en" && !intlTag.startsWith("en-")
+        ? new Intl.DateTimeFormat(intlTag, { dateStyle: "medium", timeZone: "UTC" })
+        : null;
   }
 
   private resolveColors(): CanvasColorConfig {
@@ -821,7 +839,9 @@ export class CanvasTimelineRenderer {
           const dObj = new Date(day * DAY_MS);
           const x = d * dayWidth;
           const nextX = x + dayWidth;
-          const text = `${MONTH_LABELS[dObj.getUTCMonth()]} ${dObj.getUTCDate()}, ${dObj.getUTCFullYear()}`;
+          const text = this.subDayDateFormatter
+            ? this.subDayDateFormatter.format(dObj)
+            : `${this.monthLabels[dObj.getUTCMonth()] ?? MONTH_LABELS[dObj.getUTCMonth()]} ${dObj.getUTCDate()}, ${dObj.getUTCFullYear()}`;
           const pinnedX = x < scrollX ? Math.min(scrollX + 6, nextX - 104) : x + 6;
           ctx.fillText(text, pinnedX, tierY / 2 + 1);
           ctx.moveTo(x, 0);
@@ -898,7 +918,7 @@ export class CanvasTimelineRenderer {
       const nextMonthX = (Date.UTC(year, month + 1, 1) / DAY_MS - this.timelineStartDay) * dayWidth;
       const monthX = monthStart * dayWidth;
       const monthName = this.monthLabels[month] ?? MONTH_LABELS[month];
-      const text = this.monthYearTemplate.replace("{month}", monthName).replace("{year}", String(year));
+      const text = formatTimelineLabel(this.monthYearTemplate, { month: monthName, year });
       const textWidth = ctx.measureText(text).width;
       const pinned = monthX < scrollX;
       if (pinned || nextMonthX - monthX >= textWidth + 12) {

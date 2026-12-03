@@ -181,11 +181,24 @@ export class JanttRendererEngine {
     const { labels, locale, translateToolbar } = this.currentOptions;
     this.languagePack = resolveJanttLocale(locale);
     const pack = this.languagePack;
-    this.labels = pack ? { locale: pack.id, ...pack.labels, ...labels } : labels;
+    const resolvedLocale = labels?.locale ?? pack?.id;
+    const resolvedIntlLocale = labels?.intlLocale ?? pack?.intlLocale ?? resolvedLocale;
+    const resolvedDir = labels?.dir ?? pack?.dir;
+    this.labels = pack || labels
+      ? {
+          ...(resolvedLocale ? { locale: resolvedLocale } : {}),
+          ...(resolvedIntlLocale ? { intlLocale: resolvedIntlLocale } : {}),
+          ...(resolvedDir ? { dir: resolvedDir } : {}),
+          ...pack?.labels,
+          ...labels,
+        }
+      : undefined;
     const toolbar = pack?.toolbar;
     this.toolbarTranslation = toolbar ? key => translateToolbar?.(key) ?? toolbar[key] : translateToolbar;
     if (this.labels?.locale) this.root.lang = this.labels.locale;
     else this.root.removeAttribute("lang");
+    if (resolvedDir) this.root.dir = resolvedDir;
+    else this.root.removeAttribute("dir");
   }
 
   constructor(container: HTMLElement, initialData: JanttData, options: JanttOptions = {}) {
@@ -544,6 +557,8 @@ export class JanttRendererEngine {
     let inst: ReturnType<typeof createTaskSidebar>;
     inst = createTaskSidebar({
       locale: this.labels?.locale,
+      intlLocale: this.labels?.intlLocale,
+      dir: this.labels?.dir ?? this.languagePack?.dir,
       translate: translateSidebar ? key => translateSidebar(key) ?? presetSidebar?.(key) : presetSidebar,
       task,
       allTasks: this.currentData.tasks,
@@ -1514,7 +1529,8 @@ export class JanttRendererEngine {
           this.currentOptions = { ...previousOptions, ...newOpts };
           if (resolveJanttLocale(this.currentOptions.locale) !== this.languagePack ||
             this.currentOptions.labels !== previousOptions.labels ||
-            this.currentOptions.translateToolbar !== previousOptions.translateToolbar) {
+            this.currentOptions.translateToolbar !== previousOptions.translateToolbar ||
+            this.currentOptions.translateTaskSidebar !== previousOptions.translateTaskSidebar) {
             this.updateLanguage();
           }
           if (this.toolbarTranslation !== previousToolbarTranslation) {

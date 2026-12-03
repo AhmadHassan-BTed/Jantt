@@ -71,6 +71,8 @@ export const DEFAULT_TIMELINE_LABELS: TimelineLabels = {
   tooltipBaseline: "Baseline Plan",
   tooltipSlip: "+{days}d slip",
   tooltipAhead: "{days}d ahead",
+  tooltipSlipDuration: "+{duration} slip",
+  tooltipAheadDuration: "{duration} ahead",
   tooltipOnPlan: "on plan",
   tooltipCritical: "Critical Path (0d buffer)",
   tooltipBehind: "Behind by {days}d (negative float)",
@@ -81,6 +83,11 @@ export const DEFAULT_TIMELINE_LABELS: TimelineLabels = {
   tooltipBudget: "Planned Budget",
   tooltipDependsOn: "Depends On",
   tooltipScheduleBuffer: "Schedule Buffer",
+  tooltipTags: "Tags",
+  tooltipSheetColoring: "Sheet Coloring",
+  tooltipCustomColor: "Custom Color",
+  tooltipSavedColor: "saved",
+  tooltipSavedColorTitle: "Saved custom color preserved",
   tooltipOpen: "Click to open details sidebar",
   priorityLow: "low",
   priorityMedium: "medium",
@@ -100,10 +107,40 @@ export function formatTimelineLabel(template: string, values: Record<string, str
   );
 }
 
+/** Returns a valid BCP-47 tag supported by `Intl`, or `undefined` if custom/invalid. */
+export function resolveIntlLocale(locale?: string): string | undefined {
+  if (typeof locale !== "string") return undefined;
+  const candidate = locale.trim().replace(/_/g, "-");
+  if (!candidate) return undefined;
+  try {
+    return Intl.DateTimeFormat.supportedLocalesOf([candidate])[0];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Formats numbers using `locale` when valid for `Intl`, falling back gracefully otherwise. */
+export function formatLocaleNumber(
+  value: number,
+  locale?: string,
+  options?: Intl.NumberFormatOptions
+): string {
+  const intlTag = resolveIntlLocale(locale);
+  try {
+    return new Intl.NumberFormat(intlTag, options).format(value);
+  } catch {
+    return String(value);
+  }
+}
+
 export function createTimelineDateFormatter(locale?: string, timeFormat?: TimeFormat): (value: string) => string {
-  if (!locale || locale === "en") return value => formatHumanDate(value, true, timeFormat);
-  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
-  const dateTime = new Intl.DateTimeFormat(locale, {
+  const intlTag = resolveIntlLocale(locale);
+  if (!intlTag || intlTag === "en" || intlTag.startsWith("en-")) {
+    if (!locale || locale === "en") return value => formatHumanDate(value, true, timeFormat);
+  }
+  if (!intlTag) return value => formatHumanDate(value, true, timeFormat);
+  const date = new Intl.DateTimeFormat(intlTag, { dateStyle: "medium", timeZone: "UTC" });
+  const dateTime = new Intl.DateTimeFormat(intlTag, {
     dateStyle: "medium", timeStyle: "short", hour12: timeFormat === undefined ? undefined : timeFormat === "12h", timeZone: "UTC"
   });
   return value => !isValidISODate(value) ? value : hasTimeComponent(value)

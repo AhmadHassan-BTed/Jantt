@@ -27,13 +27,52 @@ _LEGACY_THEMES = {"zinc": "light", "slate": "light", "amber": "light"}
 _CSS_LENGTH = re.compile(r"^\d+(\.\d+)?(px|%|vh|vw|em|rem)$")
 _CDN_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+-]*$")
 _CDN_BASE = "https://unpkg.com/@jantt/standalone@{version}/dist/"
-_LOCALE_PACK_URLS = {
-    "zh-cn": "https://unpkg.com/@jantt/core@{version}/dist/locales/zh-CN.js",
+_LOCALE_CDN_BASE = "https://unpkg.com/@jantt/core@{version}/dist/locales/"
+_DEFAULT_VIEWER_MESSAGES = {
+    "pageTitle": "Jantt Timeline",
+    "embedRenderError": "Jantt could not render this plan: ",
+    "embedLoadError": "Failed to load the Jantt engine from {url}. Check your network connection, proxy, or content security policy.",
 }
-_LOCALE_ALIASES = {"zh": "zh-cn", "zh-hans": "zh-cn"}
+_BUILTIN_LOCALES = {
+    "zh-cn": {
+        "id": "zh-CN",
+        "file": "zh-CN.js",
+        "aliases": ("zh", "zh-hans"),
+        "viewer": {
+            "pageTitle": "Jantt 时间轴",
+            "embedRenderError": "Jantt 无法渲染此计划：",
+            "embedLoadError": "无法从 {url} 加载 Jantt。请检查网络连接、代理或内容安全策略。",
+        },
+    },
+}
+_BUILTIN_BY_ALIAS: Dict[str, Dict[str, Any]] = {}
+for _entry in _BUILTIN_LOCALES.values():
+    _BUILTIN_BY_ALIAS[_entry["id"].lower()] = _entry
+    for _alias in _entry.get("aliases", ()):
+        _BUILTIN_BY_ALIAS[_alias.lower()] = _entry
+
+_CANONICAL_PACKS: Dict[str, Mapping[str, Any]] = {}
 _LANGUAGE_PACKS: Dict[str, Mapping[str, Any]] = {}
 
 Locale = Union[str, Mapping[str, Any]]
+
+
+def _normalize_locale_key(value: str) -> str:
+    return value.strip().replace("_", "-").lower()
+
+
+def _lookup_locale_entry(mapping: Mapping[str, Any], canonical_mapping: Mapping[str, Any], value: str) -> Optional[Any]:
+    key = _normalize_locale_key(value)
+    if not key:
+        return None
+    if key in mapping:
+        return mapping[key]
+    parts = key.split("-")
+    if len(parts) >= 2 and len(parts[1]) == 4:
+        script_key = "-".join(parts[:2])
+        if script_key in mapping:
+            return mapping[script_key]
+    return canonical_mapping.get(parts[0])
 
 
 def register_locale(pack: Mapping[str, Any]) -> None:
@@ -43,8 +82,17 @@ def register_locale(pack: Mapping[str, Any]) -> None:
     aliases = pack.get("aliases", [])
     if not isinstance(aliases, (list, tuple)) or not all(isinstance(alias, str) for alias in aliases):
         raise ValueError("Language pack aliases must be strings.")
-    for key in [pack["id"], *aliases]:
-        _LANGUAGE_PACKS[key.strip().lower()] = pack
+    canonical = _normalize_locale_key(pack["id"])
+    previous = _CANONICAL_PACKS.get(canonical)
+    if previous is not None:
+        stale = [k for k, v in _LANGUAGE_PACKS.items() if v is previous]
+        for k in stale:
+            del _LANGUAGE_PACKS[k]
+    _CANONICAL_PACKS[canonical] = pack
+    _LANGUAGE_PACKS[canonical] = pack
+    for alias in aliases:
+        if alias.strip():
+            _LANGUAGE_PACKS[_normalize_locale_key(alias)] = pack
 
 
 _POLL_INTERVAL_MS = 50
@@ -60,14 +108,20 @@ _MOUNT_SCRIPT = """
     if (!container) return;
     var api = window.Jantt && (window.Jantt.default || window.Jantt);
     if (api && typeof api.mount === "function") {
+      var renderError = config.renderError;
       try {
         var locale = config.locale;
         if (config.localePackUrl) {
-          locale = (await import(config.localePackUrl)).default;
+          var loaded = await import(config.localePackUrl);
+          locale = (loaded && loaded.default) || loaded;
+          if (locale && locale.dir) container.dir = locale.dir;
+          if (locale && locale.viewer && locale.viewer.embedRenderError) {
+            renderError = locale.viewer.embedRenderError;
+          }
         }
         api.mount(container, config.plan, { themeClassName: config.themeClassName, autoCascade: true, locale: locale });
       } catch (err) {
-        container.textContent = config.renderError + (err && err.message ? err.message : err);
+        container.textContent = renderError + (err && err.message ? err.message : err);
       }
     } else if (++attempts < maxAttempts) {
       setTimeout(initChart, __POLL_MS__);
@@ -160,25 +214,43 @@ def to_html(
     container_id = f"jantt_container_{uuid.uuid4().hex[:8]}"
 
     pack_url = None
+    viewer: Dict[str, str] = {}
+    dir_attr: Optional[str] = None
     if isinstance(locale, str):
-        requested_locale = locale.strip().lower()
-        pack = _LANGUAGE_PACKS.get(requested_locale)
+        pack = _lookup_locale_entry(_LANGUAGE_PACKS, _CANONICAL_PACKS, locale)
         if pack is not None:
             locale = pack
             chart_locale = pack["id"]
+            dir_attr = pack.get("dir") if pack.get("dir") in ("ltr", "rtl") else None
+            if isinstance(pack.get("viewer"), Mapping):
+                viewer = dict(pack["viewer"])
         else:
-            if requested_locale.startswith("zh-hans-"):
-                requested_locale = "zh-hans"
-            canonical = _LOCALE_ALIASES.get(requested_locale, requested_locale)
-            source = _LOCALE_PACK_URLS.get(canonical)
-            chart_locale = "zh-CN" if source else "en"
-            pack_url = source.format(version=version) if source else None
-            locale = chart_locale
-    else:
+            builtin = _lookup_locale_entry(_BUILTIN_BY_ALIAS, _BUILTIN_LOCALES, locale)
+            if builtin is not None:
+                chart_locale = builtin["id"]
+                pack_url = builtin.get("cdnUrl") or (_LOCALE_CDN_BASE.format(version=version) + builtin["file"])
+                viewer = dict(builtin.get("viewer", {}))
+                dir_attr = builtin.get("dir")
+                locale = chart_locale
+            else:
+                chart_locale = "en"
+                locale = "en"
+    elif isinstance(locale, Mapping):
+        if not isinstance(locale.get("id"), str) or not locale["id"].strip():
+            raise ValueError("A language pack dictionary requires a non-empty id.")
         chart_locale = locale["id"]
+        dir_attr = locale.get("dir") if locale.get("dir") in ("ltr", "rtl") else None
+        if isinstance(locale.get("viewer"), Mapping):
+            viewer = dict(locale["viewer"])
+    else:
+        raise TypeError(f"locale must be a string ID or a language pack mapping, got {type(locale).__name__}.")
 
-    use_chinese = chart_locale.lower() == "zh-cn"
+    messages = {**_DEFAULT_VIEWER_MESSAGES, **viewer}
+    render_error = viewer.get("renderError") or messages["embedRenderError"]
+    load_error_tpl = viewer.get("loadError") or messages["embedLoadError"]
+    load_error = load_error_tpl.format(url=script_url) if "{url}" in load_error_tpl else load_error_tpl
     html_lang = html.escape(chart_locale)
+    dir_html_attr = f' dir="{html.escape(dir_attr)}"' if dir_attr else ""
     config = {
         "containerId": container_id,
         "plan": plan_dict,
@@ -186,12 +258,8 @@ def to_html(
         "scriptUrl": script_url,
         "locale": dict(locale) if isinstance(locale, Mapping) else locale,
         "localePackUrl": pack_url,
-        "renderError": "Jantt 无法渲染此计划：" if use_chinese else "Jantt could not render this plan: ",
-        "loadError": (
-            f"无法从 {script_url} 加载 Jantt。请检查网络连接、代理或内容安全策略。"
-            if use_chinese
-            else f"Failed to load the Jantt engine from {script_url}. Check your network connection, proxy, or content security policy."
-        ),
+        "renderError": render_error,
+        "loadError": load_error,
     }
     mount_script = (
         _MOUNT_SCRIPT.replace("__CONFIG__", _script_json(config))
@@ -200,16 +268,16 @@ def to_html(
     )
 
     html_content = f"""
-<div id="{container_id}" lang="{html_lang}" style="width: 100%; height: {css_height}; min-height: 400px; border-radius: 8px; overflow: hidden; background: #ffffff;"></div>
+<div id="{container_id}" lang="{html_lang}"{dir_html_attr} style="width: 100%; height: {css_height}; min-height: 400px; border-radius: 8px; overflow: hidden; background: #ffffff;"></div>
 <link rel="stylesheet" href="{html.escape(css_url)}" crossorigin="anonymous" onerror="this.onerror=null;this.href='{html.escape(css_fallback_url)}';">
 <script src="{html.escape(script_url)}" crossorigin="anonymous"></script>
 <script>{mount_script}</script>
 """
 
     if standalone:
-        title = html.escape(str((plan_dict.get("meta") or {}).get("title") or ("Jantt 时间轴" if use_chinese else "Jantt Timeline")))
+        title = html.escape(str((plan_dict.get("meta") or {}).get("title") or messages["pageTitle"]))
         return f"""<!DOCTYPE html>
-<html lang="{html_lang}">
+<html lang="{html_lang}"{dir_html_attr}>
 <head>
   <meta charset="utf-8">
   <title>{title}</title>

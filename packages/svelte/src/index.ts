@@ -71,8 +71,19 @@ export function janttAction(
       }
       try {
         let options = newParams.options;
-        if (options?.locale !== previousOptions?.locale) {
-          options = { ...options, locale: options?.locale };
+        const langChanged =
+          options?.locale !== previousOptions?.locale ||
+          options?.labels !== previousOptions?.labels ||
+          options?.translateToolbar !== previousOptions?.translateToolbar ||
+          options?.translateTaskSidebar !== previousOptions?.translateTaskSidebar;
+        if (langChanged) {
+          options = {
+            ...options,
+            locale: options?.locale,
+            labels: options?.labels,
+            translateToolbar: options?.translateToolbar,
+            translateTaskSidebar: options?.translateTaskSidebar,
+          };
           if (options.viewport === previousOptions?.viewport) delete options.viewport;
         }
         instance.update(newParams.data, options);

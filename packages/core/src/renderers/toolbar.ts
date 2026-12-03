@@ -3,7 +3,6 @@ import { AUTO_COLOR_STRATEGIES, normalizeAutoColorConfig } from "../auto-color";
 import {
   WEEKDAY_OPTIONS,
   areWeekendsSelected,
-  describeDayShading,
   normalizeDayShadingConfig,
   toggleWeekdayInConfig,
   toggleWeekendsInConfig
@@ -116,10 +115,99 @@ const TOOLBAR_LABELS = {
   baselines: "Show Baselines",
   baselinesHint: "Display original planned schedule bars beneath active tasks",
   baselinesSwitch: "Toggle Baselines",
-  rowHeightTitle: "Drag to adjust task row height ({height}px)"
+  rowHeightTitle: "Drag to adjust task row height ({height}px)",
+  autoColorOff: "Manual",
+  autoColorOffDesc: "Displays each task's custom color or category color.",
+  autoColorCategory: "Category",
+  autoColorCategoryDesc: "Assigns a distinct collision-free color per category.",
+  autoColorDependency: "Dependencies",
+  autoColorDependencyDesc: "Highlights critical chain drivers, blocked tasks, and downstream bottlenecks.",
+  autoColorTime: "Time",
+  autoColorTimeDesc: "Colors overdue/slipping, active today, starting soon, and future runway.",
+  autoColorImportance: "Importance",
+  autoColorImportanceDesc: "Scores priority, urgent flags, milestones, criticality, and downstream fan-out.",
+  autoColorStatus: "Status",
+  autoColorStatusDesc: "Colors tasks using canonical workflow status semantics.",
+  autoColorAssignee: "Assignee",
+  autoColorAssigneeDesc: "Assigns a distinct color per task owner or team.",
+  autoColorSheetHint: "{description} Sheet property — saved custom colors stay intact.",
+  shadeWeekday: "Shade {day}",
+  weekday0: "Sunday",
+  weekday1: "Monday",
+  weekday2: "Tuesday",
+  weekday3: "Wednesday",
+  weekday4: "Thursday",
+  weekday5: "Friday",
+  weekday6: "Saturday",
+  weekdayShort0: "Sun",
+  weekdayShort1: "Mon",
+  weekdayShort2: "Tue",
+  weekdayShort3: "Wed",
+  weekdayShort4: "Thu",
+  weekdayShort5: "Fri",
+  weekdayShort6: "Sat",
+  weekdayLetter0: "S",
+  weekdayLetter1: "M",
+  weekdayLetter2: "T",
+  weekdayLetter3: "W",
+  weekdayLetter4: "T",
+  weekdayLetter5: "F",
+  weekdayLetter6: "S",
+  shadingOff: "Off — all calendar days appear uniform.",
+  shadingPickRule: "Enabled — pick any rule or weekday above.",
+  shadingSummary: "Shading: {rules}",
+  shadingWeekendsPair: "Weekends (Sat, Sun)",
+  shadingWeekendsPlus: "Weekends + {days}",
+  shadingOddEven: "Odd & Even days (all days)",
+  shadingOdd: "Odd days",
+  shadingEven: "Even days",
+  shadingMonthEnds: "Month ends"
 };
 
-export type ToolbarTranslation = (key: keyof typeof TOOLBAR_LABELS) => string | undefined;
+type ToolbarLabelKey = keyof typeof TOOLBAR_LABELS;
+export type ToolbarTranslation = (key: ToolbarLabelKey) => string | undefined;
+
+const AUTO_COLOR_LABEL_KEYS: Record<AutoColorStrategy, { label: ToolbarLabelKey; desc: ToolbarLabelKey }> = {
+  off: { label: "autoColorOff", desc: "autoColorOffDesc" },
+  category: { label: "autoColorCategory", desc: "autoColorCategoryDesc" },
+  dependency: { label: "autoColorDependency", desc: "autoColorDependencyDesc" },
+  time: { label: "autoColorTime", desc: "autoColorTimeDesc" },
+  importance: { label: "autoColorImportance", desc: "autoColorImportanceDesc" },
+  status: { label: "autoColorStatus", desc: "autoColorStatusDesc" },
+  assignee: { label: "autoColorAssignee", desc: "autoColorAssigneeDesc" }
+};
+
+const WEEKDAY_LABEL_KEYS: ReadonlyArray<{ name: ToolbarLabelKey; short: ToolbarLabelKey; letter: ToolbarLabelKey }> = [
+  { name: "weekday0", short: "weekdayShort0", letter: "weekdayLetter0" },
+  { name: "weekday1", short: "weekdayShort1", letter: "weekdayLetter1" },
+  { name: "weekday2", short: "weekdayShort2", letter: "weekdayLetter2" },
+  { name: "weekday3", short: "weekdayShort3", letter: "weekdayLetter3" },
+  { name: "weekday4", short: "weekdayShort4", letter: "weekdayLetter4" },
+  { name: "weekday5", short: "weekdayShort5", letter: "weekdayLetter5" },
+  { name: "weekday6", short: "weekdayShort6", letter: "weekdayLetter6" }
+];
+
+function formatDayShadingSummary(props: ToolbarProps, cfg: ReturnType<typeof normalizeDayShadingConfig>): string {
+  if (!cfg.enabled) return text(props, "shadingOff");
+  const parts: string[] = [];
+  const hasWeekends = areWeekendsSelected(cfg);
+  const otherWeekdays = WEEKDAY_OPTIONS.filter(
+    (opt) => cfg.weekdays.includes(opt.dow) && (!hasWeekends || (opt.dow !== 0 && opt.dow !== 6))
+  ).map((opt) => text(props, WEEKDAY_LABEL_KEYS[opt.dow].short));
+  if (hasWeekends && otherWeekdays.length === 0) {
+    parts.push(text(props, "shadingWeekendsPair"));
+  } else if (hasWeekends) {
+    parts.push(text(props, "shadingWeekendsPlus", { days: otherWeekdays.join(", ") }));
+  } else if (otherWeekdays.length > 0) {
+    parts.push(otherWeekdays.join(", "));
+  }
+  if (cfg.oddDays && cfg.evenDays) parts.push(text(props, "shadingOddEven"));
+  else if (cfg.oddDays) parts.push(text(props, "shadingOdd"));
+  else if (cfg.evenDays) parts.push(text(props, "shadingEven"));
+  if (cfg.monthEnds) parts.push(text(props, "shadingMonthEnds"));
+  if (parts.length === 0) return text(props, "shadingPickRule");
+  return text(props, "shadingSummary", { rules: parts.join(" · ") });
+}
 
 function text(props: ToolbarProps, key: keyof typeof TOOLBAR_LABELS, values?: Record<string, string | number>): string {
   const label = props.translate?.(key) ?? TOOLBAR_LABELS[key];
@@ -194,18 +282,19 @@ function syncCascadeSwitch(scope: ParentNode, props: ToolbarProps): void {
 
 function syncAutoColorControls(scope: ParentNode, props: ToolbarProps): void {
   const cfg = normalizeAutoColorConfig(props.autoColor);
-  const meta = AUTO_COLOR_STRATEGIES.find((s) => s.id === cfg.strategy);
+  const metaKeys = AUTO_COLOR_LABEL_KEYS[cfg.strategy];
   scope.querySelectorAll<HTMLButtonElement>("[data-autocolor-strategy]").forEach((btn) => {
     const active = btn.dataset.autocolorStrategy === cfg.strategy;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", String(active));
   });
   const desc = scope.querySelector<HTMLElement>(".jantt-autocolor-desc");
-  if (desc && meta) {
+  if (desc && metaKeys) {
+    const baseDesc = text(props, metaKeys.desc);
     desc.textContent =
       cfg.strategy === "off"
-        ? meta.description
-        : `${meta.description} Sheet property — saved custom colors stay intact.`;
+        ? baseDesc
+        : text(props, "autoColorSheetHint", { description: baseDesc });
   }
   const muteRow = scope.querySelector<HTMLElement>('[data-action="toggle-autocolor-mute-done"]');
   const muteBtn = scope.querySelector<HTMLButtonElement>('[data-switch="autocolor-mute-done"]');
@@ -251,7 +340,7 @@ function syncDayShadingControls(scope: ParentNode, props: ToolbarProps): void {
 
   const desc = scope.querySelector<HTMLElement>(".jantt-dayshading-desc");
   if (desc) {
-    desc.textContent = describeDayShading(cfg);
+    desc.textContent = formatDayShadingSummary(props, cfg);
   }
 }
 
@@ -987,7 +1076,8 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
         <div class="jantt-autocolor-grid" role="group" aria-label="${escapeHtml(text(props, "autoColorMode"))}">
           ${AUTO_COLOR_STRATEGIES.map((s) => {
             const active = normalizeAutoColorConfig(props.autoColor).strategy === s.id;
-            return `<button type="button" class="jantt-scale-btn ${active ? "is-active" : ""}" data-autocolor-strategy="${s.id}" aria-pressed="${active}" title="${escapeHtml(s.description)}">${escapeHtml(s.shortLabel)}</button>`;
+            const keys = AUTO_COLOR_LABEL_KEYS[s.id];
+            return `<button type="button" class="jantt-scale-btn ${active ? "is-active" : ""}" data-autocolor-strategy="${s.id}" aria-pressed="${active}" title="${escapeHtml(text(props, keys.desc))}">${escapeHtml(text(props, keys.label))}</button>`;
           }).join("")}
         </div>
         <div class="jantt-autocolor-desc"></div>
@@ -1027,8 +1117,12 @@ function renderSettingsPopover(propsRef: ToolbarPropsRef, onClose: () => void): 
         </div>
         <div class="jantt-dayshading-weekdays" role="group" aria-label="${escapeHtml(text(props, "shadedWeekdays"))}">
           ${WEEKDAY_OPTIONS.map(
-            (opt) =>
-              `<button type="button" class="jantt-weekday-btn" data-dayshading-dow="${opt.dow}" title="${opt.name}" aria-label="Shade ${opt.name}">${opt.letter}</button>`
+            (opt) => {
+              const keys = WEEKDAY_LABEL_KEYS[opt.dow];
+              const dayName = text(props, keys.name);
+              const dayLetter = text(props, keys.letter);
+              return `<button type="button" class="jantt-weekday-btn" data-dayshading-dow="${opt.dow}" title="${escapeHtml(dayName)}" aria-label="${escapeHtml(text(props, "shadeWeekday", { day: dayName }))}">${escapeHtml(dayLetter)}</button>`;
+            }
           ).join("")}
         </div>
         <div class="jantt-dayshading-desc"></div>

@@ -11,6 +11,7 @@ import {
   TaskAttributeFilter,
   TaskExclusionConfig,
   TaskSortConfig,
+  TimelineLabels,
   TimeScale,
   Task,
   ViewportOptions,
@@ -65,6 +66,7 @@ export class JanttTimelineElement extends ElementBase {
 
   private _data: JanttData | null = null;
   private _viewport: ViewportOptions | null = null;
+  private _labels: Partial<TimelineLabels> | undefined = undefined;
   private _selectedCategories: string[] | undefined = undefined;
   private _attributeFilter: TaskAttributeFilter | null | undefined = undefined;
   private _exclusions: TaskExclusionConfig | null | undefined = undefined;
@@ -146,6 +148,15 @@ export class JanttTimelineElement extends ElementBase {
     return this._controller;
   }
 
+  public get labels(): Partial<TimelineLabels> | undefined {
+    return this._labels;
+  }
+
+  public set labels(val: Partial<TimelineLabels> | null | undefined) {
+    this._labels = val ?? undefined;
+    this.applyChanges({ labels: this._labels });
+  }
+
   private localePack?: Exclude<JanttOptions["locale"], string | undefined>;
 
   public get locale(): JanttOptions["locale"] | null {
@@ -173,6 +184,7 @@ export class JanttTimelineElement extends ElementBase {
     this.upgradeProperty("exclusions");
     this.upgradeProperty("taskSort");
     this.upgradeProperty("locale");
+    this.upgradeProperty("labels");
 
     if (!this._container) {
       this._container = document.createElement("div");
@@ -388,6 +400,7 @@ export class JanttTimelineElement extends ElementBase {
       readOnly: this.readBoolean("read-only") ?? false,
       themeClassName: this.readThemeClassName(),
       locale: this.locale ?? undefined,
+      labels: this._labels,
       viewport,
       ...(this._selectedCategories !== undefined ? { selectedCategories: this._selectedCategories } : {}),
       ...(this._attributeFilter !== undefined ? { attributeFilter: this._attributeFilter } : {}),
@@ -446,13 +459,16 @@ export class JanttTimelineElement extends ElementBase {
    * A property set before the element was defined shadows the class accessor; re-assign it
    * through the setter (the standard custom-element upgrade pattern).
    */
-  private upgradeProperty(prop: "data" | "locale" | "viewport" | "selectedCategories" | "attributeFilter" | "exclusions" | "taskSort"): void {
+  private upgradeProperty(prop: "data" | "locale" | "labels" | "viewport" | "selectedCategories" | "attributeFilter" | "exclusions" | "taskSort"): void {
     if (Object.prototype.hasOwnProperty.call(this, prop)) {
       const value = (this as unknown as Record<string, unknown>)[prop];
       delete (this as unknown as Record<string, unknown>)[prop];
       switch (prop) {
         case "locale":
           this.locale = value as JanttOptions["locale"];
+          break;
+        case "labels":
+          this.labels = value as Partial<TimelineLabels> | null | undefined;
           break;
         case "data":
           this._data = (value as JanttData | null) ?? null;
