@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import { getTaskDependencyRelations, type JanttData, type Task } from "@jantt/core";
 import { commandBus } from "../services/bus";
 import { deleteTasks, getPeerId } from "../utils";
+import { notice, type Notice } from "../notices";
 
 const MAX_HISTORY = 50;
 /** Consecutive commits touching exactly the same fields within this window form one undo step. */
@@ -307,7 +308,7 @@ export function applyHistoryEntry(
 export function useUndoRedo(
   parsedData: JanttData | null,
   onApplyData: (data: JanttData) => void,
-  showToast?: (msg: string, isErr?: boolean) => void
+  showToast?: (msg: Notice, isErr?: boolean) => void
 ) {
   const pastRef = useRef<HistoryEntry[]>([]);
   const futureRef = useRef<HistoryEntry[]>([]);
@@ -372,9 +373,7 @@ export function useUndoRedo(
       if (result.applied === 0) {
         bump();
         showToastRef.current?.(
-          direction === "undo"
-            ? "Nothing to undo: that change was already modified since."
-            : "Nothing to redo: that change was already modified since.",
+          direction === "undo" ? notice("hooks.undo.nothingToUndo") : notice("hooks.undo.nothingToRedo"),
           true
         );
         return;
@@ -389,8 +388,15 @@ export function useUndoRedo(
       }
       bump();
 
-      const verb = direction === "undo" ? "Undid last change" : "Redid change";
-      showToastRef.current?.(result.skipped > 0 ? `${verb}. Fields edited since were kept.` : verb);
+      const verb =
+        direction === "undo"
+          ? result.skipped > 0
+            ? notice("hooks.undo.undidKept")
+            : notice("hooks.undo.undid")
+          : result.skipped > 0
+            ? notice("hooks.undo.redidKept")
+            : notice("hooks.undo.redid");
+      showToastRef.current?.(verb);
     },
     [bump]
   );

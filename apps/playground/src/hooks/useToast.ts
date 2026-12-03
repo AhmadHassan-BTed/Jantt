@@ -1,8 +1,9 @@
+import type { Notice } from "../notices";
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 
 export interface ToastItem {
   id: number;
-  message: string;
+  message: Notice;
   isError: boolean;
 }
 
@@ -32,7 +33,7 @@ export function useToast() {
   }, []);
 
   const showToast = useCallback(
-    (msg: string, isErr = false) => {
+    (msg: Notice, isErr = false) => {
       const id = nextIdRef.current++;
       setToasts((prev) => {
         // Collapse an identical message that is still visible (e.g. repeated sync errors).

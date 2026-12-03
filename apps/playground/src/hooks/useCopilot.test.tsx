@@ -1,3 +1,5 @@
+import { translateNotice } from "../i18n/notices";
+import { translateEnglish } from "../i18n";
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -56,7 +58,7 @@ function propose() {
 it("reviews legacy auto-apply requests and commits once on acceptance", () => {
   propose();
   expect(commitPlan).not.toHaveBeenCalled();
-  expect(state.pendingDiff?.diff.tasksModified[0].dateChanges).toEqual(["Finish 2026-11-04 → 2026-11-07 (+3d)"]);
+  expect(state.pendingDiff?.diff.tasksModified[0].dateChanges?.map(item => translateNotice(item, translateEnglish))).toEqual(["Finish 2026-11-04 → 2026-11-07 (+3d)"]);
   act(() => state.acceptChange());
   expect(commitPlan).toHaveBeenCalledTimes(1);
   expect(state.pendingDiff).toBeNull();

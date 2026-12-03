@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useI18n } from "../../i18n/I18nProvider";
+import { taskStatusLabel } from "../../i18n/status";
 import { Check, ChevronDown } from "lucide-react";
 import { WORKFLOW_STATUS_OPTIONS, getTaskStatusMeta } from "@jantt/core";
 
@@ -34,6 +36,7 @@ export const StatusSelect: React.FC<StatusSelectProps> = ({
   className = "kanban-status-select",
   onChange
 }) => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [coords, setCoords] = useState<MenuCoords>({ top: 0, left: 0, minWidth: 160, maxHeight: 240 });
@@ -44,13 +47,13 @@ export const StatusSelect: React.FC<StatusSelectProps> = ({
   const options = useMemo(() => {
     const known = WORKFLOW_STATUS_OPTIONS.some((opt) => opt.id === value);
     const list: Array<{ id: string; label: string; color: string; isUnknown?: boolean }> = WORKFLOW_STATUS_OPTIONS.map(
-      (opt) => ({ id: opt.id, label: opt.label, color: opt.color })
+      (opt) => ({ id: opt.id, label: taskStatusLabel(t, opt.id), color: opt.color })
     );
     if (!known && value) {
       list.unshift({ id: value, label: value, color: getTaskStatusMeta(value).color, isUnknown: true });
     }
     return list;
-  }, [value]);
+  }, [value, t]);
 
   const currentMeta = getTaskStatusMeta(value);
   const selectedLabel = options.find((opt) => opt.id === value)?.label ?? currentMeta.label;

@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/I18nProvider";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Ban, Check, ChevronDown, Search, X } from "lucide-react";
@@ -55,6 +56,7 @@ export const SearchableMultiSelectPicker: React.FC<SearchableMultiSelectPickerPr
   defaultOpen = false,
   onOpenChange
 }) => {
+  const { t } = useI18n();
   const isExclude = mode === "exclude";
   const [open, setOpen] = useState(Boolean(defaultOpen));
   const [query, setQuery] = useState("");
@@ -217,7 +219,7 @@ export const SearchableMultiSelectPicker: React.FC<SearchableMultiSelectPickerPr
       ? placeholder
       : activeCount === 1
       ? selectedOptions[0].label
-      : `${activeCount} ${pluralLabel}`;
+      : t("rules.pickerSelected", { count: activeCount, label: pluralLabel });
 
   const triggerClassName = [
     "toolbar-picker-trigger",
@@ -236,7 +238,7 @@ export const SearchableMultiSelectPicker: React.FC<SearchableMultiSelectPickerPr
       data-nested-picker-popup="true"
       className={`toolbar-popover-card toolbar-picker-popup${isExclude ? " is-exclude" : ""}`}
       role="dialog"
-      aria-label={`${triggerAriaLabel} menu`}
+      aria-label={t("rules.pickerMenu", { label: triggerAriaLabel })}
       style={portalHost ? popupStyle : undefined}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
@@ -268,7 +270,7 @@ export const SearchableMultiSelectPicker: React.FC<SearchableMultiSelectPickerPr
           <button
             type="button"
             className="toolbar-picker-search-clear"
-            aria-label={`Clear search`}
+            aria-label={t("rules.clearSearch")}
             onClick={() => {
               setQuery("");
               searchInputRef.current?.focus();
@@ -341,7 +343,7 @@ export const SearchableMultiSelectPicker: React.FC<SearchableMultiSelectPickerPr
                         opt.oppositeBadge === "Excluded" ? "is-exclude" : "is-include"
                       }`}
                     >
-                      {opt.oppositeBadge}
+                      {t(opt.oppositeBadge === "Excluded" ? "rules.excluded" : "rules.included")}
                     </span>
                   )}
                 </span>

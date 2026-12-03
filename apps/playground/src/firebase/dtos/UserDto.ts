@@ -10,6 +10,7 @@
  */
 
 import { normalizeUsername } from "@jantt/core";
+import { notice, type Notice, type NoticeDetail } from "../../notices";
 
 export { normalizeUsername };
 
@@ -87,7 +88,7 @@ export interface VerificationStatus {
   missingRepos: RepoItem[];
   totalRepos: number;
   isDevBypass: boolean;
-  error?: string;
+  error?: Notice;
 }
 
 /**
@@ -95,16 +96,16 @@ export interface VerificationStatus {
  * Mirrors the `usernames/{username}` key rule: 1-39 chars of [a-z0-9_-] after normalization,
  * so every GitHub login can be claimed and used to create rooms.
  */
-export function validateUsername(username: string): { valid: boolean; error?: string } {
+export function validateUsername(username: string): { valid: boolean; error?: NoticeDetail } {
   const normalized = normalizeUsername(typeof username === "string" ? username : "");
   if (!normalized) {
-    return { valid: false, error: "Username cannot be empty." };
+    return { valid: false, error: notice("services.user.usernameEmpty") };
   }
   if (normalized.length > 39) {
-    return { valid: false, error: "Username cannot exceed 39 characters." };
+    return { valid: false, error: notice("services.user.usernameTooLong") };
   }
   if (!USERNAME_PATTERN.test(normalized)) {
-    return { valid: false, error: "Username may only contain letters, numbers, hyphens, and underscores." };
+    return { valid: false, error: notice("services.user.usernameCharset") };
   }
   return { valid: true };
 }
@@ -112,12 +113,12 @@ export function validateUsername(username: string): { valid: boolean; error?: st
 /**
  * Validates a complete UserProfile object for persistence.
  */
-export function validateUserProfile(profile: Partial<UserProfile>): { valid: boolean; error?: string } {
+export function validateUserProfile(profile: Partial<UserProfile>): { valid: boolean; error?: NoticeDetail } {
   if (!profile.uid || typeof profile.uid !== "string") {
-    return { valid: false, error: "Invalid or missing user UID." };
+    return { valid: false, error: notice("services.user.invalidUid") };
   }
   if (!profile.username || typeof profile.username !== "string") {
-    return { valid: false, error: "Invalid or missing username." };
+    return { valid: false, error: notice("services.user.invalidUsername") };
   }
   const usernameValidation = validateUsername(profile.username);
   if (!usernameValidation.valid) {

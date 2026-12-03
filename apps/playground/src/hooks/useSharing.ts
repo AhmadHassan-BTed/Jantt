@@ -3,6 +3,8 @@ import type { JanttData } from "@jantt/core";
 import type { SavedProject, ActiveView } from "../types";
 import { DEFAULT_TEMPLATE } from "../constants";
 import { encodeDataToBase64Url } from "../utils";
+import { AppIssue, notice, type Notice } from "../notices";
+import { useI18n } from "../i18n/I18nProvider";
 import { buildRoomViewerUrl } from "../room-storage";
 
 interface UseSharingOptions {
@@ -13,7 +15,7 @@ interface UseSharingOptions {
   selectedThemeId: string;
   parsedData: JanttData | null;
   jsonText: string;
-  showToast: (msg: string, isErr?: boolean) => void;
+  showToast: (msg: Notice, isErr?: boolean) => void;
 }
 
 let defaultTemplateJson: string | null = null;
@@ -41,7 +43,7 @@ async function copyText(text: string): Promise<void> {
   document.body.appendChild(ta);
   try {
     ta.select();
-    if (!document.execCommand("copy")) throw new Error("Copy command was rejected");
+    if (!document.execCommand("copy")) throw new AppIssue(notice("hooks.sharing.copyRejected"));
   } finally {
     document.body.removeChild(ta);
   }
@@ -57,6 +59,7 @@ export function useSharing({
   jsonText,
   showToast
 }: UseSharingOptions) {
+  const { t } = useI18n();
   const [showShareModal, setShowShareModal] = useState(false);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
@@ -137,11 +140,11 @@ export function useSharing({
     try {
       await copyText(url);
       setCopiedShareLink(true);
-      showToast("Shareable link copied to clipboard!");
+      showToast(notice("hooks.sharing.linkCopied"));
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = window.setTimeout(() => setCopiedShareLink(false), 2500);
     } catch {
-      showToast("Couldn't copy the link. Select it and copy it manually.", true);
+      showToast(notice("hooks.sharing.copyFailed"), true);
     }
   }, [shareUrl, buildShareUrl, showToast]);
 
@@ -151,16 +154,16 @@ export function useSharing({
     try {
       await navigator.share({
         title: currentProjectName,
-        text: `Check out this project plan: ${currentProjectName}`,
+        text: t("hooks.sharing.shareText", { name: currentProjectName }),
         url
       });
-      showToast("Shared successfully!");
+      showToast(notice("hooks.sharing.shared"));
     } catch (err) {
       // Closing the share sheet rejects with AbortError: not a failure.
       if (err instanceof Error && err.name === "AbortError") return;
-      showToast("Couldn't open the share sheet. Copy the link instead.", true);
+      showToast(notice("hooks.sharing.shareSheetFailed"), true);
     }
-  }, [shareUrl, buildShareUrl, currentProjectName, showToast]);
+  }, [shareUrl, buildShareUrl, currentProjectName, showToast, t]);
 
   // WhatsApp's GET /send limit is 2,048 chars; keeping the link under 1,900 leaves room for the message.
   const isWhatsAppSafe = useMemo(() => shareUrl.length <= 1900, [shareUrl]);
@@ -168,9 +171,9 @@ export function useSharing({
   const handleWhatsAppShare = useCallback(() => {
     const url = shareUrl || buildShareUrl();
     if (!url) return;
-    const msg = `Check out this project plan: ${currentProjectName}\n\n${url}`;
+    const msg = `${t("hooks.sharing.shareText", { name: currentProjectName })}\n\n${url}`;
     window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
-  }, [shareUrl, buildShareUrl, currentProjectName]);
+  }, [shareUrl, buildShareUrl, currentProjectName, t]);
 
   return {
     showShareModal,
