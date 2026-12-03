@@ -406,9 +406,7 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
               </a>
             )}
             {selectedProvider === "atlascloud" && (
-              <a href="https://console.atlascloud.ai/api-keys" target="_blank" rel="noreferrer">
-                Get Atlas Cloud API Key (one key for 300+ models) <ExternalLink size={10} />
-              </a>
+              <span>Uses the OpenAI-compatible gateway endpoint.</span>
             )}
             {selectedProvider === "opendesign-go" && (
               <span>Uses the OpenAI-compatible gateway endpoint.</span>
