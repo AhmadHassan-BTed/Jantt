@@ -1,5 +1,5 @@
 import type { Person, Task, Team } from "./types";
-import { getDatePart, getTodayISODate, isTaskOnDate } from "./date-math";
+import { getDatePart, getTodayISODate, isTaskOnDate, toEpochMinutes, toTaskEndEpochMinutes } from "./date-math";
 import { getTaskDependencyRelations, type TaskIdLookup } from "./dependencies";
 import { formatCustomFieldValue } from "./custom-fields";
 import { PRIORITY_META_OPTIONS, getTaskPriorityMeta } from "./field-options";
@@ -339,14 +339,14 @@ export function hasActiveExclusions(input: TaskExclusionConfig | null | undefine
   return countActiveExclusionRules(input) > 0;
 }
 
-function getCurrentWeekBounds(now: Date): { weekStart: string; weekEnd: string } {
+function getCurrentWeekBounds(now: Date): { rangeStart: string; rangeEnd: string } {
   const dayOfWeek = now.getDay();
   const distanceToMonday = (dayOfWeek + 6) % 7;
   const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - distanceToMonday);
   const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
   const fmt = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  return { weekStart: fmt(mon), weekEnd: fmt(sun) };
+  return { rangeStart: fmt(mon), rangeEnd: fmt(sun) };
 }
 
 function collectTaskRawAssigneeTokens(task: Task): string[] {
@@ -382,26 +382,25 @@ export function isTaskInDateScope(
   const n = normalizeTaskDateScope(scope);
   if (!isTaskDateScopeActive(n)) return false;
   if (!task.start && !task.end) return false;
-  const taskStart = getDatePart(task.start || task.end);
-  const taskEnd = getDatePart(task.end || task.start);
-  if (!taskStart || !taskEnd) return false;
+  const taskStart = task.start || task.end;
+  const taskEnd = task.end || task.start;
 
   if (n.mode === "today") {
     return isTaskOnDate(taskStart, taskEnd, getTodayISODate(now));
   }
-  if (n.mode === "week") {
-    const { weekStart, weekEnd } = getCurrentWeekBounds(now);
-    return taskStart <= weekEnd && taskEnd >= weekStart;
-  }
   if (n.mode === "overdue") {
-    return !isTaskDone(task) && taskEnd < getTodayISODate(now);
+    return !isTaskDone(task) && getDatePart(taskEnd) < getTodayISODate(now);
   }
   if (n.mode === "date") {
     return isTaskOnDate(taskStart, taskEnd, n.date);
   }
-  const start = n.rangeStart || "0000-01-01";
-  const end = n.rangeEnd || "9999-12-31";
-  return taskStart <= end && taskEnd >= start;
+  const { rangeStart, rangeEnd } = n.mode === "week" ? getCurrentWeekBounds(now) : n;
+  const lower = rangeStart ? toEpochMinutes(rangeStart) : -Infinity;
+  const upper = rangeEnd ? toTaskEndEpochMinutes(rangeEnd) : Infinity;
+  const start = toEpochMinutes(taskStart);
+  const end = toTaskEndEpochMinutes(taskEnd);
+  if (start === end) return start >= lower && start < upper;
+  return start < end && start < upper && end > lower;
 }
 
 /** Tests whether a task matches ANY of the provided assignee/team/unassigned keys. */
