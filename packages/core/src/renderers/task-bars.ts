@@ -1,7 +1,8 @@
-import { TaskLayout, DependencyLine, Person, Team, TimeFormat } from "../types";
+import { TaskLayout, DependencyLine, Person, Team, TimeFormat, TimelineLabels } from "../types";
 import { InteractionController } from "../controller";
+import { createTimelineDateFormatter, formatTimelineLabel, resolveTimelineLabels } from "../timeline-labels";
 import { TooltipController } from "./tooltip";
-import { formatHumanDate, addDays, getDatePart, getTodayISODate, MINUTES_PER_DAY } from "../date-math";
+import { addDays, getDatePart, getTodayISODate, MINUTES_PER_DAY } from "../date-math";
 import { resolveTaskAssignee } from "../team-resolver";
 import { isTaskDone, sanitizeCssColor } from "../utils";
 import type { AutoColorPlanContext } from "../auto-color";
@@ -22,6 +23,8 @@ export interface TaskBarsProps {
   teams?: Team[];
   controller: InteractionController;
   tooltip: TooltipController;
+  /** Localized bar/milestone text; omitted fields fall back to English. */
+  labels?: Partial<TimelineLabels>;
 }
 
 const DONE_BACKGROUND = "var(--jantt-bar-done, #64748B)";
@@ -42,6 +45,8 @@ export interface TaskBarNode {
 }
 
 export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { barNodes: Map<string, TaskBarNode> } {
+  const labels = resolveTimelineLabels(props.labels);
+  const formatDate = createTimelineDateFormatter(labels.locale, props.timeFormat);
   const barNodes = new Map<string, TaskBarNode>();
   // Pre-index dependency lines by connected task IDs for O(1) hover lookups
   const today = getTodayISODate();
@@ -118,7 +123,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
   const showTooltip = (e: MouseEvent, item: TaskLayout) => {
     if (e.buttons) return;
     const visualColor = props.autoColorContext?.resolve(item.task, item.category.color);
-    props.tooltip.show(item.task, item.category, e, item.scheduleMetrics, visualColor);
+    props.tooltip.show(item.task, item.category, e, item.scheduleMetrics, visualColor, labels);
   };
 
   props.taskLayouts.forEach((item) => {
@@ -135,7 +140,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
       baseBar.style.width = `${item.baselineLayout.width}px`;
       baseBar.style.height = `${item.baselineLayout.height}px`;
       baseBar.setAttribute("data-baseline-task-id", item.task.id);
-      baseBar.title = `Baseline: ${item.task.baseline?.start} to ${item.task.baseline?.end}`;
+      baseBar.title = formatTimelineLabel(labels.baselineTitle, { start: item.task.baseline?.start ?? "", end: item.task.baseline?.end ?? "" });
       container.appendChild(baseBar);
       baseline = baseBar;
     }
@@ -144,7 +149,6 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
     const isSelected = props.controller.isSelected(item.task.id);
     const isDone = isTaskDone(item.task);
     const useMutedDone = resolvedColor ? resolvedColor.isMutedCompleted : isDone;
-    const timeFormat: TimeFormat = props.timeFormat === "24h" ? "24h" : "12h";
 
     if (item.isMilestone) {
       const mStone = document.createElement("div");
@@ -161,7 +165,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
       mStone.setAttribute("data-task-id", item.task.id);
       mStone.setAttribute("tabindex", "0");
       mStone.setAttribute("role", "button");
-      mStone.setAttribute("aria-label", `Milestone: ${item.displayLabel}, Date: ${formatHumanDate(item.task.start, true, timeFormat)}`);
+      mStone.setAttribute("aria-label", formatTimelineLabel(labels.milestoneAria, { task: item.displayLabel, date: formatDate(item.task.start) }));
 
       mStone.addEventListener("focus", () => activateDeps(item.task.id));
       mStone.addEventListener("blur", deactivateDeps);
@@ -184,7 +188,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
       if (!item.task.locked && !props.readOnly) {
         const portR = document.createElement("div");
         portR.className = "jantt-link-port jantt-link-port-right";
-        portR.title = "Drag to link prerequisite";
+        portR.title = labels.dragLinkPrerequisite;
         portR.addEventListener("pointerdown", (e) => {
           props.controller.startDrag(e, item.task, "link", portR);
         });
@@ -203,7 +207,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
         mLabel.textContent = item.displayLabel;
         mLabel.setAttribute("data-task-id", item.task.id);
         mLabel.setAttribute("role", "button");
-        mLabel.setAttribute("aria-label", `Milestone: ${item.displayLabel}`);
+        mLabel.setAttribute("aria-label", formatTimelineLabel(labels.milestoneAriaShort, { task: item.displayLabel }));
         mLabel.addEventListener("pointerdown", (e) => {
           props.controller.startDrag(e, item.task, "move", mStone);
         });
@@ -242,7 +246,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
         ? (item.durationLabel || `${item.durationDays} days`)
         : `${item.durationDays} days`;
     bar.setAttribute("aria-description",
-      `Category: ${item.category.label}, Start: ${formatHumanDate(item.task.start, true, timeFormat)}, End: ${formatHumanDate(item.task.end, true, timeFormat)}, Duration: ${ariaDuration}`);
+      formatTimelineLabel(labels.taskBarDuration, { category: item.category.label, start: formatDate(item.task.start), end: formatDate(item.task.end), duration: ariaDuration }));
 
     // Progress Fill
     const progressRatio = isDone ? 1.0 : (item.task.progress ?? 0);
@@ -254,7 +258,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
     if (!item.task.locked && !props.readOnly) {
       const pHandle = document.createElement("div");
       pHandle.className = "jantt-progress-handle";
-      pHandle.title = `Drag progress (${Math.round(progressRatio * 100)}%)`;
+      pHandle.title = formatTimelineLabel(labels.dragProgress, { percent: Math.round(progressRatio * 100) });
       pHandle.addEventListener("pointerdown", (e) => {
         props.controller.startDrag(e, item.task, "progress", bar);
       });
@@ -277,14 +281,14 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
     if (item.task.urgent) {
       const uPill = document.createElement("span");
       uPill.className = "jantt-bar-urgent-pill is-urgent";
-      uPill.textContent = "Urgent";
+      uPill.textContent = labels.urgent;
       badges.appendChild(uPill);
     }
 
     if (props.showCritical && item.isCritical) {
       const critPill = document.createElement("span");
       critPill.className = "jantt-critical-pill";
-      critPill.title = "Critical Path: task controls project completion date";
+      critPill.title = labels.criticalPillTitle;
       critPill.innerHTML = `
         <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor">
           <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
@@ -309,9 +313,9 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
     if (!props.readOnly) {
       const lockBtn = document.createElement("button");
       lockBtn.className = `jantt-task-lock-btn ${item.task.locked ? "is-locked" : ""}`;
-      lockBtn.title = item.task.locked ? "Locked in place (Click to unlock)" : "Unlocked (Click to lock in place)";
+      lockBtn.title = item.task.locked ? labels.unlockTaskTitle : labels.lockTaskTitle;
       lockBtn.setAttribute("type", "button");
-      lockBtn.setAttribute("aria-label", item.task.locked ? "Unlock task" : "Lock task");
+      lockBtn.setAttribute("aria-label", item.task.locked ? labels.unlockTask : labels.lockTask);
       lockBtn.setAttribute("aria-pressed", String(Boolean(item.task.locked)));
       // The bar itself is the keyboard target; keep the nested pointer shortcut out of the tab order.
       lockBtn.tabIndex = -1;
@@ -346,7 +350,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
     if (!item.task.locked && !props.readOnly) {
       const handle = document.createElement("div");
       handle.className = "jantt-resize-handle";
-      handle.title = "Drag to resize duration";
+      handle.title = labels.dragResizeDuration;
       handle.addEventListener("pointerdown", (e) => {
         props.controller.startDrag(e, item.task, "resize", bar);
       });
@@ -354,7 +358,7 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
 
       const startHandle = document.createElement("div");
       startHandle.className = "jantt-resize-handle is-start";
-      startHandle.title = "Drag to change start date";
+      startHandle.title = labels.dragChangeStart;
       startHandle.addEventListener("pointerdown", (e) => {
         props.controller.startDrag(e, item.task, "resize", bar);
       });
@@ -362,13 +366,13 @@ export function renderTaskBars(props: TaskBarsProps, container: HTMLElement): { 
 
       const portL = document.createElement("div");
       portL.className = "jantt-link-port jantt-link-port-left";
-      portL.title = "Drag from task start to create a dependency";
+      portL.title = labels.dragCreateDependency;
       portL.addEventListener("pointerdown", (e) => props.controller.startDrag(e, item.task, "link", portL));
       bar.appendChild(portL);
 
       const portR = document.createElement("div");
       portR.className = "jantt-link-port jantt-link-port-right";
-      portR.title = "Drag wire to link prerequisite";
+      portR.title = labels.dragWireLinkPrerequisite;
       portR.addEventListener("pointerdown", (e) => {
         props.controller.startDrag(e, item.task, "link", portR);
       });

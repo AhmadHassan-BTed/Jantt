@@ -11,9 +11,12 @@ export default defineConfig({
   ],
   build: {
     lib: {
-      entry: resolve(import.meta.dirname, "src/index.ts"),
+      entry: {
+        index: resolve(import.meta.dirname, "src/index.ts"),
+        "locales/zh-CN": resolve(import.meta.dirname, "src/locales/zh-CN.ts")
+      },
       formats: ["es", "cjs"],
-      fileName: (format) => `index.${format === "es" ? "js" : "cjs"}`,
+      fileName: (format, entry) => `${entry}.${format === "es" ? "js" : "cjs"}`,
       // Emitted as dist/theme.css, the target of the "./theme.css" and "./style.css" exports.
       cssFileName: "theme"
     },

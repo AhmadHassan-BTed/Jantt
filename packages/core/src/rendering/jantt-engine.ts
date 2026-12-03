@@ -1,3 +1,5 @@
+import { resolveJanttLocale } from "../timeline-locales";
+import type { ToolbarTranslation } from "../renderers/toolbar";
 import {
   AutoColorConfig,
   AutoColorStrategy,
@@ -171,6 +173,21 @@ export class JanttRendererEngine {
   /** Rendered pixel window for sub-day ticks (triggers lightweight panning updates near edges). */
   private renderedSubTickWindow: { startX: number; endX: number; totalWidth: number; scale: TimeScale } | null = null;
 
+  private languagePack?: ReturnType<typeof resolveJanttLocale>;
+  private labels?: JanttOptions["labels"];
+  private toolbarTranslation?: ToolbarTranslation;
+
+  private updateLanguage() {
+    const { labels, locale, translateToolbar } = this.currentOptions;
+    this.languagePack = resolveJanttLocale(locale);
+    const pack = this.languagePack;
+    this.labels = pack ? { locale: pack.id, ...pack.labels, ...labels } : labels;
+    const toolbar = pack?.toolbar;
+    this.toolbarTranslation = toolbar ? key => translateToolbar?.(key) ?? toolbar[key] : translateToolbar;
+    if (this.labels?.locale) this.root.lang = this.labels.locale;
+    else this.root.removeAttribute("lang");
+  }
+
   constructor(container: HTMLElement, initialData: JanttData, options: JanttOptions = {}) {
     this.container = container;
     this.currentOptions = { ...options };
@@ -248,6 +265,7 @@ export class JanttRendererEngine {
     this.root = document.createElement("div");
     this.root.className = `jantt-container ${this.currentOptions.themeClassName || ""} ${this.currentOptions.className || ""}`.trim();
     this.container.appendChild(this.root);
+    this.updateLanguage();
 
     this.applyThemeStyles();
 
@@ -520,8 +538,13 @@ export class JanttRendererEngine {
       customContainer = this.currentOptions.sidebarContainer;
     }
 
+    const translateSidebar = this.currentOptions.translateTaskSidebar;
+    const sidebar = this.languagePack?.sidebar;
+    const presetSidebar: JanttOptions["translateTaskSidebar"] = sidebar ? key => sidebar[key] : undefined;
     let inst: ReturnType<typeof createTaskSidebar>;
     inst = createTaskSidebar({
+      locale: this.labels?.locale,
+      translate: translateSidebar ? key => translateSidebar(key) ?? presetSidebar?.(key) : presetSidebar,
       task,
       allTasks: this.currentData.tasks,
       categories: this.currentData.categories || {},
@@ -571,7 +594,7 @@ export class JanttRendererEngine {
   private handleAddTask = () => {
     if (this.currentOptions.readOnly) return;
     const run = this.editRun();
-    const { nextData, newTask } = TaskScheduleCoordinator.createTask(this.currentData, run);
+    const { nextData, newTask } = TaskScheduleCoordinator.createTask(this.currentData, run, this.labels?.newTaskLabel);
     this.applyEdit(nextData, run);
     this.openTaskSidebar(newTask);
     this.currentOptions.onTaskAdd?.(newTask);
@@ -669,6 +692,7 @@ export class JanttRendererEngine {
     const { categoryOptions, uncategorizedCount } = this.getPlanCategorySummary();
     return {
       meta: this.currentData.meta,
+      translate: this.toolbarTranslation,
       taskCount,
       currentScale: this.state.currentScale,
       timeFormat: this.state.timeFormat,
@@ -951,6 +975,7 @@ export class JanttRendererEngine {
   ): HTMLElement {
     return renderTimelineHeader(header, {
       visibleXRange,
+      labels: this.labels,
       selectedDate: this.state.selectedDateFilter,
       dayWidth: this.state.currentDayWidth,
       showToday: viewport.showToday,
@@ -1038,7 +1063,8 @@ export class JanttRendererEngine {
       dependencies, canvasWidth, canvasHeight, visibleXRange, depPathElements: this.depPathElements,
       showCritical: this.state.showCritical,
       onLinkDelete: this.currentOptions.readOnly ? undefined : this.handleLinkDelete,
-      taskLabels: new Map(taskLayouts.map(t => [t.task.id, t.displayLabel]))
+      taskLabels: new Map(taskLayouts.map(t => [t.task.id, t.displayLabel])),
+      labels: this.labels
     });
     for (const [key, path] of this.depPathElements) {
       const previous = activePaths.get(key);
@@ -1186,7 +1212,7 @@ export class JanttRendererEngine {
       this.currentOptions.readOnly,
       predictedBounds
     );
-    const layoutResult = layout(layoutData, { ...layoutOptions, rowHeight: effectiveRowHeight }, predictedBounds);
+    const layoutResult = layout(layoutData, { ...layoutOptions, rowHeight: effectiveRowHeight }, predictedBounds, this.labels);
 
     const { tasks: taskLayouts, dependencies, header, viewport, canvasWidth, canvasHeight } = layoutResult;
     const newStartDate = layoutResult.viewport.startDate;
@@ -1247,7 +1273,7 @@ export class JanttRendererEngine {
       taskSortKey(this.state.taskSort), this.state.labelWidth, header.totalHeight, viewport.rowHeight,
       this.state.showCritical, this.currentOptions.hideLabelColumn, this.currentOptions.readOnly,
       this.currentData.people, this.currentData.teams, this.state.timeFormat, this.currentData.categories,
-      masterCriticalResult, this.currentOptions.theme, this.currentOptions.themeClassName,
+      masterCriticalResult, this.labels, this.currentOptions.theme, this.currentOptions.themeClassName,
       this.currentOptions.className, getTodayISODate(viewport.currentTime),
       autoColorContext.config.strategy, autoColorContext.config.muteCompleted, autoColorContext.config.soonDays];
     const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -1304,6 +1330,7 @@ export class JanttRendererEngine {
             autoColorContext,
             people: this.currentData.people,
             teams: this.currentData.teams,
+            labels: this.labels,
             taskSort: this.state.taskSort,
             onSortChange: (col: TaskSortColumn) => {
               this.state.taskSort = toggleTaskSort(this.state.taskSort, col);
@@ -1360,7 +1387,8 @@ export class JanttRendererEngine {
         onLinkDelete: this.currentOptions.readOnly ? undefined : this.handleLinkDelete,
         taskLabels: this.currentOptions.readOnly
           ? undefined
-          : new Map(taskLayouts.map((t) => [t.task.id, t.displayLabel]))
+          : new Map(taskLayouts.map((t) => [t.task.id, t.displayLabel])),
+        labels: this.labels
       });
       this.previewWireSvg = pWire;
       gridContainer.appendChild(svg);
@@ -1380,7 +1408,8 @@ export class JanttRendererEngine {
           people: this.currentData.people,
           teams: this.currentData.teams,
           controller: this.controller,
-          tooltip: this.tooltip
+          tooltip: this.tooltip,
+          labels: this.labels
         },
         gridContainer
       ).barNodes;
@@ -1480,7 +1509,19 @@ export class JanttRendererEngine {
         if (this.destroyed) return;
         if (newOpts) {
           // Options first: the resolve below reports its warnings to the latest onError
-          this.currentOptions = { ...this.currentOptions, ...newOpts };
+          const previousToolbarTranslation = this.toolbarTranslation;
+          const previousOptions = this.currentOptions;
+          this.currentOptions = { ...previousOptions, ...newOpts };
+          if (resolveJanttLocale(this.currentOptions.locale) !== this.languagePack ||
+            this.currentOptions.labels !== previousOptions.labels ||
+            this.currentOptions.translateToolbar !== previousOptions.translateToolbar) {
+            this.updateLanguage();
+          }
+          if (this.toolbarTranslation !== previousToolbarTranslation) {
+            const toolbar = this.root.querySelector<HTMLElement>(".jantt-toolbar") as (HTMLElement & { __cleanup?: () => void }) | null;
+            toolbar?.__cleanup?.();
+            toolbar?.remove();
+          }
         }
         // Explicit updates may reuse a mutated object (including getData()). Identity alone
         // cannot distinguish those edits from a viewport update or restoring an older plan.

@@ -26,6 +26,11 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
+    "./locales/zh-CN": {
+      "types": "./dist/locales/zh-CN.d.ts",
+      "import": "./dist/locales/zh-CN.js",
+      "require": "./dist/locales/zh-CN.cjs"
+    },
     "./theme.css": "./dist/theme.css",
     "./style.css": "./dist/theme.css",
     "./dist/theme.css": "./dist/theme.css",

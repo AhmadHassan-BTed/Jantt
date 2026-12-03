@@ -10,6 +10,8 @@ npm install @jantt/svelte @jantt/core
 
 ## Usage
 
+Import `zhCN` from `@jantt/core/locales/zh-CN` and pass `options: { locale: zhCN }` to the action, or `{ locale: zhCN }` to `mountJantt` as its third argument. Call `registerLocale(zhCN)` from `@jantt/core` to pass its ID instead. Bind `locale` to your app's language to switch it reactively. English is the default.
+
 ### Using Svelte Action (`use:janttAction`)
 
 ```svelte

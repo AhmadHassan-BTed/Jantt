@@ -59,6 +59,7 @@ export class JanttTimelineElement extends ElementBase {
     "data-src",
     "scale",
     "theme",
+    "locale",
     ...BOOLEAN_ATTRIBUTES
   ];
 
@@ -145,6 +146,25 @@ export class JanttTimelineElement extends ElementBase {
     return this._controller;
   }
 
+  private localePack?: Exclude<JanttOptions["locale"], string | undefined>;
+
+  public get locale(): JanttOptions["locale"] | null {
+    return this.localePack ?? this.getAttribute("locale");
+  }
+
+  public set locale(value: JanttOptions["locale"] | null) {
+    if (value && typeof value === "object") {
+      this.removeAttribute("locale");
+      this.localePack = value;
+      this.applyChanges({ locale: value });
+    } else {
+      this.localePack = undefined;
+      if (value == null) this.removeAttribute("locale");
+      else this.setAttribute("locale", value);
+      this.applyChanges({ locale: value ?? undefined });
+    }
+  }
+
   public connectedCallback(): void {
     this.upgradeProperty("data");
     this.upgradeProperty("viewport");
@@ -152,6 +172,7 @@ export class JanttTimelineElement extends ElementBase {
     this.upgradeProperty("attributeFilter");
     this.upgradeProperty("exclusions");
     this.upgradeProperty("taskSort");
+    this.upgradeProperty("locale");
 
     if (!this._container) {
       this._container = document.createElement("div");
@@ -202,6 +223,10 @@ export class JanttTimelineElement extends ElementBase {
         return;
       case "scale":
         this.applyChanges({ viewport: { scale: this.readScale() } });
+        return;
+      case "locale":
+        this.localePack = undefined;
+        this.applyChanges({ locale: newValue ?? undefined });
         return;
       case "theme":
         this.applyChanges({ themeClassName: this.readThemeClassName() ?? "" });
@@ -362,6 +387,7 @@ export class JanttTimelineElement extends ElementBase {
       autoCascade: this.readBoolean("auto-cascade"),
       readOnly: this.readBoolean("read-only") ?? false,
       themeClassName: this.readThemeClassName(),
+      locale: this.locale ?? undefined,
       viewport,
       ...(this._selectedCategories !== undefined ? { selectedCategories: this._selectedCategories } : {}),
       ...(this._attributeFilter !== undefined ? { attributeFilter: this._attributeFilter } : {}),
@@ -420,11 +446,14 @@ export class JanttTimelineElement extends ElementBase {
    * A property set before the element was defined shadows the class accessor; re-assign it
    * through the setter (the standard custom-element upgrade pattern).
    */
-  private upgradeProperty(prop: "data" | "viewport" | "selectedCategories" | "attributeFilter" | "exclusions" | "taskSort"): void {
+  private upgradeProperty(prop: "data" | "locale" | "viewport" | "selectedCategories" | "attributeFilter" | "exclusions" | "taskSort"): void {
     if (Object.prototype.hasOwnProperty.call(this, prop)) {
       const value = (this as unknown as Record<string, unknown>)[prop];
       delete (this as unknown as Record<string, unknown>)[prop];
       switch (prop) {
+        case "locale":
+          this.locale = value as JanttOptions["locale"];
+          break;
         case "data":
           this._data = (value as JanttData | null) ?? null;
           break;

@@ -51,6 +51,7 @@ function handleTaskClick(task: Task) {
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
 | `data` | `JanttData` | Required | The project timeline specification. Replacing it or mutating it in place updates the chart. |
+| `locale` | `string \| JanttLanguagePack` | English | Registered locale ID or language pack for the built-in interface. |
 | `viewport` | `ViewportOptions` | `undefined` | Scale, `dayWidth`, `linkRouting`, `rowHeight`, `rowHeightMode`, `showCriticalPath`, `showBaselines`, ... Each value is applied when it changes, so the user's zoom and toolbar toggles survive data updates. |
 | `theme` | `Record<string, string>` | `undefined` | Custom CSS theme variables, e.g. `{ accent: "#38BDF8" }`. |
 | `themeClassName` | `string` | `undefined` | Built-in theme class: `jantt-theme-light`, `jantt-theme-dark`, `jantt-theme-cyber-emerald`, `jantt-theme-midnight-rose`, `jantt-theme-nordic-frost`, `jantt-theme-sunset-crimson` or `jantt-theme-beenie`. |
@@ -67,6 +68,24 @@ function handleTaskClick(task: Task) {
 | `renderDetail` | `(task, container, api) => void` | `undefined` | Custom task detail renderer. |
 
 Unset optional booleans fall back to the engine defaults, the same as in `@jantt/react` and `@jantt/elements`.
+
+Import the component as `Jantt` if you prefer that tag. Bind `locale` to your app's reactive language setting, after registering the language packs you use. For a fixed language, pass `:locale="zhCN"` with the pack object. Open task details keep their current wording until reopened so pending edits can stay in place.
+
+```vue
+<script setup>
+import { Jantt } from "@jantt/vue";
+import { registerLocale } from "@jantt/core";
+import zhCN from "@jantt/core/locales/zh-CN";
+import "@jantt/core/theme.css";
+
+registerLocale(zhCN);
+defineProps(["plan", "appLocale"]);
+</script>
+
+<template>
+  <Jantt :data="plan" :locale="appLocale" />
+</template>
+```
 
 ## Emits
 

@@ -28,6 +28,7 @@ import {
   taskAttributeFilterEquals,
   taskExclusionsEquals,
   taskSortEquals,
+  resolveJanttLocale,
   JanttInstance
 } from "@jantt/core";
 
@@ -141,6 +142,11 @@ export const JanttTimeline = defineComponent({
       type: Object as PropType<ViewportOptions>,
       default: undefined
     },
+    /** Interface language. English is the default. */
+    locale: {
+      type: [String, Object] as PropType<JanttOptions["locale"]>,
+      default: undefined
+    },
     theme: {
       type: Object as PropType<Record<string, string>>,
       default: undefined
@@ -242,6 +248,7 @@ export const JanttTimeline = defineComponent({
     const readConfig = (): unknown[] => [
       props.theme ? JSON.stringify(props.theme) : "",
       props.themeClassName,
+      resolveJanttLocale(props.locale),
       props.readOnly,
       props.sidebarContainer,
       props.showDateFilterBadge,
@@ -264,6 +271,7 @@ export const JanttTimeline = defineComponent({
     const buildOptions = (): JanttOptions => ({
       theme: props.theme ? toRaw(props.theme) : undefined,
       themeClassName: props.themeClassName,
+      locale: props.locale,
       readOnly: props.readOnly,
       showDateFilterBadge: props.showDateFilterBadge,
       filterTasksByDate: props.filterTasksByDate,
@@ -397,6 +405,7 @@ export const JanttTimeline = defineComponent({
     return () =>
       h("div", {
         ref: containerRef,
+        lang: resolveJanttLocale(props.locale)?.id,
         class: ["jantt-vue-timeline-container", props.className].filter(Boolean).join(" "),
         style: {
           width: "100%",
@@ -408,4 +417,5 @@ export const JanttTimeline = defineComponent({
   }
 });
 
+export { JanttTimeline as Jantt };
 export default JanttTimeline;

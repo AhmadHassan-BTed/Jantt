@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import zhCN from "@jantt/core/locales/zh-CN";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { janttAction, mountJantt } from "../src/index";
 import type { JanttData } from "@jantt/core";
@@ -41,6 +42,24 @@ describe("Jantt Svelte Action Adapter", () => {
     expect(node.querySelector(".jantt-container")).not.toBeNull();
 
     actionResult.destroy();
+  });
+
+  it("reacts to locale changes and retains the current chart zoom", () => {
+    const viewport = { dayWidth: 36 };
+    const ready = vi.fn();
+    const action = janttAction(node, { data: samplePlan, options: { locale: zhCN, viewport }, onReady: ready });
+    try {
+      expect(node.querySelector(".jantt-label-header")?.textContent).toContain("任务与分类");
+      const instance = ready.mock.calls[0][0];
+      instance.setDayWidth(18);
+      const zoom = instance.getDayWidth();
+      action.update({ data: samplePlan, options: { locale: "en", viewport } });
+      expect(node.querySelector(".jantt-label-header")?.textContent).toContain("Task & Category");
+      expect(instance.getDayWidth()).toBe(zoom);
+      expect(ready).toHaveBeenCalledTimes(1);
+    } finally {
+      action.destroy();
+    }
   });
 
   it("reactively updates chart when action update is invoked", () => {

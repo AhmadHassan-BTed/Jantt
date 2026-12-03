@@ -233,6 +233,21 @@ class TestRendering(unittest.TestCase):
         self.assertIn("api.mount", html)
         self.assertIn("height: 500px", html)
 
+    def test_chart_locale_is_forwarded_to_the_browser(self):
+        html = to_html(self.records, locale="zh-CN")
+        self.assertIn('<html lang="zh-CN">', html)
+        config = mounted_config(html)
+        self.assertEqual(config["locale"], "zh-CN")
+        self.assertTrue(config["localePackUrl"].endswith("/dist/locales/zh-CN.js"))
+        self.assertIn("无法", config["renderError"])
+        self.assertEqual(mounted_config(to_html(self.records, locale="de-DE"))["locale"], "en")
+
+    def test_accepts_a_custom_locale_pack_by_value_and_by_registered_id(self):
+        pack = {"id": "fr-FR", "nativeLabel": "Français", "labels": {"today": "Aujourd’hui"}}
+        self.assertEqual(mounted_config(to_html(self.records, locale=pack))["locale"], pack)
+        jantt.register_locale(pack)
+        self.assertEqual(mounted_config(to_html(self.records, locale="fr-FR"))["locale"], pack)
+
     def test_default_theme_is_a_real_engine_theme(self):
         self.assertIn("jantt-theme-light", to_html(self.records))
         self.assertIn("light", THEMES)

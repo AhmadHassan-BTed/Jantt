@@ -9,7 +9,7 @@ __version__ = "1.1.0"
 
 from .models import Task, JanttPlan
 from .converter import from_dataframe, from_records, to_dataframe
-from .render import THEMES, show, to_html, streamlit
+from .render import register_locale, THEMES, show, to_html, streamlit
 
 __all__ = [
     "Task",
@@ -20,5 +20,6 @@ __all__ = [
     "to_dataframe",
     "show",
     "to_html",
+    "register_locale",
     "streamlit",
 ]

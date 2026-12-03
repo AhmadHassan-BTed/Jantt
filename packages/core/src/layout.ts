@@ -13,7 +13,8 @@ import {
   JanttLayoutResult,
   TimeScale,
   TimeFormat,
-  LinkRoutingStyle
+  LinkRoutingStyle,
+  TimelineLabels
 } from "./types";
 import {
   DEFAULT_DAY_SHADING_CONFIG,
@@ -24,7 +25,6 @@ import {
   addDays,
   diffDays,
   formatDurationLabel,
-  formatHumanDate,
   formatISODate,
   formatTimeOfDay,
   getDatePart,
@@ -44,6 +44,7 @@ import { calculateCriticalPath } from "./resolver";
 import { getTaskDependencyRelations } from "./dependencies";
 import { clampDayWidth, getTaskDisplayName, sanitizeCssColor } from "./utils";
 import { createCollisionFreeColorPicker } from "./color-palette";
+import { createTimelineDateFormatter, DEFAULT_TIMELINE_LABELS, formatTimelineLabel, resolveTimelineLabels } from "./timeline-labels";
 import {
   DEFAULT_CATEGORY,
   DEFAULT_GAP_DAYS,
@@ -109,8 +110,10 @@ export function buildSubTicks(
   totalDays: number,
   timeFormat: TimeFormat,
   visibleXRange?: { startX: number; endX: number },
-  fallbackFocusX = 0
+  fallbackFocusX = 0,
+  locale?: string
 ): HeaderSubTick[] {
+  const dateLabel = createTimelineDateFormatter(locale, timeFormat);
   const stepMinutes = getSubDayTickStepMinutes(scale, dayWidth);
   const pxPerMin = dayWidth / MINUTES_PER_DAY;
   const gridWidth = totalDays * dayWidth;
@@ -143,7 +146,7 @@ export function buildSubTicks(
     const width = stepMinutes * pxPerMin;
     if (dayIdx !== cachedDayIdx) {
       cachedDayIdx = dayIdx;
-      cachedDateLabel = formatHumanDate(addDays(chartStart, dayIdx), false, timeFormat);
+      cachedDateLabel = dateLabel(addDays(chartStart, dayIdx));
     }
     const title = `${cachedDateLabel} · ${formatTimeOfDay(hour24, minOfHour, timeFormat, false)}`;
 
@@ -329,8 +332,10 @@ const DEFAULT_VIEWPORT: Required<Omit<ViewportOptions, "columns" | "currentTime"
 export function layout(
   data: JanttData,
   viewportOptions: ViewportOptions = {},
-  precomputedBounds?: ChartBounds
+  precomputedBounds?: ChartBounds,
+  labelOverrides?: Partial<TimelineLabels>
 ): JanttLayoutResult {
+  const labels = resolveTimelineLabels(labelOverrides);
   const tasks = (data.tasks || []).filter((t) => !t._deleted);
   const categories = data.categories || {};
 
@@ -687,11 +692,10 @@ export function layout(
 
     const dayNumber = dObj.getUTCDate();
     const dayOfWeek = dObj.getUTCDay();
-    const dayNames = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
     days.push({
       label: String(dayNumber).padStart(2, "0"),
-      dayName: dayNames[dayOfWeek],
+      dayName: labels.daysShort[dayOfWeek] ?? DEFAULT_TIMELINE_LABELS.daysShort[dayOfWeek],
       dateStr: dStr,
       dayOfMonth: dayNumber,
       dayOfWeek,
@@ -729,19 +733,18 @@ export function layout(
       }
       currentMonthKey = monthKey;
       currentMonthStartX = dayX;
-      const monthNames = [
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December"
-      ];
-      const mName = monthNames[dObj.getUTCMonth()];
-      currentMonthLabel = spansMultipleYears ? mName : `${mName} ${yNum}`;
+      const mName = labels.monthsLong[dObj.getUTCMonth()] ?? DEFAULT_TIMELINE_LABELS.monthsLong[dObj.getUTCMonth()];
+      currentMonthLabel = spansMultipleYears
+        ? mName
+        : formatTimelineLabel(labels.monthYear, { month: mName, year: yNum });
     }
 
     // Week tier tracking
     if (dayOfWeek === 1 || i === 0) {
       if (currentWeekNum !== -1) {
         weeks.push({
-          label: `Wk ${currentWeekNum}`,
+          label: formatTimelineLabel(labels.week, { week: currentWeekNum }),
+          week: currentWeekNum,
           x: currentWeekStartX,
           width: dayX - currentWeekStartX
         });
@@ -771,7 +774,8 @@ export function layout(
 
   if (currentWeekNum !== -1) {
     weeks.push({
-      label: `Wk ${currentWeekNum}`,
+      label: formatTimelineLabel(labels.week, { week: currentWeekNum }),
+      week: currentWeekNum,
       x: currentWeekStartX,
       width: Math.max(gridTotalWidth - currentWeekStartX, 0)
     });
@@ -787,7 +791,8 @@ export function layout(
           totalDays,
           timeFormat,
           viewportOptions.visibleXRange,
-          firstRelevantX ?? (todayX ?? 0)
+          firstRelevantX ?? (todayX ?? 0),
+          labels.locale
         )
       : undefined;
 
