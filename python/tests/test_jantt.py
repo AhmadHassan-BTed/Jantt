@@ -5,8 +5,10 @@ Unit tests for Jantt Python Bridge.
 import datetime
 import json
 import sys
+import tempfile
 import warnings
 from pathlib import Path
+from unittest import mock
 
 # Add src to sys.path so tests run seamlessly in both monorepo and standalone
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -261,6 +263,31 @@ class TestRendering(unittest.TestCase):
         self.assertEqual(mounted_config(rendered)["renderError"], "Erreur de rendu : ")
         jantt.register_locale(pack)
         self.assertEqual(mounted_config(to_html(self.records, locale="fr_FR"))["locale"], pack)
+
+    def test_discovers_builtin_locales_from_generated_manifest(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manifest_path = Path(tmpdir) / "locales-manifest.json"
+            manifest_path.write_text(json.dumps({
+                "ar-sa": {
+                    "id": "ar-SA",
+                    "file": "ar-SA.js",
+                    "dir": "rtl",
+                    "aliases": ["ar"],
+                    "viewer": {
+                        "pageTitle": "الجدول الزمني",
+                        "embedRenderError": "خطأ: ",
+                        "embedLoadError": "فشل التحميل من {url}",
+                    },
+                }
+            }), encoding="utf-8")
+            with mock.patch("jantt.render._monorepo_locale_manifest", return_value=manifest_path):
+                rendered = to_html(self.records, locale="ar")
+            self.assertIn('<html lang="ar-SA" dir="rtl">', rendered)
+            self.assertIn("<title>الجدول الزمني</title>", rendered)
+            config = mounted_config(rendered)
+            self.assertEqual(config["locale"], "ar-SA")
+            self.assertTrue(config["localePackUrl"].endswith("/dist/locales/ar-SA.js"))
+            self.assertEqual(config["renderError"], "خطأ: ")
 
     def test_default_theme_is_a_real_engine_theme(self):
         self.assertIn("jantt-theme-light", to_html(self.records))

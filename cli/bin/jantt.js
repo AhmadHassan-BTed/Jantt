@@ -927,9 +927,24 @@ function readLocalePack(file) {
   return pack;
 }
 
+function normalizeLocaleKey(value) {
+  return String(value).trim().replace(/_/g, "-").toLowerCase();
+}
+
+function scoreLocaleCandidate(pack, target, scriptKey, baseKey) {
+  const idKey = normalizeLocaleKey(pack.id);
+  const aliases = Array.isArray(pack.aliases)
+    ? pack.aliases.filter((a) => typeof a === "string" && a.trim()).map(normalizeLocaleKey)
+    : [];
+  if (idKey === target || aliases.includes(target)) return 3;
+  if (scriptKey && (idKey === scriptKey || aliases.includes(scriptKey))) return 2;
+  if (baseKey && idKey === baseKey) return 1;
+  return 0;
+}
+
 /**
- * Dynamically discovers and registers any built-in locale pack shipped under `@jantt/core/dist/locales`
- * matching `requestedId` (by id, alias, or script/base tag), keeping `@jantt/cli` completely locale-agnostic.
+ * Dynamically discovers and registers the best matching built-in locale pack shipped under
+ * `@jantt/core/dist/locales` for `requestedId` (exact id/alias > script > base tag).
  */
 function loadCoreLocaleById(requestedId) {
   let localesDir;
@@ -940,25 +955,52 @@ function loadCoreLocaleById(requestedId) {
     return;
   }
   if (!fs.existsSync(localesDir)) return;
-  const files = fs.readdirSync(localesDir).filter((file) => file.endsWith(".cjs"));
-  const target = requestedId.trim().replace(/_/g, "-").toLowerCase();
-  files.sort((a, b) => {
-    const aMatch = path.basename(a, ".cjs").toLowerCase() === target ? -1 : 0;
-    const bMatch = path.basename(b, ".cjs").toLowerCase() === target ? -1 : 0;
-    return aMatch - bMatch;
-  });
+  const target = normalizeLocaleKey(requestedId);
+  if (!target) return;
+  const parts = target.split("-");
+  const scriptKey = parts[1]?.length === 4 ? `${parts[0]}-${parts[1]}` : "";
+  const baseKey = parts[0] || "";
+
+  const rankFile = (file) => {
+    const stem = path.basename(file, ".cjs").toLowerCase();
+    if (stem === target) return 0;
+    if (scriptKey && stem === scriptKey) return 1;
+    if (baseKey && stem === baseKey) return 2;
+    if (baseKey && stem.startsWith(`${baseKey}-`)) return 3;
+    return 4;
+  };
+
+  const files = fs
+    .readdirSync(localesDir)
+    .filter((file) => file.endsWith(".cjs"))
+    .sort((a, b) => rankFile(a) - rankFile(b) || a.localeCompare(b));
+
+  let bestPack;
+  let bestScore = 0;
   for (const file of files) {
     try {
       const mod = require(path.join(localesDir, file));
-      const candidate = mod && typeof mod === "object" ? (mod.default ?? Object.values(mod)[0]) : undefined;
-      if (isValidLocalePack(candidate)) {
+      const candidate =
+        mod && typeof mod === "object"
+          ? isValidLocalePack(mod.default)
+            ? mod.default
+            : Object.values(mod).find(isValidLocalePack)
+          : undefined;
+      if (!isValidLocalePack(candidate)) continue;
+      const score = scoreLocaleCandidate(candidate, target, scriptKey, baseKey);
+      if (score === 3) {
         registerLocale(candidate);
-        if (getLocale(requestedId)) return;
+        return;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestPack = candidate;
       }
     } catch {
       // Ignore unrelated or unparseable files in dist/locales
     }
   }
+  if (bestPack) registerLocale(bestPack);
 }
 
 function loadViewerAssets() {

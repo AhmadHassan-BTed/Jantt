@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { layout } from "../src/layout";
 import {
@@ -155,5 +157,16 @@ describe("timeline labels", () => {
     expect(sidebar.element.textContent).toContain("任务笔记");
     expect(sidebar.element.textContent).toContain("添加笔记");
     sidebar.close();
+  });
+
+  it("auto-discovers built-in locales in dist/locales-manifest.json after build", () => {
+    const manifestPath = path.resolve(import.meta.dirname, "../dist/locales-manifest.json");
+    if (!fs.existsSync(manifestPath)) return;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Record<string, { id: string; file: string; aliases?: string[] }>;
+    expect(manifest["zh-cn"]).toMatchObject({
+      id: "zh-CN",
+      file: "zh-CN.js",
+      aliases: ["zh", "zh-Hans"]
+    });
   });
 });

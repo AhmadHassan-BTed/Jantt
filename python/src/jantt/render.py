@@ -12,7 +12,8 @@ import numbers
 import re
 import uuid
 import warnings
-from typing import Any, Dict, Mapping, Optional, Union
+from pathlib import Path
+from typing import Any, Dict, Mapping, Optional, Tuple, Union
 
 from .models import JanttPlan
 from .converter import from_dataframe
@@ -33,32 +34,79 @@ _DEFAULT_VIEWER_MESSAGES = {
     "embedRenderError": "Jantt could not render this plan: ",
     "embedLoadError": "Failed to load the Jantt engine from {url}. Check your network connection, proxy, or content security policy.",
 }
-_BUILTIN_LOCALES = {
-    "zh-cn": {
-        "id": "zh-CN",
-        "file": "zh-CN.js",
-        "aliases": ("zh", "zh-hans"),
-        "viewer": {
-            "pageTitle": "Jantt 时间轴",
-            "embedRenderError": "Jantt 无法渲染此计划：",
-            "embedLoadError": "无法从 {url} 加载 Jantt。请检查网络连接、代理或内容安全策略。",
-        },
-    },
-}
+_PACKAGED_LOCALES_FILE = Path(__file__).with_name("locales.json")
+
+
+def _normalize_locale_key(value: str) -> str:
+    return value.strip().replace("_", "-").lower()
+
+
+def _monorepo_locale_manifest() -> Optional[Path]:
+    parents = Path(__file__).resolve().parents
+    if len(parents) <= 3:
+        return None
+    manifest = parents[3] / "packages" / "core" / "dist" / "locales-manifest.json"
+    return manifest if manifest.is_file() else None
+
+
+def _build_builtin_maps(
+    entries: Mapping[str, Dict[str, Any]],
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    canonical: Dict[str, Dict[str, Any]] = {}
+    by_alias: Dict[str, Dict[str, Any]] = {}
+    for entry in entries.values():
+        if not isinstance(entry, Mapping):
+            continue
+        locale_id = entry.get("id")
+        file_name = entry.get("file")
+        if not isinstance(locale_id, str) or not locale_id.strip() or not isinstance(file_name, str) or not file_name.strip():
+            continue
+        item = dict(entry)
+        key = _normalize_locale_key(locale_id)
+        canonical[key] = item
+        by_alias[key] = item
+        for alias in item.get("aliases") or ():
+            if isinstance(alias, str) and alias.strip():
+                by_alias[_normalize_locale_key(alias)] = item
+    return canonical, by_alias
+
+
+def _load_builtin_locales() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    merged: Dict[str, Dict[str, Any]] = {}
+    for source in (_PACKAGED_LOCALES_FILE, _monorepo_locale_manifest()):
+        if source is None or not source.is_file():
+            continue
+        data = json.loads(source.read_text(encoding="utf-8"))
+        if isinstance(data, Mapping):
+            for key, value in data.items():
+                if isinstance(value, Mapping):
+                    merged[str(key)] = dict(value)
+    return _build_builtin_maps(merged)
+
+
+_BUILTIN_CACHE_KEY: Optional[Tuple[Optional[int], Optional[str], Optional[int]]] = None
+_BUILTIN_LOCALES: Dict[str, Dict[str, Any]] = {}
 _BUILTIN_BY_ALIAS: Dict[str, Dict[str, Any]] = {}
-for _entry in _BUILTIN_LOCALES.values():
-    _BUILTIN_BY_ALIAS[_entry["id"].lower()] = _entry
-    for _alias in _entry.get("aliases", ()):
-        _BUILTIN_BY_ALIAS[_alias.lower()] = _entry
+
+
+def _get_builtin_locale_maps() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    global _BUILTIN_CACHE_KEY, _BUILTIN_LOCALES, _BUILTIN_BY_ALIAS
+    packaged_mtime = _PACKAGED_LOCALES_FILE.stat().st_mtime_ns if _PACKAGED_LOCALES_FILE.is_file() else None
+    manifest = _monorepo_locale_manifest()
+    manifest_key = (str(manifest), manifest.stat().st_mtime_ns) if manifest is not None else (None, None)
+    cache_key = (packaged_mtime, manifest_key[0], manifest_key[1])
+    if cache_key != _BUILTIN_CACHE_KEY:
+        _BUILTIN_LOCALES, _BUILTIN_BY_ALIAS = _load_builtin_locales()
+        _BUILTIN_CACHE_KEY = cache_key
+    return _BUILTIN_LOCALES, _BUILTIN_BY_ALIAS
+
+
+_get_builtin_locale_maps()
 
 _CANONICAL_PACKS: Dict[str, Mapping[str, Any]] = {}
 _LANGUAGE_PACKS: Dict[str, Mapping[str, Any]] = {}
 
 Locale = Union[str, Mapping[str, Any]]
-
-
-def _normalize_locale_key(value: str) -> str:
-    return value.strip().replace("_", "-").lower()
 
 
 def _lookup_locale_entry(mapping: Mapping[str, Any], canonical_mapping: Mapping[str, Any], value: str) -> Optional[Any]:
@@ -113,7 +161,7 @@ _MOUNT_SCRIPT = """
         var locale = config.locale;
         if (config.localePackUrl) {
           var loaded = await import(config.localePackUrl);
-          locale = (loaded && loaded.default) || loaded;
+          locale = (loaded && (loaded.default || Object.values(loaded).find(function (v) { return v && typeof v === "object" && v.id; }))) || loaded;
           if (locale && locale.dir) container.dir = locale.dir;
           if (locale && locale.viewer && locale.viewer.embedRenderError) {
             renderError = locale.viewer.embedRenderError;
@@ -225,12 +273,13 @@ def to_html(
             if isinstance(pack.get("viewer"), Mapping):
                 viewer = dict(pack["viewer"])
         else:
-            builtin = _lookup_locale_entry(_BUILTIN_BY_ALIAS, _BUILTIN_LOCALES, locale)
+            builtin_locales, builtin_by_alias = _get_builtin_locale_maps()
+            builtin = _lookup_locale_entry(builtin_by_alias, builtin_locales, locale)
             if builtin is not None:
                 chart_locale = builtin["id"]
                 pack_url = builtin.get("cdnUrl") or (_LOCALE_CDN_BASE.format(version=version) + builtin["file"])
-                viewer = dict(builtin.get("viewer", {}))
-                dir_attr = builtin.get("dir")
+                viewer = dict(builtin.get("viewer") or {}) if isinstance(builtin.get("viewer"), Mapping) else {}
+                dir_attr = builtin.get("dir") if builtin.get("dir") in ("ltr", "rtl") else None
                 locale = chart_locale
             else:
                 chart_locale = "en"
