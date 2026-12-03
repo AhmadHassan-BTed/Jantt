@@ -269,6 +269,51 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  aimlapi: {
+    id: "aimlapi",
+    label: "AI/ML API",
+    description: "OpenAI-compatible multi-model gateway via AI/ML API",
+    defaultBaseUrl: "https://api.aimlapi.com/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "deepseek/deepseek-v4-flash",
+        label: "DeepSeek V4 Flash",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "openai/gpt-5-5",
+        label: "GPT-5.5",
+        contextWindow: 1050000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "anthropic/claude-sonnet-5-5",
+        label: "Claude Sonnet 5.5",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "google/gemini-3.5-flash",
+        label: "Gemini 3.5 Flash",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "zhipu/glm-5.3",
+        label: "GLM 5.3",
+        contextWindow: 1024000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
   mistral: {
     id: "mistral",
     label: "Mistral AI",
@@ -513,6 +558,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   groq: new OpenAiCompatibleAdapter("groq", "https://api.groq.com/openai/v1"),
   deepseek: new OpenAiCompatibleAdapter("deepseek", "https://api.deepseek.com"),
   openrouter: new OpenAiCompatibleAdapter("openrouter", "https://openrouter.ai/api/v1"),
+  aimlapi: new OpenAiCompatibleAdapter("aimlapi", "https://api.aimlapi.com/v1"),
   mistral: new OpenAiCompatibleAdapter("mistral", "https://api.mistral.ai/v1"),
   xai: new OpenAiCompatibleAdapter("xai", "https://api.x.ai/v1"),
   atlascloud: new OpenAiCompatibleAdapter("atlascloud", "https://api.atlascloud.ai/v1"),

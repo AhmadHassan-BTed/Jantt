@@ -223,6 +223,9 @@ export function parseOpenAiStyleModelsPayload(providerId: ProviderId, payload: u
       if (MISTRAL_EXCLUDED_RE.test(id)) continue;
     } else if (providerId === "xai") {
       if (/image/i.test(id)) continue;
+    } else if (providerId === "aimlapi") {
+      // AI/ML API lists every model type (image, video, audio, embeddings); keep chat completions only
+      if (typeof rec.type === "string" && rec.type !== "openai/chat-completions") continue;
     }
 
     const preset = catalogById.get(id);
