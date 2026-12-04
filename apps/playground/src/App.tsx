@@ -18,6 +18,7 @@ import {
   loadInitialState,
   updateStoredProjects,
   deleteTasks,
+  prepareVersionRestore,
   generateId,
   getPeerId,
   importSharedPlan,
@@ -754,6 +755,17 @@ export function App() {
       }
       // The plan being replaced stays recoverable (the vault skips an identical latest snapshot).
       if (editor.parsedData) vault.captureSnapshot(project.activeProjectId, editor.parsedData, "Pre-Restore Backup");
+      if (roomSync.activeRoomId && editor.parsedData) {
+        // Shared room (confirmed with the task changes for everyone in Version History): applied
+        // as one ordinary edit, with fresh field stamps and tombstones for the tasks it removes,
+        // so it reaches collaborators through the room's merge like any other change.
+        const deletedAt = `${new Date().toISOString()}#${getPeerId()}`;
+        const restored = commitPlan(prepareVersionRestore(editor.parsedData, snapshotData, deletedAt));
+        if (!restored) return;
+        vault.captureSnapshot(project.activeProjectId, restored, reason);
+        toast.showToast(`Restored for everyone: ${reason}.`);
+        return;
+      }
       editor.setParsedData(snapshotData);
       people.setPeople(snapshotData.people || []);
       people.setTeams(snapshotData.teams || []);
@@ -766,7 +778,7 @@ export function App() {
       dynamicSync.broadcastLocalChange(project.activeProjectId, snapshotData);
       toast.showToast(`Restored snapshot: ${reason}!`);
     },
-    [editor, people, project, vault, dynamicSync, toast]
+    [editor, people, project, vault, dynamicSync, toast, roomSync.activeRoomId, commitPlan]
   );
 
   // Share links opened in an already-running app (same-document hash / history navigation).

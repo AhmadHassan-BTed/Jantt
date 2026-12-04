@@ -898,6 +898,8 @@ export const ModalHost: React.FC<ModalHostProps> = ({
       />
 
       <VersionHistoryModal
+        readOnly={Boolean(roomSync.activeRoomId) && roomSync.activeRoomRole !== "collaborator"}
+        sharedRoomPlan={roomSync.activeRoomId ? editor.parsedData : null}
         showModal={vault.showVersionHistoryModal}
         setShowModal={vault.setShowVersionHistoryModal}
         snapshots={vault.snapshots}
