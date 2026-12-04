@@ -63,7 +63,7 @@ export const StaleCopyDialog: React.FC<StaleCopyDialogProps> = ({ prompt, onChoo
           id: "mine",
           label: "Keep my changes",
           description:
-            "Add the changes listed here to the latest cloud copy, for everyone. Everything else in the cloud stays as it is.",
+            "Apply the changes listed here to the latest cloud copy, for everyone, including removing tasks. Everything else in the cloud stays as it is.",
           onSelect: () => onChoose("mine")
         },
         {

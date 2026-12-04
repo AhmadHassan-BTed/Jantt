@@ -115,6 +115,7 @@ describe("StaleCopyDialog", () => {
     expect(dialog.querySelector(".copilot-diff-summary-text")?.textContent).toBe(
       "Added 1 task • Modified 1 task • Removed 1 task"
     );
+    expect(dialog.textContent).toContain("for everyone, including removing tasks");
     expect(dialog.textContent).not.toContain("—");
   });
 
