@@ -476,7 +476,12 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         if (request.method === "PUT") {
           const body = asObjectBody(await readCappedJson(request));
           const strict = url.searchParams.get("strict") === "true" || body.strict === true;
-          return jsonResponse(200, await replaceAccountPlan(account.uid, roomId, { ...body, strict }, rtdb, nowMs), cors);
+          const allowTaskRemoval = url.searchParams.get("allowTaskRemoval") === "true" || body.allowTaskRemoval === true;
+          return jsonResponse(
+            200,
+            await replaceAccountPlan(account.uid, roomId, { ...body, strict, allowTaskRemoval }, rtdb, nowMs),
+            cors
+          );
         }
         if (request.method === "PATCH") {
           const body = asObjectBody(await readCappedJson(request));

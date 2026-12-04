@@ -802,10 +802,43 @@ async function mutatePlanWithCas<TResult>(
   throw new HttpError(409, "CONCURRENT_EDIT_CONFLICT", "Cloud plan was modified concurrently. Please retry.");
 }
 
+const MAX_LISTED_TASK_IDS = 10;
+const MAX_REPORTED_TASK_IDS = 200;
+
+/**
+ * Ids of the stored plan's live tasks that a replacement drops without marking them deleted: the
+ * replacement has no task with that id (live or `_deleted`) and no `meta.tombstones` entry for it.
+ */
+function droppedLiveTaskIds(remote: JanttData, incoming: JanttData): string[] {
+  const present = new Set<string>();
+  for (const task of Array.isArray(incoming.tasks) ? incoming.tasks : []) {
+    if (task && typeof task === "object" && typeof task.id === "string") present.add(task.id);
+  }
+  const tombstones: unknown = incoming.meta && typeof incoming.meta === "object" ? incoming.meta.tombstones : undefined;
+  const marked = isPlainRecord(tombstones) ? tombstones : {};
+  return liveTasksOf(remote)
+    .map((task) => task.id)
+    .filter((id) => typeof id === "string" && !present.has(id) && !Object.hasOwn(marked, id));
+}
+
+function taskRemovalRefusal(dropped: string[]): HttpError {
+  const listed = dropped.slice(0, MAX_LISTED_TASK_IDS).map((id) => `'${id}'`).join(", ");
+  const more = dropped.length > MAX_LISTED_TASK_IDS ? ` and ${dropped.length - MAX_LISTED_TASK_IDS} more` : "";
+  return new HttpError(
+    409,
+    "TASK_REMOVAL_BLOCKED",
+    `Replacing the plan would remove ${dropped.length} live task(s) that the new plan neither contains nor marks deleted: ${listed}${more}. ` +
+      "Nothing was saved. If your copy is older than the cloud plan, fetch the plan again and apply your change to that copy. " +
+      "To remove these tasks on purpose, delete them with jantt_cloud_delete_task (DELETE /v1/plans/{roomId}/tasks/{taskId}), " +
+      "or send the replacement again with allowTaskRemoval: true.",
+    { droppedTaskIds: dropped.slice(0, MAX_REPORTED_TASK_IDS), droppedTaskCount: dropped.length }
+  );
+}
+
 export async function replaceAccountPlan(
   uid: string,
   rawRoomId: string,
-  input: { plan?: unknown; title?: unknown; expectedRevision?: unknown; strict?: unknown },
+  input: { plan?: unknown; title?: unknown; expectedRevision?: unknown; strict?: unknown; allowTaskRemoval?: unknown },
   rtdb: RtdbClient,
   nowMs: number = Date.now()
 ) {
@@ -825,6 +858,12 @@ export async function replaceAccountPlan(
           "REVISION_MISMATCH",
           `Expected revision ${input.expectedRevision}, but current cloud revision is ${meta.revision}.`
         );
+      }
+      // A replacement built from an old copy silently drops every task added since. Removing live
+      // tasks therefore takes an explicit opt-out (or delete_task, which leaves a tombstone).
+      if (input.allowTaskRemoval !== true) {
+        const dropped = droppedLiveTaskIds(remote, incoming);
+        if (dropped.length > 0) throw taskRemovalRefusal(dropped);
       }
       const incomingIds = new Set(Array.isArray(incoming.tasks) ? incoming.tasks.map((t) => t?.id).filter(Boolean) : []);
       const preservedTombstones = tombstonesOf(remote).filter((t) => !incomingIds.has(t.id));

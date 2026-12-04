@@ -1037,4 +1037,111 @@ describe("Jantt Cloud API Worker", () => {
       expect(Object.keys(plan.json.plan.categories)).toEqual(["eng.core"]);
     });
   });
+
+  describe("whole-plan replace guard", () => {
+    async function roomWithFourTasks() {
+      const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Replace Guard" } });
+      const apiKey: string = keyRes.json.apiKey;
+      const plan = {
+        meta: { title: "Guarded" },
+        categories: { general: { label: "General", color: "#38BDF8" } },
+        tasks: ["t1", "t2", "t3"].map((id) => ({ id, label: id, category: "general", start: "2026-12-01", end: "2026-12-02" }))
+      };
+      const created = await call("POST", "/v1/plans", { token: apiKey, body: { title: "Guarded", plan } });
+      const roomId: string = created.json.roomId;
+      // Someone adds t4 after the caller read the plan: the caller's copy is now stale.
+      const added = await call("POST", `/v1/plans/${roomId}/tasks`, {
+        token: apiKey,
+        body: { id: "t4", label: "t4", category: "general", start: "2026-12-03", end: "2026-12-04" }
+      });
+      expect(added.status).toBe(201);
+      return { apiKey, roomId, staleCopy: JSON.parse(JSON.stringify(plan)) };
+    }
+
+    function liveIds(roomId: string): string[] {
+      const tasks = rtdb.rawGet(`rooms/${roomId}/data/tasks`) as { id: string; _deleted?: boolean }[];
+      return tasks.filter((t) => !t._deleted).map((t) => t.id);
+    }
+
+    it("refuses a replacement that drops live tasks, and writes nothing", async () => {
+      const { apiKey, roomId, staleCopy } = await roomWithFourTasks();
+      const dataBefore = rtdb.rawGet(`rooms/${roomId}/data`);
+      const metaBefore = rtdb.rawGet(`rooms/${roomId}/meta`);
+
+      const refused = await call("PUT", `/v1/plans/${roomId}`, { token: apiKey, body: { plan: staleCopy } });
+      expect(refused.status).toBe(409);
+      expect(refused.json.error.code).toBe("TASK_REMOVAL_BLOCKED");
+      expect(refused.json.error.message).toContain("remove 1 live task(s)");
+      expect(refused.json.error.message).toContain("'t4'");
+      expect(refused.json.error.message).toContain("allowTaskRemoval");
+      expect(refused.json.error.details).toEqual({ droppedTaskIds: ["t4"], droppedTaskCount: 1 });
+      expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+      expect(rtdb.rawGet(`rooms/${roomId}/meta`)).toEqual(metaBefore);
+
+      // The same refusal through MCP, as a tool error the agent can read.
+      const viaMcp = await call("POST", "/v1/mcp", {
+        token: apiKey,
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "jantt_cloud_replace_plan", arguments: { roomId, plan: staleCopy } }
+        }
+      });
+      expect(viaMcp.json.result.isError).toBe(true);
+      expect(viaMcp.json.result.content[0].text).toContain("'t4'");
+      expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+    });
+
+    it("accepts a replacement that keeps every live task or marks the missing ones deleted", async () => {
+      const { apiKey, roomId, staleCopy } = await roomWithFourTasks();
+
+      const fresh = await call("GET", `/v1/plans/${roomId}`, { token: apiKey });
+      fresh.json.plan.tasks[0].label = "Renamed";
+      const kept = await call("PUT", `/v1/plans/${roomId}`, { token: apiKey, body: { plan: fresh.json.plan } });
+      expect(kept.status).toBe(200);
+      expect(liveIds(roomId)).toEqual(["t1", "t2", "t3", "t4"]);
+
+      const viaTombstoneMap = {
+        ...staleCopy,
+        meta: { ...staleCopy.meta, tombstones: { t4: { deletedAt: "2026-11-28T10:00:00.000Z" } } }
+      };
+      const marked = await call("PUT", `/v1/plans/${roomId}`, { token: apiKey, body: { plan: viaTombstoneMap } });
+      expect(marked.status).toBe(200);
+      expect(liveIds(roomId)).toEqual(["t1", "t2", "t3"]);
+    });
+
+    it("drops live tasks only with allowTaskRemoval", async () => {
+      const { apiKey, roomId, staleCopy } = await roomWithFourTasks();
+
+      const viaQuery = await call("PUT", `/v1/plans/${roomId}?allowTaskRemoval=true`, {
+        token: apiKey,
+        body: { plan: { ...staleCopy, tasks: staleCopy.tasks.slice(0, 2) } }
+      });
+      expect(viaQuery.status).toBe(200);
+      expect(liveIds(roomId)).toEqual(["t1", "t2"]);
+
+      const viaMcp = await call("POST", "/v1/mcp", {
+        token: apiKey,
+        body: {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "jantt_cloud_replace_plan",
+            arguments: { roomId, plan: { ...staleCopy, tasks: staleCopy.tasks.slice(0, 1) }, allowTaskRemoval: true }
+          }
+        }
+      });
+      expect(viaMcp.json.result.isError).toBeUndefined();
+      expect(liveIds(roomId)).toEqual(["t1"]);
+
+      const viaBody = await call("PUT", `/v1/plans/${roomId}`, {
+        token: apiKey,
+        body: { plan: { ...staleCopy, tasks: [] }, allowTaskRemoval: true }
+      });
+      expect(viaBody.status).toBe(200);
+      expect(rtdb.rawGet(`rooms/${roomId}/meta/taskCount`)).toBe(0);
+    });
+  });
 });

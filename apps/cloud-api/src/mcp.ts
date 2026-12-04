@@ -266,7 +266,7 @@ export const CLOUD_MCP_TOOLS = [
   {
     name: "jantt_cloud_replace_plan",
     description:
-      "Replaces the full JanttData JSON of an existing cloud plan (owner/editor). Enforces strict syntax/schema validation and preserves sync tombstones.",
+      "Replaces the full JanttData JSON of an existing cloud plan (owner/editor). Enforces strict syntax/schema validation and preserves sync tombstones. Refuses a plan that drops live tasks unless allowTaskRemoval is true.",
     inputSchema: {
       type: "object",
       properties: {
@@ -274,7 +274,12 @@ export const CLOUD_MCP_TOOLS = [
         plan: { type: "object", description: "Complete JanttData JSON object" },
         title: { type: "string", description: "Optional new room title" },
         expectedRevision: { type: "number", description: "Optional optimistic concurrency revision guard" },
-        strict: { type: "boolean", description: "Reject non-blocking validation warnings too (default: false)" }
+        strict: { type: "boolean", description: "Reject non-blocking validation warnings too (default: false)" },
+        allowTaskRemoval: {
+          type: "boolean",
+          description:
+            "Allow the replacement to drop live tasks it does not contain (default: false). Without it, a plan missing any live task is refused with TASK_REMOVAL_BLOCKED; to remove a few tasks, prefer jantt_cloud_delete_task."
+        }
       },
       required: ["roomId", "plan"]
     }
@@ -472,7 +477,8 @@ async function executeCloudMcpTool(
           plan: args.plan,
           title: args.title,
           expectedRevision: args.expectedRevision,
-          strict: args.strict === true
+          strict: args.strict === true,
+          allowTaskRemoval: args.allowTaskRemoval === true
         },
         rtdb,
         nowMs

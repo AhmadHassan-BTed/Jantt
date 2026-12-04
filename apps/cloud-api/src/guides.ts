@@ -242,7 +242,7 @@ ${workflowSection}
 - [FORBIDDEN] NEVER move \`locked: true\` tasks unless the user explicitly asks to unlock or reschedule them.
 
 ### ERROR RECOVERY
-If the API returns \`400\` (or MCP \`isError: true\`), read the \`[CODE] path: message Fix: suggestion\` diagnostic carefully, fix the exact field(s), and retry cleanly. If \`409 REVISION_MISMATCH\` or \`CONCURRENT_EDIT_CONFLICT\` occurs, re-fetch the plan with \`GET /v1/plans/{roomId}\` and reapply your edit on top of the latest revision.
+If the API returns \`400\` (or MCP \`isError: true\`), read the \`[CODE] path: message Fix: suggestion\` diagnostic carefully, fix the exact field(s), and retry cleanly. If \`409 REVISION_MISMATCH\` or \`CONCURRENT_EDIT_CONFLICT\` occurs, re-fetch the plan with \`GET /v1/plans/{roomId}\` and reapply your edit on top of the latest revision. If \`409 TASK_REMOVAL_BLOCKED\` occurs, your full replacement leaves out live tasks: re-fetch the plan and edit that copy; remove tasks only with \`DELETE /tasks/:id\`, or pass \`allowTaskRemoval: true\` when the user asked for them to go.
 `;
 }
 
