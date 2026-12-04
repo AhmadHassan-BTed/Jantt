@@ -30,10 +30,51 @@ import {
 import { rtdb, isPermissionDeniedError } from "../firebase/firebaseConfig";
 import type { UserProfile, RoomPresence, FullRoomPayload } from "../firebase/types";
 import { createRoom, joinRoomViaInvite, getRoom, saveRoomDataAtomic, listenToRoom } from "../firebase/roomService";
+import { findUntombstonedDrops, isStaleCopyError } from "../firebase/stale-copy-guard";
 import { trackRoomPresence, listenToRoomPresence } from "../firebase/presenceService";
 import { ENABLE_GITHUB_VERIFICATION_GATE } from "../firebase/githubVerificationService";
+import { computePlanDiff, onlyTaskChanges } from "../services/ai/plan-differ";
+import type { PlanDiff } from "../services/ai/types";
 
 export type RoomSyncStatus = "idle" | "in-sync" | "syncing" | "merged" | "conflict" | "error" | "offline";
+
+/** Outcome of the Sync button (`syncNow`). */
+export type CloudCheckResult = "up-to-date" | "cloud-newer" | "local-changes" | "unavailable";
+
+export interface CloudCheckState {
+  /** "checking" while the cloud copy is being fetched; null before the first check. */
+  result: CloudCheckResult | "checking" | null;
+  message: string;
+  /** When the result was set (ms since epoch), so a UI can show each result for a while. */
+  at: number;
+}
+
+/** Shown by the Sync button for each outcome. */
+export const CLOUD_CHECK_MESSAGES: Record<CloudCheckResult, string> = {
+  "up-to-date": "Up to date",
+  "cloud-newer": "Cloud is newer (updated)",
+  "local-changes": "You have changes not in the cloud",
+  unavailable: "Couldn't reach the cloud"
+};
+
+/**
+ * Why this device's copy of a room is held back from the cloud until the person chooses:
+ * - "older-copy": saving it would remove tasks of the room without them having been deleted here
+ *   (an older copy of the plan, e.g. from another tab or a restored version);
+ * - "both-changed": the cloud changed since this device last synced, and this device has changes;
+ * - "unknown-base": a copy kept on this device whose starting point in the room is not known.
+ */
+export type StaleCopyReason = "older-copy" | "both-changed" | "unknown-base";
+
+/** The stale-copy prompt: the tasks that differ, and why the copy was held back. */
+export interface StaleCopyPrompt {
+  roomId: string;
+  reason: StaleCopyReason;
+  /** Tasks only: from the room state this copy started from (or the cloud copy) to this copy. */
+  diff: PlanDiff;
+}
+
+export type StaleCopyChoice = "cloud" | "mine" | "cancel";
 
 type RoomRole = "collaborator" | "viewer";
 
@@ -88,7 +129,24 @@ interface RoomSyncContext {
   revision: number;
 }
 
+/**
+ * A copy of the active room held back from the cloud until the person chooses in the stale-copy
+ * prompt: nothing is pushed or merged for `ctx` meanwhile. `cloud` follows the room's snapshots.
+ */
+interface StaleHold {
+  ctx: RoomSyncContext;
+  cloud: JanttData;
+  cloudHash: string;
+  cloudRevision: number;
+  reason: StaleCopyReason;
+}
+
+const HOLD_MESSAGE = "Not saved: your copy differs from the cloud copy. Choose what to keep.";
+const HOLD_CANCELLED_MESSAGE = "Your changes are not in the cloud yet. Press Sync when you are ready to choose.";
+
 const SAVE_DEBOUNCE_MS = 1200;
+/** The Sync button reports the cloud as unreachable after this long. */
+const SYNC_CHECK_TIMEOUT_MS = 15000;
 const RETRY_MIN_MS = 3000;
 const RETRY_MAX_MS = 60000;
 
@@ -249,6 +307,10 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const [isActiveRoomMember, setIsActiveRoomMember] = useState(false);
   /** Edits of this user that merges with teammates' changes replaced, until restored or dismissed. */
   const [syncConflicts, setSyncConflicts] = useState<ConflictRecord[]>([]);
+  /** The stale-copy prompt, while open. */
+  const [staleCopyPrompt, setStaleCopyPrompt] = useState<StaleCopyPrompt | null>(null);
+  /** Result of the last Sync button check. */
+  const [cloudCheck, setCloudCheck] = useState<CloudCheckState>({ result: null, message: "", at: 0 });
 
   const activeProj = useMemo(
     () => customProjects.find((p) => p.id === activeProjectId),
@@ -308,6 +370,12 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const storedBaseRef = useRef(new Map<string, string>());
   /** `syncConflicts` and the room context they belong to. */
   const conflictsRef = useRef<{ ctx: RoomSyncContext | null; list: ConflictRecord[] }>({ ctx: null, list: [] });
+  /** A copy held back from the cloud until the person chooses (see StaleHold). */
+  const holdRef = useRef<StaleHold | null>(null);
+  /** Settles when the save in flight does (Sync waits for it before reading the cloud). */
+  const inFlightPromiseRef = useRef<Promise<void> | null>(null);
+  /** Project id -> the room state (`etag`, `revision`) this tab's copy of the plan descends from. */
+  const ackStateRef = useRef(new Map<string, { etag: string | null; revision: number }>());
 
   // The room link this page was opened with, read before any effect rewrites the URL.
   const deepLinkRef = useRef<RoomDeepLink | null | undefined>(undefined);
@@ -378,6 +446,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       ctx.base = ackData;
       ctx.baseHash = hash;
       ctx.revision = Math.max(ctx.revision, revision);
+      ackStateRef.current.set(ctx.projectId, { etag: hash, revision: ctx.revision });
       const now = new Date().toISOString();
       patchRoomProject(
         ctx.roomId,
@@ -445,6 +514,66 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       retryTimerRef.current = null;
     }
   }, []);
+
+  // ─── Stale copies: held back until the person chooses ─────────────────────
+  /** Whether the stale-copy prompt is open (read by snapshot handlers between renders). */
+  const promptOpenRef = useRef(false);
+
+  /** Releases a held copy (the person chose, the copies converged, or the room was left). */
+  const releaseHold = useCallback(() => {
+    holdRef.current = null;
+    promptOpenRef.current = false;
+    setStaleCopyPrompt(null);
+  }, []);
+
+  /** Opens (or refreshes) the stale-copy prompt for a held copy of the active room. */
+  const openStalePrompt = useCallback((hold: StaleHold) => {
+    const local = parsedDataRef.current;
+    if (!local) return;
+    // "Your changes": measured from the room state this copy started from, or from the cloud
+    // copy when that is unknown. Tasks only: plan settings, people and notes are not listed.
+    const reference = hold.ctx.base ?? hold.cloud;
+    promptOpenRef.current = true;
+    setStaleCopyPrompt({
+      roomId: hold.ctx.roomId,
+      reason: hold.reason,
+      diff: onlyTaskChanges(computePlanDiff(reference, local))
+    });
+  }, []);
+
+  /**
+   * Holds this device's copy of the active room back from the cloud (no push, no merge) and asks
+   * the person what to keep. Viewers are never asked: they always show the cloud copy.
+   */
+  const holdStaleCopy = useCallback(
+    (ctx: RoomSyncContext, cloud: JanttData, cloudRevision: number, reason: StaleCopyReason) => {
+      if (!isActiveCtx(ctx)) return;
+      if (pendingSaveRef.current?.ctx === ctx) pendingSaveRef.current = null;
+      if (rerunRef.current?.ctx === ctx) rerunRef.current = null;
+      clearRetry();
+      const cloudHash = calculatePlanHash(cloud);
+      if (roleRef.current !== "collaborator") {
+        releaseHold();
+        const adopted = cloneData(cloud);
+        applyToEditor(adopted, true);
+        acknowledge(ctx, cloud, cloudHash, cloudRevision, adopted);
+        report("in-sync", "Up to date");
+        return;
+      }
+      const hold: StaleHold = { ctx, cloud, cloudHash, cloudRevision, reason };
+      holdRef.current = hold;
+      // Until the person chooses, the stored copy names no room state: after a reload (or when
+      // the room is opened again) it is compared with the room and asked about again, never
+      // merged or pushed as an edit of the state it claimed to start from.
+      ackStateRef.current.set(ctx.projectId, { etag: null, revision: ctx.revision });
+      storedBaseRef.current.delete(ctx.projectId);
+      removeRoomBase(ctx.projectId);
+      patchRoomProject(ctx.roomId, { etag: undefined }, true);
+      openStalePrompt(hold);
+      report("conflict", HOLD_MESSAGE);
+    },
+    [acknowledge, applyToEditor, clearRetry, isActiveCtx, openStalePrompt, patchRoomProject, releaseHold, report]
+  );
 
   /** Re-evaluates the signed-in user's access from a room snapshot. */
   const applyAccess = useCallback(
@@ -543,6 +672,11 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     if (!user || !isValidRoomId(ctx.roomId)) return;
     const active = isActiveCtx(ctx);
     if (active && roleRef.current !== "collaborator") return;
+    if (holdRef.current?.ctx === ctx) {
+      // Held back until the person chooses in the stale-copy prompt.
+      if (active && statusRef.current !== "conflict") report("conflict", HOLD_MESSAGE);
+      return;
+    }
     if (ENABLE_GITHUB_VERIFICATION_GATE && !isVerifiedUser(user, optionsRef.current.isCloudVerified)) {
       if (active) report("error", "Verify your GitHub account to sync edits to this room.");
       return;
@@ -566,9 +700,13 @@ export function useRoomSync(options: UseRoomSyncOptions) {
 
     inFlightRef.current = true;
     inFlightCtxRef.current = ctx;
+    let settleInFlight: () => void = () => {};
+    inFlightPromiseRef.current = new Promise<void>((resolve) => {
+      settleInFlight = resolve;
+    });
     if (active) report("syncing", "Saving to room…");
     try {
-      const result = await saveRoomDataAtomic(ctx.roomId, data, user, sentBase);
+      const result = await saveRoomDataAtomic(ctx.roomId, data, user, sentBase, { baseRevision: ctx.revision });
       retryDelayRef.current = RETRY_MIN_MS;
       clearRetry();
       const committed = result.data;
@@ -608,6 +746,14 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     } catch (err) {
       const message = errorMessage(err);
       patchRoomProject(ctx.roomId, { syncError: message }, false);
+      if (isStaleCopyError(err) && isActiveCtx(ctx)) {
+        // The room refused an older copy: nothing was written. Ask what to keep.
+        const snap = lastSnapshotRef.current;
+        const cloud = err.cloud ?? (snap && snap.roomId === ctx.roomId ? snap.room.data : null);
+        if (cloud) holdStaleCopy(ctx, cloud, err.cloudRevision || ctx.revision, "older-copy");
+        else report("error", message);
+        return;
+      }
       if (!isActiveCtx(ctx)) {
         // The room was left with these edits unsaved: they stay in the cached copy.
         persistBase(ctx);
@@ -624,6 +770,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     } finally {
       inFlightRef.current = false;
       inFlightCtxRef.current = null;
+      inFlightPromiseRef.current = null;
+      settleInFlight();
       const stashed = stashedSnapshotRef.current;
       stashedSnapshotRef.current = null;
       if (stashed) handleSnapshotRef.current(stashed.roomId, stashed.room);
@@ -680,10 +828,12 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       removeRoomSecret(ctx.roomId);
       storedBaseRef.current.delete(ctx.projectId);
       removeRoomBase(ctx.projectId);
+      ackStateRef.current.delete(ctx.projectId);
       clearLostEdits();
+      releaseHold();
       o.showToast("This cloud room was deleted by its owner. Your copy was kept as a local plan.", true);
     },
-    [clearLostEdits, getActiveProject, isActiveCtx, updateProjects]
+    [clearLostEdits, getActiveProject, isActiveCtx, releaseHold, updateProjects]
   );
 
   const reconcileIncoming = useCallback(
@@ -697,6 +847,28 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const local = parsedDataRef.current;
       if (!local) return;
       const canEdit = roleRef.current === "collaborator";
+
+      const hold = holdRef.current;
+      if (hold && hold.ctx === ctx) {
+        if (!canEdit) {
+          // Viewers always show the cloud copy: the normal path below adopts it.
+          releaseHold();
+        } else if (incomingHash === calculatePlanHash(local)) {
+          // The room now holds exactly this copy: nothing left to choose.
+          releaseHold();
+          acknowledge(ctx, incoming, incomingHash, revision, local);
+          report("in-sync", "Up to date");
+          return;
+        } else {
+          // Still held: follow the cloud copy, leave the editor alone, push nothing.
+          hold.cloud = incoming;
+          hold.cloudHash = incomingHash;
+          hold.cloudRevision = revision;
+          if (promptOpenRef.current) openStalePrompt(hold);
+          return;
+        }
+      }
+
       const sameBase = ctx.base !== null && incomingHash === ctx.baseHash;
       // Editor-only roster or metadata changes need no scan of a potentially large plan.
       if (sameBase && (canEdit || calculatePlanHash(local) === ctx.baseHash)) {
@@ -738,37 +910,30 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         return;
       }
 
-      const unchangedSinceCopy =
-        ctx.baseHash === null
-          ? // A copy saved without sync bookkeeping: only its revision tells whether the room moved on.
-            ctx.revision > 0 && revision === ctx.revision
-          : incomingHash === ctx.baseHash;
-      if (ctx.base === null && unchangedSinceCopy) {
-        // Edits from an earlier session on top of a room that has not changed since.
-        acknowledge(ctx, incoming, incomingHash, revision, local);
-        schedulePush(ctx, local);
-        report("syncing", "Uploading changes made while you were away…");
-        return;
-      }
-
-      if (ctx.baseHash === null) {
-        // The room changed since this copy, and nothing tells local edits from teammates' changes
-        // (merging blind would bring back tasks teammates deleted): take the room's version and
-        // keep the copy in Version History.
-        o.captureSnapshot(ctx.projectId, local, "Cached copy replaced by the cloud room version");
-        if (pendingSaveRef.current?.ctx === ctx) pendingSaveRef.current = null;
-        const adopted = cloneData(incoming);
-        applyToEditor(adopted, true);
-        acknowledge(ctx, incoming, incomingHash, revision, adopted);
-        report("in-sync", "Updated to the room's latest version");
-        o.showToast("Updated this room to its latest version. Your earlier copy is in Version History.");
-        return;
-      }
-
-      // Both sides changed: 3-way merge (2-way when the base is unknown, with a safety snapshot).
       const base = ctx.base;
       if (base === null) {
-        o.captureSnapshot(ctx.projectId, local, "Before merging offline edits with the cloud room");
+        if (ctx.baseHash !== null && incomingHash === ctx.baseHash) {
+          // Edits from an earlier session on top of the very room state they were made from
+          // (hash-checked). The save itself still refuses a copy that drops room tasks.
+          acknowledge(ctx, incoming, incomingHash, revision, local);
+          schedulePush(ctx, local);
+          report("syncing", "Uploading changes made while you were away…");
+          return;
+        }
+        // A copy whose starting point in the room is unknown: kept without sync bookkeeping
+        // (a revision alone cannot prove the room is unchanged, it can lag), or the room moved
+        // on since. Nothing tells its edits from other people's changes: merging could undo
+        // their work or bring back tasks they deleted, and taking the room's copy would drop
+        // this device's edits. Ask the person.
+        holdStaleCopy(ctx, incoming, revision, "unknown-base");
+        return;
+      }
+
+      // Both sides changed: 3-way merge, unless this copy lacks room tasks it never deleted
+      // (an older copy): the merge would turn those into deletions for everyone.
+      if (findUntombstonedDrops(local, incoming, base).length > 0) {
+        holdStaleCopy(ctx, incoming, revision, "older-copy");
+        return;
       }
       const result = reconcilePlans(base, local, incoming, { clientId: clientId() });
       const lost = lostLocalEdits(result.conflicts);
@@ -776,18 +941,24 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       applyToEditor(merged, false);
       acknowledge(ctx, incoming, incomingHash, revision, merged);
       schedulePush(ctx, merged);
-      if (base !== null && lost.length > 0) {
+      if (lost.length > 0) {
         announceLostEdits(ctx, lost, local);
-      } else if (base === null) {
-        recordLostEdits(ctx, lost);
-        const replaced = lost.length > 0 ? ` (${plural(lost.length, "edit was", "edits were")} replaced by newer ones)` : "";
-        report(lost.length > 0 ? "conflict" : "merged", `Merged your offline edits with the room${replaced}`);
-        o.showToast(`Merged your offline edits with the room${replaced}. The previous version is in Version History.`);
       } else {
         report("merged", "Merged teammates' changes with yours");
       }
     },
-    [acknowledge, announceLostEdits, applyToEditor, clientId, getActiveProject, recordLostEdits, report, schedulePush]
+    [
+      acknowledge,
+      announceLostEdits,
+      applyToEditor,
+      clientId,
+      getActiveProject,
+      holdStaleCopy,
+      openStalePrompt,
+      releaseHold,
+      report,
+      schedulePush
+    ]
   );
 
   handleSnapshotRef.current = (roomId: string, room: FullRoomPayload | null) => {
@@ -818,6 +989,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       ctxRef.current = null;
       setIsActiveRoomMember(false);
       clearLostEdits();
+      releaseHold();
+      setCloudCheck({ result: null, message: "", at: 0 });
       report("idle", "");
       return;
     }
@@ -846,10 +1019,14 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       }
     }
     ctxRef.current = ctx;
+    // The room state this tab's copy descends from, until the room acknowledges a newer one.
+    ackStateRef.current.set(projectId, { etag: ctx.baseHash, revision: ctx.revision });
     lastSnapshotRef.current = null;
     stashedSnapshotRef.current = null;
     setIsActiveRoomMember(false);
     clearLostEdits();
+    releaseHold();
+    setCloudCheck({ result: null, message: "", at: 0 });
     report("syncing", "Connecting to room…");
 
     return () => {
@@ -859,7 +1036,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       retryDelayRef.current = RETRY_MIN_MS;
       if (ctxRef.current === ctx) ctxRef.current = null;
     };
-  }, [activeRoomId, clearLostEdits, clearRetry, flushCloudSave, report]);
+  }, [activeRoomId, clearLostEdits, clearRetry, flushCloudSave, releaseHold, report]);
 
   // Debounced push of local edits.
   useEffect(() => {
@@ -924,7 +1101,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       flushCloudSave();
       const ctx = ctxRef.current;
       const local = parsedDataRef.current;
-      if (ctx && ctx.base !== null && local && calculatePlanHash(local) !== ctx.baseHash) persistBase(ctx);
+      const held = Boolean(ctx) && holdRef.current?.ctx === ctx;
+      if (ctx && !held && ctx.base !== null && local && calculatePlanHash(local) !== ctx.baseHash) persistBase(ctx);
       const inFlight = inFlightCtxRef.current;
       if (inFlight && inFlight !== ctx) persistBase(inFlight);
     };
@@ -1155,6 +1333,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       applyToEditor(server, true);
       acknowledge(ctx, payload.data, hash, Number(payload.meta.revision) || 0, server);
       clearLostEdits();
+      releaseHold();
       report("in-sync", "Up to date");
       if (before && calculatePlanHash(before) !== hash) {
         // Recorded like any local edit, so Ctrl+Z brings the discarded changes back.
@@ -1168,7 +1347,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (isActiveCtx(ctx)) o.showToast(`Couldn't reload the room: ${errorMessage(err)}`, true);
       return false;
     }
-  }, [acknowledge, applyToEditor, clearLostEdits, isActiveCtx, report]);
+  }, [acknowledge, applyToEditor, clearLostEdits, isActiveCtx, releaseHold, report]);
 
   /** Puts back this user's edits that merges replaced (`syncConflicts`). Undoable; returns the count. */
   const restoreSyncConflicts = useCallback((): number => {
@@ -1205,6 +1384,174 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     );
     return restored;
   }, [applyToEditor, clearLostEdits]);
+
+  /**
+   * The Sync button: reads the room's cloud copy now (not the live listener's) and compares it
+   * with this device's copy. Pending edits are pushed first, through the normal guarded save.
+   * - "up-to-date": both are the same;
+   * - "cloud-newer": the cloud changed and this device had no changes: the editor takes it
+   *   (always the case for viewers, who are never asked);
+   * - "local-changes": this device has changes not in the cloud. If the cloud is still the state
+   *   they were made from they are uploaded now; otherwise (the cloud moved on, or the copy is
+   *   older than the room) the stale-copy prompt asks what to keep.
+   */
+  const syncNow = useCallback(async (): Promise<CloudCheckResult> => {
+    const ctx = ctxRef.current;
+    const finish = (result: CloudCheckResult, message: string = CLOUD_CHECK_MESSAGES[result]) => {
+      if (ctxRef.current === ctx) setCloudCheck({ result, message, at: Date.now() });
+      return result;
+    };
+    if (!ctx || !isActiveCtx(ctx)) return finish("unavailable");
+    if (connectedRef.current === false) {
+      return finish("unavailable", `${CLOUD_CHECK_MESSAGES.unavailable}: you are offline. Your changes stay on this device.`);
+    }
+    setCloudCheck({ result: "checking", message: "Checking the cloud…", at: Date.now() });
+    let timer: number | undefined;
+    try {
+      // Edits waiting for the debounce go out first; a save in flight settles before comparing,
+      // so this device's own save is never mistaken for someone else's change.
+      flushCloudSave();
+      for (let i = 0; i < 5 && inFlightPromiseRef.current; i++) await inFlightPromiseRef.current;
+      const payload = await Promise.race([
+        getRoom(ctx.roomId),
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error("the cloud did not answer in time")), SYNC_CHECK_TIMEOUT_MS);
+        })
+      ]);
+      if (!isActiveCtx(ctx)) return finish("unavailable");
+      if (!payload?.meta || !payload.data) throw new Error("The room was not found or has been deleted.");
+
+      const cloud = payload.data;
+      const cloudRevision = Number(payload.meta.revision) || 0;
+      const cloudHash = calculatePlanHash(cloud);
+      const local = parsedDataRef.current;
+      const held = holdRef.current?.ctx === ctx;
+
+      if (local && calculatePlanHash(local) === cloudHash) {
+        if (held) releaseHold();
+        acknowledge(ctx, cloud, cloudHash, cloudRevision, local);
+        report("in-sync", "Up to date");
+        return finish("up-to-date");
+      }
+
+      const canEdit = roleRef.current === "collaborator";
+      const hasLocalChanges = Boolean(local) && (held || ctx.base === null || calculatePlanHash(local!) !== ctx.baseHash);
+      if (!canEdit || !hasLocalChanges || !local) {
+        // Viewers always show the cloud copy; an editor without changes takes it too.
+        if (!canEdit && hasLocalChanges && local) {
+          const proj = getActiveProject();
+          if (proj?.role === "collaborator" && !userProfileRef.current) {
+            // A signed-out editor: keep the unsaved edits until sign-in merges them.
+            report("error", "Sign in to sync your unsaved changes with the room.");
+            return finish("local-changes");
+          }
+          optionsRef.current.captureSnapshot(ctx.projectId, local, "Unsaved edits replaced by the cloud room version");
+        }
+        if (held) releaseHold();
+        if (pendingSaveRef.current?.ctx === ctx) pendingSaveRef.current = null;
+        const adopted = cloneData(cloud);
+        applyToEditor(adopted, true);
+        acknowledge(ctx, cloud, cloudHash, cloudRevision, adopted);
+        report("in-sync", "Updated from the cloud");
+        return finish("cloud-newer");
+      }
+
+      const dropsTasks = findUntombstonedDrops(local, cloud, ctx.base).length > 0;
+      if (held || ctx.base === null || dropsTasks || cloudHash !== ctx.baseHash) {
+        const reason: StaleCopyReason = held
+          ? holdRef.current!.reason
+          : ctx.base === null
+          ? "unknown-base"
+          : dropsTasks
+          ? "older-copy"
+          : "both-changed";
+        holdStaleCopy(ctx, cloud, cloudRevision, reason);
+        return finish("local-changes");
+      }
+
+      // The cloud is still the state these edits were made from: upload them now.
+      ctx.revision = Math.max(ctx.revision, cloudRevision);
+      clearRetry();
+      void runSaveRef.current(ctx, local);
+      return finish("local-changes", `${CLOUD_CHECK_MESSAGES["local-changes"]}: saving them now`);
+    } catch (err) {
+      return finish("unavailable", `${CLOUD_CHECK_MESSAGES.unavailable}: ${errorMessage(err)}`);
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
+    }
+  }, [acknowledge, applyToEditor, clearRetry, flushCloudSave, getActiveProject, holdStaleCopy, isActiveCtx, releaseHold, report]);
+
+  /**
+   * The stale-copy prompt's choices:
+   * - "cloud": discards this device's changes and loads the cloud copy (the discarded copy goes
+   *   to Version History);
+   * - "mine": applies this device's changes onto the latest cloud copy as new edits, through the
+   *   stamped merge (never a blind overwrite): tasks it removed are recorded as deletions, other
+   *   people's changes to anything else are kept;
+   * - "cancel": closes the prompt and changes nothing; the copy stays held (not pushed) until
+   *   the person syncs again.
+   */
+  const resolveStaleCopy = useCallback(
+    (choice: StaleCopyChoice) => {
+      const o = optionsRef.current;
+      const hold = holdRef.current;
+      const ctx = ctxRef.current;
+      if (!hold || !ctx || hold.ctx !== ctx || !isActiveCtx(ctx)) {
+        releaseHold();
+        return;
+      }
+      if (choice === "cancel") {
+        promptOpenRef.current = false;
+        setStaleCopyPrompt(null);
+        report("conflict", HOLD_CANCELLED_MESSAGE);
+        return;
+      }
+
+      const local = parsedDataRef.current;
+      if (pendingSaveRef.current?.ctx === ctx) pendingSaveRef.current = null;
+      if (rerunRef.current?.ctx === ctx) rerunRef.current = null;
+      const canEdit = roleRef.current === "collaborator";
+      if (choice === "cloud" || !local || !canEdit) {
+        if (local) o.captureSnapshot(ctx.projectId, local, "Your copy before you chose the cloud copy");
+        releaseHold();
+        const adopted = cloneData(hold.cloud);
+        applyToEditor(adopted, true);
+        acknowledge(ctx, hold.cloud, hold.cloudHash, hold.cloudRevision, adopted);
+        clearLostEdits();
+        report("in-sync", "Up to date");
+        o.showToast(
+          canEdit
+            ? "Loaded the cloud copy. Your copy from this device is in Version History."
+            : "You can only view this room, so it shows the cloud copy.",
+          !canEdit
+        );
+        return;
+      }
+
+      // Keep my changes: stamp them as new edits against the state they were made from (the
+      // cloud copy when unknown), then merge them onto the latest cloud copy.
+      const startedFrom = ctx.base ?? hold.cloud;
+      const mine = stampLocalChanges(startedFrom, local, {
+        peerId: getPeerId(),
+        nowIso: new Date().toISOString(),
+        syncStatusProgress: false
+      });
+      const merged = reconcilePlans(ctx.base, mine, hold.cloud, { clientId: clientId() }).mergedData;
+      releaseHold();
+      acknowledge(ctx, hold.cloud, hold.cloudHash, hold.cloudRevision, merged);
+      applyToEditor(merged, true);
+      commandBus.emit("LOCAL_COMMIT", { before: local, after: merged });
+      report("syncing", "Saving your changes to the cloud…");
+      void runSaveRef.current(ctx, merged);
+    },
+    [acknowledge, applyToEditor, clearLostEdits, clientId, isActiveCtx, releaseHold, report]
+  );
+
+  /** The room state (`etag`, `revision`) this tab's copy of a room plan descends from, if known. */
+  const getAcknowledgedState = useCallback(
+    (projectId: string): { etag: string | null; revision: number } | null => ackStateRef.current.get(projectId) ?? null,
+    []
+  );
 
   /**
    * @deprecated Edit keys no longer grant access; editing rights come from the room owner.
@@ -1282,6 +1629,14 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     syncConflicts,
     restoreSyncConflicts,
     dismissSyncConflicts: clearLostEdits,
-    resetActiveRoomToServer
+    resetActiveRoomToServer,
+    /** The Sync button: compares with the cloud copy now (see `syncNow`). */
+    syncNow,
+    /** Result of the last Sync check, for the button. */
+    cloudCheck,
+    /** Open while this device's copy is held back from the cloud until the person chooses. */
+    staleCopyPrompt,
+    resolveStaleCopy,
+    getAcknowledgedState
   };
 }

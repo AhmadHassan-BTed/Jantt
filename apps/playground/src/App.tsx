@@ -95,6 +95,7 @@ import {
   CopilotDrawer,
   type ConfirmDialogProps
 } from "./components";
+import { StaleCopyDialog } from "./components/cloud/StaleCopyDialog";
 
 /* -------------------------------------------------------------------------- */
 /* Shell helpers                                                               */
@@ -197,6 +198,8 @@ export function App() {
   const onCreateCloudRoomRef = useRef<((title: string, data: JanttData) => Promise<string | null>) | undefined>();
   /** Read-only state for callbacks created before the room hook exists. */
   const readOnlyRef = useRef({ isViewer: false, isPendingLoginEditor: false });
+  /** useRoomSync `getAcknowledgedState`, for plan saves wired up before the room hook exists. */
+  const roomAckStateRef = useRef<((projectId: string) => { etag: string | null; revision: number } | null) | null>(null);
   const promptRestrictedRef = useRef<() => void>(() => {});
 
   // Real-time synchronization of user's personal hub (owned & shared rooms)
@@ -340,7 +343,9 @@ export function App() {
     showToast: toast.showToast,
     flushPendingSave: () => commandBus.emit("FLUSH_SAVE", undefined),
     onCreateCloudRoom: (title, data) =>
-      onCreateCloudRoomRef.current ? onCreateCloudRoomRef.current(title, data) : Promise.resolve(null)
+      onCreateCloudRoomRef.current ? onCreateCloudRoomRef.current(title, data) : Promise.resolve(null),
+    // Room plans are stored with this tab's own acknowledged room state (never another tab's).
+    getRoomSyncState: (projectId) => roomAckStateRef.current?.(projectId) ?? null
   });
   /** Latest active plan id, for handlers that resume after a network await. */
   const activeProjectIdRef = useRef(project.activeProjectId);
@@ -446,6 +451,7 @@ export function App() {
     }
   });
 
+  roomAckStateRef.current = roomSync.getAcknowledgedState;
   const isPendingLoginEditor = roomSync.isPendingLoginEditor;
   const isViewer = roomSync.activeRoomRole === "viewer";
   // Invited editors who have not signed in yet cannot save either: every view treats them as
@@ -1231,6 +1237,14 @@ export function App() {
   /* Layout                                                                    */
   /* ------------------------------------------------------------------------ */
 
+  // The Sync button: commit a half-typed JSON edit first, so the comparison sees it.
+  const { flushEditorDraft } = editor;
+  const { syncNow } = roomSync;
+  const handleSyncNow = useCallback(() => {
+    flushEditorDraft();
+    void syncNow();
+  }, [flushEditorDraft, syncNow]);
+
   // Cloud collaboration panel, shown in the Navbar "Cloud" popover and the mobile menu. The host
   // passes `close`, called after an action that opens another surface (dialog, sign-in...).
   const renderCloudPanel = (close: () => void) => (
@@ -1244,6 +1258,8 @@ export function App() {
       isProcessing={roomSync.isProcessing}
       lastSyncTime={roomSync.lastSyncTime}
       onRetrySync={roomSync.retryCloudSave}
+      onSyncNow={handleSyncNow}
+      cloudCheck={roomSync.cloudCheck}
       onStartCloudRoom={handleStartCloudRoom}
       onOpenShareRoom={handleOpenShareRoom}
       onOpenRoomModal={() => roomSync.setShowRoomModal(true)}
@@ -1308,6 +1324,7 @@ export function App() {
     autoSave.showAutoSaveModal ||
     vault.showVersionHistoryModal ||
     roomSync.showRoomModal ||
+    roomSync.staleCopyPrompt !== null ||
     auth.showVerificationModal;
 
   const backNavigationOverlays: BackNavigationOverlay[] = [
@@ -1488,6 +1505,8 @@ export function App() {
           syncMessage={roomSync.syncMessage}
           onlineCount={roomSync.onlineUsers.length}
           cloudPanel={renderCloudPanel}
+          onSyncNow={handleSyncNow}
+          cloudCheck={roomSync.cloudCheck}
           onDeleteRoom={isRoomOwner && auth.userProfile ? handleDeleteActiveRoom : undefined}
           canInstall={platform.canInstall}
           isStandalone={platform.isStandalone}
@@ -1757,6 +1776,11 @@ export function App() {
       />
 
       {pendingConfirm && <ConfirmDialog {...pendingConfirm} onCancel={() => setPendingConfirm(null)} />}
+
+      {/* This device's copy of the room was held back from the cloud: ask what to keep (editors only). */}
+      {roomSync.staleCopyPrompt && roomSync.activeRoomRole === "collaborator" && (
+        <StaleCopyDialog prompt={roomSync.staleCopyPrompt} onChoose={roomSync.resolveStaleCopy} />
+      )}
 
       <Toast toasts={toast.toasts} onDismiss={toast.dismissToast} />
     </div>

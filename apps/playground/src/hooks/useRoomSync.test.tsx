@@ -48,6 +48,7 @@ vi.mock("firebase/database", () => ({
 }));
 
 import { useRoomSync } from "./useRoomSync";
+import { StaleCopyError } from "../firebase/stale-copy-guard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -375,5 +376,228 @@ describe("useRoomSync", () => {
 
     expect(latest.sync.activeRoomRole).toBe("viewer");
     expect(toasts.some((t) => /view only/i.test(t))).toBe(true);
+  });
+});
+
+describe("useRoomSync Sync button and stale-copy prompt", () => {
+  async function sync() {
+    let result: string | undefined;
+    await act(async () => {
+      result = await latest.sync.syncNow();
+    });
+    await settle();
+    return result;
+  }
+
+  /** Mounts an editor on `data`, synced with the room, whose next local edit fails to upload. */
+  async function editorWithUnsentEdit(data: JanttData, edited: JanttData) {
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data));
+    mocks.saveRoomDataAtomic.mockRejectedValueOnce(new Error("Network down."));
+    await act(async () => latest.setParsed(edited));
+    await settle(1300);
+    expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+    expect(latest.sync.syncStatus).toBe("error");
+  }
+
+  it("Sync reports Up to date when the cloud copy is this copy", async () => {
+    const data = plan([{}]);
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data));
+    mocks.getRoom.mockResolvedValue(roomPayload(data));
+
+    expect(await sync()).toBe("up-to-date");
+    expect(latest.sync.cloudCheck).toMatchObject({ result: "up-to-date", message: "Up to date" });
+    expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+    expect(latest.sync.staleCopyPrompt).toBeNull();
+  });
+
+  it("Sync takes a newer cloud copy when this device has no changes", async () => {
+    const data = plan([{}]);
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data));
+    mocks.getRoom.mockResolvedValue(roomPayload(plan([{}, { label: "Added in the cloud" }]), "editor", 5));
+
+    expect(await sync()).toBe("cloud-newer");
+    expect(latest.sync.cloudCheck.message).toBe("Cloud is newer (updated)");
+    expect(latest.parsed?.tasks.map((t) => t.label)).toEqual(["Task 1", "Added in the cloud"]);
+    expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+    expect(latest.sync.staleCopyPrompt).toBeNull();
+  });
+
+  it("Sync uploads local changes when the cloud is still where they started", async () => {
+    const data = plan([{}]);
+    await editorWithUnsentEdit(data, plan([{ label: "Mine" }]));
+    mocks.getRoom.mockResolvedValue(roomPayload(data));
+
+    expect(await sync()).toBe("local-changes");
+    expect(latest.sync.cloudCheck.message).toBe("You have changes not in the cloud: saving them now");
+    await settle();
+    expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(2);
+    expect(mocks.saveRoomDataAtomic.mock.calls[1][1].tasks[0].label).toBe("Mine");
+    expect(latest.sync.staleCopyPrompt).toBeNull();
+    expect(latest.sync.syncStatus).toBe("in-sync");
+  });
+
+  describe("when the cloud moved on while this device has changes", () => {
+    const data = plan([{}]);
+    const cloud = plan([{}, { label: "Theirs" }]);
+
+    async function prompted() {
+      await editorWithUnsentEdit(data, plan([{ label: "Mine" }]));
+      mocks.getRoom.mockResolvedValue(roomPayload(cloud, "editor", 5));
+      expect(await sync()).toBe("local-changes");
+      const prompt = latest.sync.staleCopyPrompt;
+      expect(prompt?.reason).toBe("both-changed");
+      // Only the tasks that differ, and only this device's changes: not the teammate's task.
+      expect(prompt?.diff.tasksModified.map((m) => [m.label, m.changedFields])).toEqual([["Mine", ["label"]]]);
+      expect(prompt?.diff.tasksAdded).toEqual([]);
+      expect(prompt?.diff.tasksRemoved).toEqual([]);
+      expect(prompt?.diff.metaChanged).toEqual([]);
+      expect(latest.sync.syncStatus).toBe("conflict");
+    }
+
+    it("'Use the cloud copy' discards this device's changes and loads the cloud copy", async () => {
+      await prompted();
+      await act(async () => latest.sync.resolveStaleCopy("cloud"));
+      await settle(5000);
+
+      expect(latest.sync.staleCopyPrompt).toBeNull();
+      expect(latest.parsed?.tasks.map((t) => t.label)).toEqual(["Task 1", "Theirs"]);
+      expect(snapshots).toContain("Your copy before you chose the cloud copy");
+      expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+      expect(latest.sync.syncStatus).toBe("in-sync");
+    });
+
+    it("'Keep my changes' merges them onto the latest cloud copy, never a blind overwrite", async () => {
+      await prompted();
+      await act(async () => latest.sync.resolveStaleCopy("mine"));
+      await settle();
+
+      expect(latest.sync.staleCopyPrompt).toBeNull();
+      expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(2);
+      const [, sent, , base, options] = mocks.saveRoomDataAtomic.mock.calls[1];
+      expect(sent.tasks.map((t: { label: string }) => t.label)).toEqual(["Mine", "Theirs"]);
+      expect(sent.tasks[0].fieldTimestamps?.label).toBeTruthy();
+      expect(base).toEqual(cloud);
+      expect(options).toEqual({ baseRevision: 5 });
+      expect(latest.parsed?.tasks.map((t) => t.label)).toEqual(["Mine", "Theirs"]);
+    });
+
+    it("'Cancel' changes nothing and keeps this copy out of the cloud until the next Sync", async () => {
+      await prompted();
+      await act(async () => latest.sync.resolveStaleCopy("cancel"));
+      await settle();
+
+      expect(latest.sync.staleCopyPrompt).toBeNull();
+      expect(latest.parsed?.tasks.map((t) => t.label)).toEqual(["Mine"]);
+      expect(latest.sync.syncStatus).toBe("conflict");
+      await act(async () => latest.setParsed(plan([{ label: "Mine, edited again" }])));
+      await settle(5000);
+      expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+
+      // The next Sync asks again.
+      expect(await sync()).toBe("local-changes");
+      expect(latest.sync.staleCopyPrompt?.diff.tasksModified[0].label).toBe("Mine, edited again");
+    });
+  });
+
+  it("opens the prompt when the room refuses an older copy, and pushes nothing more", async () => {
+    const data = plan([{}, {}]);
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data));
+    mocks.saveRoomDataAtomic.mockRejectedValueOnce(
+      new StaleCopyError({ reason: "drops-tasks", cloud: data, cloudRevision: 2, droppedTaskIds: ["t2"] })
+    );
+
+    await act(async () => latest.setParsed(plan([{ label: "Old" }])));
+    await settle(1300);
+
+    expect(latest.sync.staleCopyPrompt?.reason).toBe("older-copy");
+    expect(latest.sync.staleCopyPrompt?.diff.tasksRemoved).toEqual(["Task 2"]);
+    expect(latest.sync.syncStatus).toBe("conflict");
+    await act(async () => latest.setParsed(plan([{ label: "Older still" }])));
+    await settle(5000);
+    expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a held copy held across a reload: it is asked about again, never pushed", async () => {
+    const data = plan([{}, {}]);
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data));
+    mocks.saveRoomDataAtomic.mockRejectedValueOnce(
+      new StaleCopyError({ reason: "drops-tasks", cloud: data, cloudRevision: 2, droppedTaskIds: ["t2"] })
+    );
+    await act(async () => latest.setParsed(plan([{ label: "Old" }])));
+    await settle(1300);
+    await act(async () => latest.sync.resolveStaleCopy("cancel"));
+
+    // The stored copy no longer claims to start from the room's state.
+    const stored = latest.projects.find((p) => p.id === PROJECT_ID)!;
+    expect(stored.etag).toBeUndefined();
+    expect(latest.sync.getAcknowledgedState(PROJECT_ID)?.etag).toBeNull();
+
+    // Reload with that copy (as the autosave stores it), the room unchanged.
+    await act(async () => root?.unmount());
+    await mount([{ ...stored, data: plan([{ label: "Old" }]) }], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data));
+    await settle(5000);
+    expect(latest.sync.staleCopyPrompt?.reason).toBe("unknown-base");
+    expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not merge a copy that dropped room tasks into a teammate's change", async () => {
+    const data = plan([{}, {}]);
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data));
+
+    await act(async () => latest.setParsed(plan([{}])));
+    await emitRoom(roomPayload(plan([{}, {}, { label: "New" }]), "editor", 4));
+    await settle(5000);
+
+    expect(latest.sync.staleCopyPrompt?.reason).toBe("older-copy");
+    expect(latest.parsed?.tasks.map((t) => t.id)).toEqual(["t1"]);
+    expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+  });
+
+  it("asks about a cached copy without sync bookkeeping instead of pushing it on a revision match", async () => {
+    const synced = plan([{}]);
+    const cached: SavedProject = { ...roomProject(plan([{ label: "Cached edit" }])), etag: undefined, revision: 2 };
+    await mount([cached], PROJECT_ID, alice);
+    await emitRoom(roomPayload(synced, "editor", 2));
+    await settle(5000);
+
+    expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+    expect(latest.sync.staleCopyPrompt?.reason).toBe("unknown-base");
+    expect(latest.sync.staleCopyPrompt?.diff.tasksModified[0].label).toBe("Cached edit");
+    expect(latest.parsed?.tasks[0].label).toBe("Cached edit");
+  });
+
+  it("never prompts a viewer: Sync and snapshots always show the cloud copy", async () => {
+    const data = plan([{}]);
+    const viewerProject: SavedProject = { ...roomProject(plan([{ label: "Stale local" }])), role: "viewer", etag: undefined };
+    await mount([viewerProject], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data, "viewer"));
+    expect(latest.sync.activeRoomRole).toBe("viewer");
+    expect(latest.parsed?.tasks[0].label).toBe("Task 1");
+    expect(latest.sync.staleCopyPrompt).toBeNull();
+
+    mocks.getRoom.mockResolvedValue(roomPayload(plan([{ label: "Newer in the cloud" }]), "viewer", 6));
+    expect(await sync()).toBe("cloud-newer");
+    expect(latest.parsed?.tasks[0].label).toBe("Newer in the cloud");
+    expect(latest.sync.staleCopyPrompt).toBeNull();
+    await settle(5000);
+    expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+  });
+
+  it("reports this tab's own acknowledged room state for plan saves", async () => {
+    const data = plan([{}]);
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    expect(latest.sync.getAcknowledgedState(PROJECT_ID)).toEqual({ etag: calculatePlanHash(data), revision: 2 });
+    await emitRoom(roomPayload(data));
+    const edited = plan([{ label: "Saved" }]);
+    await act(async () => latest.setParsed(edited));
+    await settle(1300);
+    expect(latest.sync.getAcknowledgedState(PROJECT_ID)).toEqual({ etag: calculatePlanHash(edited), revision: 3 });
   });
 });

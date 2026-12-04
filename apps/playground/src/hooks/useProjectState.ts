@@ -42,6 +42,12 @@ interface UseProjectStateOptions {
   flushPendingSave?: () => void;
   onCreateCloudRoom?: (title: string, data: JanttData) => Promise<string | null>;
   onUpdateExistingRoom?: (roomId: string, data: JanttData) => Promise<boolean>;
+  /**
+   * This tab's acknowledged room state for a room plan (useRoomSync `getAcknowledgedState`): the
+   * `etag` and `revision` the plan's data descends from in this tab. `saveProjectData` stores the
+   * data with them, never with the stored values another tab may have advanced.
+   */
+  getRoomSyncState?: (projectId: string) => { etag: string | null; revision: number } | null | undefined;
 }
 
 const STORAGE_FULL_MESSAGE =
@@ -90,7 +96,8 @@ export function useProjectState({
   showToast,
   flushPendingSave,
   onCreateCloudRoom,
-  onUpdateExistingRoom
+  onUpdateExistingRoom,
+  getRoomSyncState
 }: UseProjectStateOptions) {
   const [customProjects, setCustomProjects] = useState<SavedProject[]>(initialProjects);
   const [activeProjectId, setActiveProjectId] = useState<string>(initialActiveId);
@@ -105,6 +112,8 @@ export function useProjectState({
   flushPendingSaveRef.current = flushPendingSave;
   const showToastRef = useRef(showToast);
   showToastRef.current = showToast;
+  const getRoomSyncStateRef = useRef(getRoomSyncState);
+  getRoomSyncStateRef.current = getRoomSyncState;
   const [showAddPlanModal, setShowAddPlanModal] = useState(false);
   const [newPlanTitle, setNewPlanTitle] = useState("");
   const [newPlanTemplateType, setNewPlanTemplateType] = useState<"blank" | "master" | "clone">("blank");
@@ -495,12 +504,28 @@ export function useProjectState({
     }
   }, [loadIntoEditor, showToast]);
 
-  /** Persists a plan's data. Returns false when it could not be stored durably. */
+  /**
+   * Persists a plan's data. Returns false when it could not be stored durably.
+   *
+   * A room plan's stored `etag`/`revision` name the room state its data contains (see
+   * useRoomSync `acknowledge`). The stored list is read-modify-written, so its values may be
+   * another tab's: the data is written with this tab's own acknowledged state instead (when
+   * `getRoomSyncState` is wired). When this tab has none, the pair is cleared, so the next load
+   * treats the copy as one of unknown origin (compared with the room and asked about) rather
+   * than as an edit of a state it never had.
+   */
   const saveProjectData = useCallback((projectId: string, data: JanttData): boolean => {
     const updatedAt = new Date().toISOString();
+    const readRoomState = getRoomSyncStateRef.current;
+    const roomState = readRoomState ? readRoomState(projectId) ?? null : null;
+    const withData = (p: SavedProject): SavedProject => {
+      if (p.source !== "room" || !readRoomState) return { ...p, data, updatedAt };
+      return roomState
+        ? { ...p, data, updatedAt, etag: roomState.etag ?? undefined, revision: roomState.revision }
+        : { ...p, data, updatedAt, etag: undefined };
+    };
     // Only plans that still exist are updated: never resurrect a removed plan
-    const apply = (list: SavedProject[]) =>
-      list.map((p) => (p.id === projectId ? { ...p, data, updatedAt } : p));
+    const apply = (list: SavedProject[]) => list.map((p) => (p.id === projectId ? withData(p) : p));
     const ok = updateStoredProjects(apply);
     customProjectsRef.current = apply(customProjectsRef.current);
     setCustomProjects((prev) => apply(prev));
