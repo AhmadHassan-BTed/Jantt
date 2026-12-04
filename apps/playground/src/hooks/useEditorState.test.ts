@@ -175,3 +175,36 @@ describe("stampLocalChanges field stamps", () => {
     expect(next.tasks[0].updatedAt).toBe(opts.nowIso);
   });
 });
+
+describe("stampLocalChanges for a task brought back after a deletion", () => {
+  const opts = { peerId: "peer-1", nowIso: "2026-11-29T12:00:00.000Z", syncStatusProgress: false };
+  const task = (extra: Record<string, unknown> = {}) =>
+    ({ id: "t1", label: "Plan", category: "eng", start: "2026-12-01", end: "2026-12-02", ...extra }) as JanttData["tasks"][number];
+  /** Deleted by a device whose clock is five minutes ahead of this one. */
+  const ahead = "2026-11-29T12:05:00.000Z#peer-2";
+
+  it("stamps it after a tombstone made on a clock ahead of this one (undo, Version History restore)", () => {
+    const prev: JanttData = { ...basePlan([]), meta: { tombstones: { t1: { deletedAt: ahead, entityType: "task" } } } };
+    const next = stampLocalChanges(prev, basePlan([task({ fieldTimestamps: { label: "2026-11-01T00:00:00.000Z#peer-1" } })]), opts);
+    for (const field of ["label", "category", "start", "end"]) {
+      expect(next.tasks[0].fieldTimestamps?.[field]).toBe("2026-11-29T12:05:00.001Z#peer-1");
+    }
+  });
+
+  it("stamps it after a soft delete made on a clock ahead of this one", () => {
+    const prev = basePlan([task({ _deleted: true, deletedAt: "2026-11-29T12:05:00.000Z" })]);
+    const next = stampLocalChanges(prev, basePlan([task()]), opts);
+    expect(next.tasks[0].fieldTimestamps?._deleted).toBe("2026-11-29T12:05:00.001Z#peer-1");
+  });
+
+  it("stamps with this edit's time when the deletion is earlier, and ignores note tombstones", () => {
+    const earlier = { tombstones: { t1: { deletedAt: "2026-11-29T11:00:00.000Z#peer-2", entityType: "task" } } };
+    expect(stampLocalChanges({ ...basePlan([]), meta: earlier }, basePlan([task()]), opts).tasks[0].fieldTimestamps?.label).toBe(
+      "2026-11-29T12:00:00.000Z#peer-1"
+    );
+    const note = { tombstones: { t1: { deletedAt: ahead, entityType: "note" } } };
+    expect(stampLocalChanges({ ...basePlan([]), meta: note }, basePlan([task()]), opts).tasks[0].fieldTimestamps?.label).toBe(
+      "2026-11-29T12:00:00.000Z#peer-1"
+    );
+  });
+});

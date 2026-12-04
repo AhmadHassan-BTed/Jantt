@@ -3,7 +3,7 @@ import { History, RotateCcw, Clock, ShieldCheck, Trash2, Eye } from "lucide-reac
 import { ConfirmDialog, Modal, ModalHeader } from "./ModalHost";
 import { PlanDiffDialog } from "./PlanDiffDialog";
 import type { SnapshotEntry, JanttData } from "@jantt/core";
-import { computePlanDiff, onlyTaskChanges } from "../../services/ai/plan-differ";
+import { computeTaskChanges } from "../../services/ai/plan-differ";
 
 interface VersionHistoryModalProps {
   /** View-only room (viewer, or an editor who has not signed in): restoring is disabled. */
@@ -112,7 +112,7 @@ const RoomRestoreDialog: React.FC<{
   onCancel: () => void;
 }> = ({ current, target, onConfirm, onCancel }) => {
   const diff = useMemo(
-    () => onlyTaskChanges(computePlanDiff(current, target.data ?? { tasks: [] })),
+    () => computeTaskChanges(current, target.data ?? { tasks: [] }),
     [current, target.data]
   );
   const effect = describeRestoreEffect(diff);

@@ -7,6 +7,7 @@ import {
   type ValidationResult,
   calculatePlanHash,
   canonicalFieldJson,
+  compareCompositeTimestamps,
   reconcilePlans,
   validate
 } from "@jantt/core";
@@ -33,7 +34,7 @@ import { createRoom, joinRoomViaInvite, getRoom, saveRoomDataAtomic, listenToRoo
 import { isOlderCopy, isStaleCopyError } from "../firebase/stale-copy-guard";
 import { trackRoomPresence, listenToRoomPresence } from "../firebase/presenceService";
 import { ENABLE_GITHUB_VERIFICATION_GATE } from "../firebase/githubVerificationService";
-import { computePlanDiff, onlyTaskChanges } from "../services/ai/plan-differ";
+import { computeTaskChanges } from "../services/ai/plan-differ";
 import type { PlanDiff } from "../services/ai/types";
 
 export type RoomSyncStatus = "idle" | "in-sync" | "syncing" | "merged" | "conflict" | "error" | "offline";
@@ -161,6 +162,36 @@ function errorMessage(err: unknown): string {
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
+
+type TombstoneMap = NonNullable<NonNullable<JanttData["meta"]>["tombstones"]>;
+
+/**
+ * `tasksFrom`'s tasks and task deletions on top of every other part of `rest` (plan settings,
+ * categories, people, teams, notes...), which stays `rest`'s. Of two tombstones of a task, the
+ * later deletion is kept.
+ */
+function withTasksOf(rest: JanttData, tasksFrom: JanttData): JanttData {
+  const tombstones: TombstoneMap = { ...(rest.meta?.tombstones || {}) };
+  for (const [id, record] of Object.entries(tasksFrom.meta?.tombstones || {})) {
+    if (!record || (record.entityType !== undefined && record.entityType !== "task")) continue;
+    const existing = tombstones[id];
+    if (!existing || compareCompositeTimestamps(record.deletedAt, existing.deletedAt) > 0) tombstones[id] = record;
+  }
+  const meta: NonNullable<JanttData["meta"]> = { ...(rest.meta || {}) };
+  if (Object.keys(tombstones).length > 0) meta.tombstones = tombstones;
+  else delete meta.tombstones;
+  return { ...rest, meta, tasks: tasksFrom.tasks };
+}
+
+/** Whether two plans differ in anything but their tasks (compared as content, without sync bookkeeping). */
+function otherPartsDiffer(a: JanttData, b: JanttData): boolean {
+  return calculatePlanHash({ ...a, tasks: [] }) !== calculatePlanHash({ ...b, tasks: [] });
+}
+
+/** Version History reason for a stored copy whose other parts (not tasks) the cloud's replaced. */
+const OTHER_PARTS_KEPT_SNAPSHOT = "Your copy before the cloud's plan settings, categories, people and notes were kept";
+const OTHER_PARTS_KEPT_TOAST =
+  "This device's copy had other plan settings, categories, people or notes than the cloud. The cloud's were kept; your copy is in Version History.";
 
 function isVerifiedUser(user: UserProfile, isCloudVerified: boolean | undefined): boolean {
   return isCloudVerified ?? Boolean(user.githubVerified);
@@ -531,13 +562,14 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     const local = parsedDataRef.current;
     if (!local) return;
     // "Your changes": measured from the room state this copy started from, or from the cloud
-    // copy when that is unknown. Tasks only: plan settings, people and notes are not listed.
+    // copy when that is unknown. Tasks only, and only those that really differ (compared as the
+    // sync engine does): plan settings, people and notes are not listed.
     const reference = hold.ctx.base ?? hold.cloud;
     promptOpenRef.current = true;
     setStaleCopyPrompt({
       roomId: hold.ctx.roomId,
       reason: hold.reason,
-      diff: onlyTaskChanges(computePlanDiff(reference, local))
+      diff: computeTaskChanges(reference, local)
     });
   }, []);
 
@@ -930,9 +962,26 @@ export function useRoomSync(options: UseRoomSyncOptions) {
             return;
           }
           // Edits from an earlier session on top of the very room state they were made from
-          // (hash-checked, and stamped later than the values they replace).
-          acknowledge(ctx, incoming, incomingHash, revision, local);
-          schedulePush(ctx, local);
+          // (hash-checked, and stamped later than the values they replace). Only task values carry
+          // stamps: without the room state stored with the copy (see persistBase), nothing shows
+          // that its plan settings, categories, people or notes are edits rather than older values
+          // (a copy stored with another tab's room state, or by an older version of the app). The
+          // cloud's are kept, and the copy goes to Version History.
+          let upload = local;
+          if (otherPartsDiffer(local, incoming)) {
+            upload = withTasksOf(incoming, local);
+            o.captureSnapshot(ctx.projectId, local, OTHER_PARTS_KEPT_SNAPSHOT);
+            applyToEditor(upload, true);
+            o.showToast(OTHER_PARTS_KEPT_TOAST);
+          }
+          acknowledge(ctx, incoming, incomingHash, revision, upload);
+          if (calculatePlanHash(upload) === incomingHash) {
+            // Nothing left to upload: the push of the stored copy queued on open must not run.
+            if (pendingSaveRef.current?.ctx === ctx) pendingSaveRef.current = null;
+            report("in-sync", "Up to date");
+            return;
+          }
+          schedulePush(ctx, upload);
           report("syncing", "Uploading changes made while you were away…");
           return;
         }
@@ -1331,7 +1380,9 @@ export function useRoomSync(options: UseRoomSyncOptions) {
 
   /**
    * Reset for room plans: replaces the editor with the room's saved version (fetched from the
-   * server, not the cached copy), discarding edits that have not reached the room. Undoable.
+   * server, not the cached copy), discarding edits that have not reached the room. Undoable,
+   * except for an older copy (held by the stale-copy prompt, or one that would be), which goes to
+   * Version History instead.
    */
   const resetActiveRoomToServer = useCallback(async (): Promise<boolean> => {
     const o = optionsRef.current;
@@ -1345,6 +1396,11 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (pendingSaveRef.current?.ctx === ctx) pendingSaveRef.current = null;
       if (rerunRef.current?.ctx === ctx) rerunRef.current = null;
       const before = parsedDataRef.current;
+      // The room state the discarded changes were made on, and whether they were held back as a
+      // copy older than the cloud: read before the reset acknowledges the cloud copy.
+      const startedFrom = ctx.base;
+      const startedBaseHash = ctx.baseHash;
+      const wasHeld = holdRef.current?.ctx === ctx;
       const hash = calculatePlanHash(payload.data);
       const server = cloneData(payload.data);
       applyToEditor(server, true);
@@ -1353,9 +1409,23 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       releaseHold();
       report("in-sync", "Up to date");
       if (before && calculatePlanHash(before) !== hash) {
-        // Recorded like any local edit, so Ctrl+Z brings the discarded changes back.
-        commandBus.emit("LOCAL_COMMIT", { before, after: server });
-        o.showToast("Reset to the room's saved version. Press Ctrl+Z to undo.");
+        if (wasHeld || !startedFrom || isOlderCopy(before, payload.data, startedFrom)) {
+          // An older copy (held back by the stale-copy prompt, or one that would be), or one whose
+          // starting room state is unknown: Ctrl+Z would put it back as fresh edits for everyone,
+          // past the prompt, or revert others' changes with it. No undo step; the copy stays
+          // recoverable in Version History.
+          o.captureSnapshot(ctx.projectId, before, "Your copy before Reset loaded the cloud copy");
+          o.showToast("Reset to the room's saved version. Your copy from this device is in Version History.");
+        } else if (calculatePlanHash(before) === startedBaseHash) {
+          // No changes of this device were discarded, only teammates' changes came in: nothing to undo.
+          o.showToast("Reset to the room's saved version.");
+        } else {
+          // Recorded like any local edit, so Ctrl+Z brings the discarded changes back: only those,
+          // measured from the room state they were made on, so undo never reverts teammates'
+          // changes that the reset brought in.
+          commandBus.emit("LOCAL_COMMIT", { before, after: startedFrom ?? server, standalone: true });
+          o.showToast("Reset to the room's saved version. Press Ctrl+Z to undo.");
+        }
       } else {
         o.showToast("This plan already matches the room's saved version.");
       }
@@ -1505,7 +1575,9 @@ export function useRoomSync(options: UseRoomSyncOptions) {
    *   to Version History);
    * - "mine": applies this device's changes onto the latest cloud copy as new edits, through the
    *   stamped merge (never a blind overwrite): tasks it removed are recorded as deletions, other
-   *   people's changes to anything else are kept;
+   *   people's changes to anything else are kept. Of a copy held as older than the cloud or of
+   *   unknown origin, only the task changes the prompt listed are applied; one undo step takes
+   *   back this device's changes only;
    * - "cancel": closes the prompt and changes nothing; the copy stays held (not pushed) until
    *   the person syncs again.
    */
@@ -1554,12 +1626,30 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         nowIso: new Date().toISOString(),
         syncStatusProgress: false
       });
-      const merged = reconcilePlans(ctx.base, mine, hold.cloud, { clientId: clientId() }).mergedData;
+      // The prompt lists task changes only. A copy held as older than the cloud, or of unknown
+      // origin, may hold older plan settings, categories, people or notes, and nothing tells those
+      // from edits (they carry no field stamps): they stay the cloud's, as the prompt says
+      // ("Everything else in the cloud stays as it is"), and the copy goes to Version History.
+      // Changes made on top of a known room state ("both-changed") merge like any edit.
+      const tasksOnly = hold.reason !== "both-changed";
+      const merged = reconcilePlans(ctx.base, tasksOnly ? withTasksOf(hold.cloud, mine) : mine, hold.cloud, {
+        clientId: clientId()
+      }).mergedData;
+      const otherPartsLeft = tasksOnly && otherPartsDiffer(local, hold.cloud);
+      if (otherPartsLeft) o.captureSnapshot(ctx.projectId, local, "Your copy before Keep my changes (only its task changes were applied)");
       releaseHold();
       acknowledge(ctx, hold.cloud, hold.cloudHash, hold.cloudRevision, merged);
       applyToEditor(merged, true);
-      commandBus.emit("LOCAL_COMMIT", { before: local, after: merged });
+      // One undo step that takes back this device's changes only: recorded from the cloud copy they
+      // were applied to, never from the held copy (that step would hold the teammates' changes the
+      // merge brought in, and undoing it would revert their work for everyone).
+      commandBus.emit("LOCAL_COMMIT", { before: hold.cloud, after: merged, standalone: true });
       report("syncing", "Saving your changes to the cloud…");
+      if (otherPartsLeft) {
+        o.showToast(
+          "Saving your task changes. Other changes in your copy (plan settings, categories, people or notes) were not applied: your copy is in Version History."
+        );
+      }
       void runSaveRef.current(ctx, merged);
     },
     [acknowledge, applyToEditor, clearLostEdits, clientId, isActiveCtx, releaseHold, report]

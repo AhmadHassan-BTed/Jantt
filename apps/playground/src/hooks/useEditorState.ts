@@ -11,7 +11,8 @@ import {
   reconcileTaskStatusAndProgress,
   calculatePlanHash,
   compareCompositeTimestamps,
-  compositeTimestampToMillis
+  compositeTimestampToMillis,
+  readTimestamp
 } from "@jantt/core";
 import { commandBus } from "../services/bus";
 import { getPeerId } from "../utils";
@@ -63,6 +64,27 @@ function stampAfter(compositeTs: string, prior: string | undefined, peerId: stri
   if (!prior || compareCompositeTimestamps(compositeTs, prior) > 0) return compositeTs;
   const ms = compositeTimestampToMillis(prior);
   return Number.isFinite(ms) ? `${new Date(ms + 1).toISOString()}#${peerId}` : compositeTs;
+}
+
+/** The later of two stamps (either may be missing). */
+function laterStamp(a: string | undefined, b: string | undefined): string | undefined {
+  return compareCompositeTimestamps(a, b) >= 0 ? a : b;
+}
+
+/**
+ * When `prev` deleted the task `id` that the commit has live (`before` is its copy in `prev`, if
+ * any): the later of its task tombstone's `deletedAt` and its soft-deleted copy's time. An edit that
+ * brings the task back is stamped after it, so it revives the task in every merge and the room's
+ * stale-copy guard never takes it for a copy from before the deletion (see `findRevivedTasks`),
+ * even on a device whose clock is behind the one that deleted it.
+ */
+function deletionStamp(prev: JanttData | null, id: string, before: Task | undefined): string | undefined {
+  if (before && !before._deleted) return undefined;
+  const tombstone = (prev?.meta?.tombstones as Record<string, { deletedAt?: unknown; entityType?: unknown } | undefined> | undefined)?.[id];
+  const stone =
+    tombstone && (tombstone.entityType === undefined || tombstone.entityType === "task") ? readTimestamp(tombstone.deletedAt) : undefined;
+  const soft = before?._deleted ? readTimestamp(before.deletedAt) ?? readTimestamp(before.updatedAt) : undefined;
+  return laterStamp(stone, soft);
 }
 
 export interface StampOptions {
@@ -140,13 +162,16 @@ export function stampLocalChanges(
     }
 
     const fieldTimestamps = mergeFieldTimestamps(before?.fieldTimestamps, current.fieldTimestamps);
+    // Brought back after a deletion in `prev`: its stamps must follow that deletion too.
+    const deletedAt = current._deleted ? undefined : deletionStamp(prev, t.id, before);
     let changed = !before;
     const fields = before ? new Set([...Object.keys(before), ...Object.keys(current)]) : Object.keys(current);
     for (const field of fields) {
       if (UNSTAMPED_TASK_KEYS.has(field)) continue;
       const value = current[field];
       if (before ? !sameValue(value, before[field]) : value !== undefined) {
-        fieldTimestamps[field] = stampAfter(compositeTs, fieldTimestamps[field], peerId);
+        const prior = fieldTimestamps[field];
+        fieldTimestamps[field] = stampAfter(compositeTs, deletedAt ? laterStamp(prior, deletedAt) : prior, peerId);
         changed = true;
       }
     }

@@ -441,6 +441,87 @@ describe("saveRoomDataAtomic stale-copy guard", () => {
   });
 });
 
+describe("saveRoomDataAtomic: tasks the room deleted", () => {
+  const task = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, label: `Task ${id}`, category: "dev", start: "2026-01-05", end: "2026-01-09", ...extra });
+  const planOf = (...tasks: Array<Record<string, unknown>>): JanttData =>
+    ({ meta: { title: "Roadmap" }, tasks }) as unknown as JanttData;
+  const DELETED_AT = "2026-01-01T12:00:00.000Z#peer-carol";
+  /** t3 deleted in the web app (`deleteTasks`): removed, with a tombstone. */
+  const withT3Deleted = (...tasks: Array<Record<string, unknown>>): JanttData =>
+    ({ meta: { title: "Roadmap", tombstones: { t3: { deletedAt: DELETED_AT, entityType: "task" } } }, tasks }) as unknown as JanttData;
+
+  async function refusal(promise: Promise<unknown>): Promise<StaleCopyError> {
+    try {
+      await promise;
+    } catch (err) {
+      expect(isStaleCopyError(err)).toBe(true);
+      return err as StaleCopyError;
+    }
+    throw new Error("expected the save to be refused");
+  }
+
+  it("refuses a copy that still has a task deleted in the web app, with or without a base, and writes nothing", async () => {
+    const room = withT3Deleted(task("t1"), task("t2"));
+    seedRoom(room);
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data`));
+    // Every other task is the room's: neither the drop nor the older-values check sees anything.
+    const olderCopy = planOf(task("t1"), task("t2"), task("t3"));
+
+    for (const base of [room, undefined]) {
+      const err = await refusal(saveRoomDataAtomic(ROOM, olderCopy, bob, base));
+      expect(err.reason).toBe("revives-tasks");
+      expect(err.revivedTaskIds).toEqual(["t3"]);
+      expect(err.droppedTaskIds).toEqual([]);
+      expect(err.olderTaskIds).toEqual([]);
+      expect(err.cloud?.tasks.map((t) => t.id)).toEqual(["t1", "t2"]);
+    }
+    expect(JSON.stringify(fake.getAt(`rooms/${ROOM}/data`))).toBe(before);
+    expect(fake.state.updates).toHaveLength(0);
+  });
+
+  it("checks the copy against its base when the room moved on (the 3-way merge would keep the task)", async () => {
+    const base = withT3Deleted(task("t1"), task("t2"));
+    seedRoom(withT3Deleted(task("t1"), task("t2", { label: "Teammate edit" })));
+    const err = await refusal(saveRoomDataAtomic(ROOM, planOf(task("t1"), task("t2"), task("t3")), bob, base));
+    expect(err.revivedTaskIds).toEqual(["t3"]);
+    expect(fake.getAt(`rooms/${ROOM}/data/tasks/1/label`)).toBe("Teammate edit");
+    expect(fake.getAt(`rooms/${ROOM}/data/meta/tombstones/t3/deletedAt`)).toBe(DELETED_AT);
+  });
+
+  it("refuses a copy edited only before a soft delete made through the API", async () => {
+    // The copy once brought t2 back (stamped `_deleted`), then the API deleted it again: the
+    // field stamps alone do not show that this copy is from before.
+    const room = planOf(task("t1"), task("t2", { _deleted: true, updatedAt: "2026-01-01T13:00:00.000Z", updatedBy: "@api" }));
+    seedRoom(room);
+    const olderCopy = planOf(task("t1"), task("t2", { fieldTimestamps: { _deleted: "2026-01-01T10:00:00.000Z#peer-bob" } }));
+    const err = await refusal(saveRoomDataAtomic(ROOM, olderCopy, bob, room));
+    expect(err.revivedTaskIds).toEqual(["t2"]);
+    expect(fake.getAt(`rooms/${ROOM}/data/tasks/1/_deleted`)).toBe(true);
+  });
+
+  it("saves the task brought back as an edit made after the deletion (undo, restore)", async () => {
+    const room = withT3Deleted(task("t1"), task("t2"));
+    seedRoom(room);
+    // What undo and Version History restore commit: the task back, its tombstone gone, stamped anew.
+    const restored = edit(room, { ...planOf(task("t1"), task("t2"), task("t3")), meta: { title: "Roadmap" } } as JanttData);
+    await expect(saveRoomDataAtomic(ROOM, restored, bob, room)).resolves.toMatchObject({ success: true });
+    const saved = (await getRoom(ROOM))!.data;
+    expect(saved.tasks.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+    expect(saved.meta?.tombstones?.t3).toBeUndefined();
+  });
+
+  it("leaves a deletion made in the room after the copy's base to the merge", async () => {
+    // The copy started before a teammate deleted t3 and does not touch it: the merge applies the
+    // deletion. Its edit of t1 saves.
+    const base = planOf(task("t1"), task("t2"), task("t3"));
+    seedRoom(withT3Deleted(task("t1"), task("t2")));
+    const local = edit(base, planOf(task("t1", { label: "My edit" }), task("t2"), task("t3")));
+    const result = await saveRoomDataAtomic(ROOM, local, bob, base);
+    expect(result.data.tasks.map((t) => [t.id, t.label])).toEqual([["t1", "My edit"], ["t2", "Task t2"]]);
+  });
+});
+
 describe("joinRoomViaInvite", () => {
   it("self-joins as viewer even when an invite key is supplied", async () => {
     seedRoom();

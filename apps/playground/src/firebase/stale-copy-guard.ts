@@ -2,6 +2,7 @@ import {
   areTasksIdentical,
   canonicalFieldJson,
   compareCompositeTimestamps,
+  getLatestTaskTimestamp,
   readTimestamp,
   type JanttData,
   type Task
@@ -22,12 +23,18 @@ import {
  * it replaces. A copy that differs from the room with an older stamp, or none, holds an earlier
  * value, so writing it would undo a change already in the room (see `findOlderTaskValues`).
  *
+ * And a save may bring back a task the room deleted only as an edit made after the deletion: a
+ * copy that still has a task the room (or its base) tombstones or soft-deletes, with no stamp later
+ * than the deletion, is a copy from before it (see `findRevivedTasks`).
+ *
  * Pure module (no Firebase imports) so the sync hook and tests can use it directly.
  */
 
 export type StaleCopyReason =
   /** The copy lacks live tasks of the room and does not mark them as deleted. */
   | "drops-tasks"
+  /** The copy still has tasks the room (or its base) deleted, without editing them since. */
+  | "revives-tasks"
   /** The copy holds older values of tasks than the room (or its base): not edits made on top of it. */
   | "older-values"
   /** The copy has no merge base and was made from an older room revision than the room has now. */
@@ -43,6 +50,8 @@ export interface StaleCopyDetails {
   droppedTaskIds: string[];
   /** Tasks whose values in the copy are older than the room's (reason "older-values"). */
   olderTaskIds?: string[];
+  /** Tasks the room (or the copy's base) deleted that the copy would bring back (see `findRevivedTasks`). */
+  revivedTaskIds?: string[];
 }
 
 function tasksCount(count: number): string {
@@ -56,12 +65,18 @@ export class StaleCopyError extends Error implements StaleCopyDetails {
   readonly cloudRevision: number;
   readonly droppedTaskIds: string[];
   readonly olderTaskIds: string[];
+  readonly revivedTaskIds: string[];
 
   constructor(details: StaleCopyDetails) {
     const olderTaskIds = details.olderTaskIds ?? [];
+    const revivedTaskIds = details.revivedTaskIds ?? [];
     super(
       details.reason === "drops-tasks"
         ? `Not saved: this copy is older than the cloud room and would remove ${tasksCount(details.droppedTaskIds.length)} for everyone.`
+        : details.reason === "revives-tasks"
+        ? `Not saved: this copy still has ${tasksCount(revivedTaskIds.length)} deleted in the cloud room and would bring ${
+            revivedTaskIds.length === 1 ? "it" : "them"
+          } back for everyone.`
         : details.reason === "older-values"
         ? `Not saved: this copy has older versions of ${tasksCount(olderTaskIds.length)} than the cloud room and would undo changes for everyone.`
         : "Not saved: this copy was made from an older version of the cloud room."
@@ -72,6 +87,7 @@ export class StaleCopyError extends Error implements StaleCopyDetails {
     this.cloudRevision = details.cloudRevision;
     this.droppedTaskIds = details.droppedTaskIds;
     this.olderTaskIds = olderTaskIds;
+    this.revivedTaskIds = revivedTaskIds;
   }
 }
 
@@ -86,11 +102,17 @@ function taskList(plan: JanttData | null | undefined): Task[] {
   return Array.isArray(plan?.tasks) ? plan!.tasks.filter((t): t is Task => Boolean(t) && typeof t === "object") : [];
 }
 
+/** The task tombstone of `id` in `plan.meta.tombstones` (entity type "task", or none given), if any. */
+function taskTombstone(plan: JanttData, id: string): { deletedAt?: unknown } | undefined {
+  const tombstones = plan.meta?.tombstones as Record<string, { entityType?: unknown; deletedAt?: unknown } | undefined> | undefined;
+  if (!tombstones || typeof tombstones !== "object" || !Object.prototype.hasOwnProperty.call(tombstones, id)) return undefined;
+  const tombstone = tombstones[id];
+  const entityType = tombstone?.entityType;
+  return entityType === undefined || entityType === "task" ? tombstone ?? {} : undefined;
+}
+
 function hasTaskTombstone(plan: JanttData, id: string): boolean {
-  const tombstones = plan.meta?.tombstones as Record<string, { entityType?: unknown } | undefined> | undefined;
-  if (!tombstones || typeof tombstones !== "object" || !Object.prototype.hasOwnProperty.call(tombstones, id)) return false;
-  const entityType = tombstones[id]?.entityType;
-  return entityType === undefined || entityType === "task";
+  return taskTombstone(plan, id) !== undefined;
 }
 
 /**
@@ -156,7 +178,7 @@ function hasOlderValue(task: Task, ref: Task): boolean {
  * (which changes values and `updatedAt` but keeps the field stamps, so the room's stamp is then the
  * same as the older copy's). That includes a task deleted in the room (`_deleted`) and live in the
  * copy. Tasks deleted on both sides, and tasks only one side has, are not compared (see
- * `findUntombstonedDrops` for those).
+ * `findUntombstonedDrops` and `findRevivedTasks` for those).
  */
 export function findOlderTaskValues(copy: JanttData, reference: JanttData): string[] {
   const refById = new Map<string, Task>();
@@ -173,11 +195,70 @@ export function findOlderTaskValues(copy: JanttData, reference: JanttData): stri
   return older;
 }
 
+const EPOCH_TIMESTAMP = "1970-01-01T00:00:00.000Z";
+
+/** The plan's last save time (`meta.sync.updatedAt`, else `meta.updatedAt`), as `reconcilePlans` reads it. */
+function planClock(plan: JanttData): string | undefined {
+  const meta = plan.meta as Record<string, unknown> | undefined;
+  const sync = meta && typeof meta.sync === "object" && meta.sync !== null ? (meta.sync as Record<string, unknown>) : undefined;
+  const at = readTimestamp(sync?.updatedAt) ?? readTimestamp(meta?.updatedAt);
+  return at ? `${at}#${typeof sync?.clientId === "string" ? sync.clientId : ""}` : undefined;
+}
+
+/**
+ * When `reference` deleted the task `id` (`refTask` is its copy of the task, if any): the later of
+ * its tombstone's `deletedAt` and its soft-deleted copy's `deletedAt` (else `updatedAt`). A deletion
+ * without a readable date happened no later than the plan's last save (the epoch when unknown, so
+ * only an unstamped copy counts as older). Undefined when the reference has the task live, or holds
+ * no deletion of it.
+ */
+function deletionInReference(reference: JanttData, id: string, refTask: Task | undefined): string | undefined {
+  if (refTask && !refTask._deleted) return undefined;
+  const tombstone = taskTombstone(reference, id);
+  if (!refTask && !tombstone) return undefined;
+  const stone = readTimestamp(tombstone?.deletedAt);
+  const soft = refTask ? readTimestamp(refTask.deletedAt) ?? readTimestamp(refTask.updatedAt) : undefined;
+  const dated = compareCompositeTimestamps(soft, stone) >= 0 ? soft : stone;
+  return dated ?? planClock(reference) ?? EPOCH_TIMESTAMP;
+}
+
+/**
+ * Tasks live in `copy` that `reference` (the room, or the room state the copy was edited from)
+ * deleted, by a tombstone in `meta.tombstones` or a soft-deleted copy (`_deleted`), and that the
+ * copy did not edit after the deletion: its latest stamp (`getLatestTaskTimestamp`) is not later
+ * than the deletion's time. The rule `reconcilePlans` uses ("only edits made after the deletion
+ * revive it"). Such a copy is from before the deletion: saving it would bring the task back for
+ * everyone and drop its tombstone. Undo of a deletion, a Version History restore and "Keep my
+ * changes" stamp the task anew (after the deletion, see `stampLocalChanges`), so they still save.
+ */
+export function findRevivedTasks(copy: JanttData, reference: JanttData): string[] {
+  const refById = new Map<string, Task>();
+  for (const task of taskList(reference)) {
+    if (typeof task.id === "string") refById.set(task.id, task);
+  }
+  const revived: string[] = [];
+  for (const task of taskList(copy)) {
+    if (task._deleted || typeof task.id !== "string") continue;
+    const ref = refById.get(task.id);
+    if (ref === task) continue;
+    const deletedAt = deletionInReference(reference, task.id, ref);
+    if (deletedAt === undefined) continue;
+    if (compareCompositeTimestamps(getLatestTaskTimestamp(task), deletedAt) > 0) continue; // edited after the deletion
+    revived.push(task.id);
+  }
+  return revived;
+}
+
 /**
  * Whether saving `copy` over the room plan `remote` would undo work already in the room: it drops
- * live tasks it never deleted, or holds older values of tasks than the room state it was edited
- * from (`base`, the room itself when unknown).
+ * live tasks it never deleted, holds older values of tasks than the room state it was edited from
+ * (`base`, the room itself when unknown), or still has tasks that state deleted.
  */
 export function isOlderCopy(copy: JanttData, remote: JanttData, base?: JanttData | null): boolean {
-  return findUntombstonedDrops(copy, remote, base).length > 0 || findOlderTaskValues(copy, base ?? remote).length > 0;
+  const reference = base ?? remote;
+  return (
+    findUntombstonedDrops(copy, remote, base).length > 0 ||
+    findOlderTaskValues(copy, reference).length > 0 ||
+    findRevivedTasks(copy, reference).length > 0
+  );
 }

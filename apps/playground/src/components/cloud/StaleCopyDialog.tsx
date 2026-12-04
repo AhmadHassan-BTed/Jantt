@@ -7,24 +7,32 @@ export interface StaleCopyDialogProps {
   onChoose: (choice: StaleCopyChoice) => void;
 }
 
-const COPY: Record<StaleCopyReason, { title: string; intro: string; listTitle: string }> = {
+/** What "Keep my changes" does with a copy held as older, or of unknown origin: its listed task changes only. */
+const KEEP_LISTED =
+  "Apply the changes listed here to the latest cloud copy, for everyone, including removing tasks. Everything else in the cloud stays as it is.";
+
+const COPY: Record<StaleCopyReason, { title: string; intro: string; listTitle: string; keep: string }> = {
   "older-copy": {
     title: "Your copy is older than the cloud copy",
     intro:
       "Saving the copy on this device would undo work that is already in the cloud, so it was not saved. These are the tasks where your copy is different:",
-    listTitle: "Tasks that differ from the cloud"
+    listTitle: "Tasks that differ from the cloud",
+    keep: KEEP_LISTED
   },
   "both-changed": {
     title: "The cloud copy changed since you last synced",
     intro:
       "Someone changed this board in the cloud, and you also have changes that are not in the cloud yet. These are your changes:",
-    listTitle: "Your changes"
+    listTitle: "Your changes",
+    // Changes made on top of a known cloud state merge like any edit, settings included.
+    keep: "Apply your changes to the latest cloud copy, for everyone, including removing tasks. Changes others made in the cloud stay."
   },
   "unknown-base": {
     title: "This device has a different copy of this board",
     intro:
       "The copy on this device is not the same as the cloud copy, and it is not clear which one is newer. These are the tasks where your copy is different:",
-    listTitle: "Tasks that differ from the cloud"
+    listTitle: "Tasks that differ from the cloud",
+    keep: KEEP_LISTED
   }
 };
 
@@ -62,8 +70,7 @@ export const StaleCopyDialog: React.FC<StaleCopyDialogProps> = ({ prompt, onChoo
         {
           id: "mine",
           label: "Keep my changes",
-          description:
-            "Apply the changes listed here to the latest cloud copy, for everyone, including removing tasks. Everything else in the cloud stays as it is.",
+          description: copy.keep,
           onSelect: () => onChoose("mine")
         },
         {

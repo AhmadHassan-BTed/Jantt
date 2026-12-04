@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, vi, afterEach } from "vitest";
 import type { JanttData } from "@jantt/core";
 import { extractJsonFromResponse } from "./json-extractor";
-import { computePlanDiff } from "./plan-differ";
+import { computePlanDiff, computeTaskChanges } from "./plan-differ";
 import { buildSystemPrompt } from "./system-prompt";
 import { getProviderAdapter, getModelsForProvider, getAllProviders } from "./provider-registry";
 import {
@@ -254,6 +254,46 @@ describe("AI Copilot - plan-differ", () => {
     expect(diff.summary).toContain("Added 1 task");
     expect(diff.summary).toContain("Modified 1 task");
     expect(diff.summary).toContain("Removed 1 task");
+  });
+});
+
+describe("computeTaskChanges", () => {
+  const task = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, label: `Task ${id}`, category: "eng", start: "2026-11-20", end: "2026-11-22", ...extra }) as JanttData["tasks"][number];
+
+  it("lists only the tasks that really differ, as the sync engine compares them", () => {
+    // A plan decoded from the cloud drops null, empty and default values that the editor keeps.
+    const cloud: JanttData = { meta: { title: "A" }, tasks: [task("t1"), task("t2"), task("t3"), task("t5")] };
+    const editor: JanttData = {
+      meta: { title: "B" },
+      categories: { eng: { label: "Engineering", color: "#000" } },
+      tasks: [
+        task("t1", { dependsOn: null, notes: "", progress: 0 }),
+        task("t2", { dependsOn: [], updatedAt: "2026-11-29T12:00:00.000Z", fieldTimestamps: { label: "x" } }),
+        task("t3", { label: "Renamed", end: "2026-11-24", tags: null }),
+        task("t4")
+      ]
+    };
+
+    const diff = computeTaskChanges(cloud, editor);
+
+    expect(diff.tasksModified).toEqual([
+      { id: "t3", label: "Renamed", changedFields: ["label", "end"], dateChanges: ["Finish 2026-11-22 → 2026-11-24 (+2d)"] }
+    ]);
+    expect(diff.tasksAdded).toEqual(["Task t4"]);
+    expect(diff.tasksRemoved).toEqual(["Task t5"]);
+    expect(diff.summary).toBe("Added 1 task • Modified 1 task • Removed 1 task");
+    // Tasks only.
+    expect(diff.metaChanged).toEqual([]);
+    expect(diff.categoriesChanged).toBe(false);
+  });
+
+  it("keeps a real change of a dependency, and lists nothing when only spellings differ", () => {
+    const before: JanttData = { tasks: [task("t1"), task("t2", { dependsOn: ["t1"] })] };
+    expect(computeTaskChanges(before, { tasks: [task("t1"), task("t2", { dependsOn: "t1" })] }).tasksModified).toEqual([]);
+    expect(computeTaskChanges(before, { tasks: [task("t1"), task("t2", { dependsOn: null })] }).tasksModified).toEqual([
+      { id: "t2", label: "Task t2", changedFields: ["dependsOn"], dateChanges: [] }
+    ]);
   });
 });
 

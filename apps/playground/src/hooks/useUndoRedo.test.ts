@@ -1,6 +1,12 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import type { JanttData } from "@jantt/core";
-import { applyHistoryEntry, diffPlans } from "./useUndoRedo";
+import { applyHistoryEntry, diffPlans, useUndoRedo } from "./useUndoRedo";
+import { commandBus } from "../services/bus";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("useUndoRedo task row-order history", () => {
   it("records pure task array reordering (Apply order) and supports undo and redo while preserving collaborator field edits", () => {
@@ -38,5 +44,65 @@ describe("useUndoRedo task row-order history", () => {
     const redone = applyHistoryEntry(undone.data, entry!, "redo", "2026-10-01T00:00:01Z#peer");
     expect(redone.applied).toBe(1);
     expect(redone.data.tasks.map((t) => t.id)).toEqual(["b", "c", "a"]);
+  });
+});
+
+describe("useUndoRedo standalone steps", () => {
+  const planWith = (label: string): JanttData => ({
+    tasks: [{ id: "a", label, category: "eng", start: "2026-10-01", end: "2026-10-10" }]
+  });
+
+  /** Records commits like App, and returns the plan each undo applies. */
+  function mountHistory() {
+    let api!: ReturnType<typeof useUndoRedo>;
+    const applied: JanttData[] = [];
+    let current = planWith("Edited");
+    function Probe() {
+      api = useUndoRedo(current, (data) => {
+        applied.push(data);
+        current = data;
+      });
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    const render = () => act(() => root.render(createElement(Probe)));
+    render();
+    return {
+      get api() {
+        return api;
+      },
+      applied,
+      /** The plan the editor shows now (re-rendered, as a commit does). */
+      setCurrent: (data: JanttData) => {
+        current = data;
+        render();
+      },
+      unmount: () => act(() => root.unmount())
+    };
+  }
+
+  it("never coalesces a reset (or Keep my changes) with the edit just before it", () => {
+    const h = mountHistory();
+    act(() => {
+      commandBus.emit("LOCAL_COMMIT", { before: planWith("Original"), after: planWith("Edited") });
+      // Within the coalescing window, the same field: a reset that discards that edit.
+      commandBus.emit("LOCAL_COMMIT", { before: planWith("Edited"), after: planWith("Original"), standalone: true });
+    });
+    expect(h.api.pastCount).toBe(2);
+
+    h.setCurrent(planWith("Original"));
+    act(() => h.api.undo());
+    expect(h.applied[h.applied.length - 1]?.tasks[0].label).toBe("Edited");
+    h.unmount();
+  });
+
+  it("still coalesces ordinary edits of the same field", () => {
+    const h = mountHistory();
+    act(() => {
+      commandBus.emit("LOCAL_COMMIT", { before: planWith("A"), after: planWith("AB") });
+      commandBus.emit("LOCAL_COMMIT", { before: planWith("AB"), after: planWith("ABC") });
+    });
+    expect(h.api.pastCount).toBe(1);
+    h.unmount();
   });
 });

@@ -51,6 +51,7 @@ import { useRoomSync } from "./useRoomSync";
 import { stampLocalChanges } from "./useEditorState";
 import { StaleCopyError } from "../firebase/stale-copy-guard";
 import { loadRoomBase } from "../room-storage";
+import { commandBus } from "../services/bus";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -680,6 +681,96 @@ describe("useRoomSync Sync button and stale-copy prompt", () => {
       expect(latest.sync.syncStatus).toBe("in-sync");
       expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
     });
+
+    it("Reset before the room state of this copy is known records no undo step and keeps the copy in Version History", async () => {
+      // A stored copy with edits and no stored merge base, before the first room snapshot: undo
+      // could not tell its edits from changes others made in the cloud.
+      const synced = plan([{}]);
+      await mount([roomProject(edited(synced, plan([{ label: "Edited offline" }])), synced)], PROJECT_ID, alice);
+      mocks.getRoom.mockResolvedValue(roomPayload(plan([{ label: "Teammate" }]), "editor", 3));
+      const commits: unknown[] = [];
+      const off = commandBus.on("LOCAL_COMMIT", (commit) => commits.push(commit));
+
+      await act(async () => {
+        await latest.sync.resetActiveRoomToServer();
+      });
+      off();
+
+      expect(latest.parsed?.tasks[0].label).toBe("Teammate");
+      expect(commits).toEqual([]);
+      expect(snapshots).toEqual(["Your copy before Reset loaded the cloud copy"]);
+      expect(toasts).toContain("Reset to the room's saved version. Your copy from this device is in Version History.");
+    });
+  });
+
+  describe("copies that still have a task the room deleted", () => {
+    /** t3 deleted in the web app (removed, with a tombstone). */
+    const deleted = {
+      ...plan([{}, {}]),
+      meta: { title: "Plan", tombstones: { t3: { deletedAt: "2026-01-06T10:00:00.000Z#peer-b", entityType: "task" } } }
+    } as JanttData;
+    /** A copy from before the deletion: t3 still live, never edited since. */
+    const stale = plan([{}, {}, {}]);
+
+    it("Sync asks instead of uploading when this copy still has a task deleted in the state it started from", async () => {
+      await mount([roomProject(deleted)], PROJECT_ID, alice);
+      await emitRoom(roomPayload(deleted));
+      mocks.saveRoomDataAtomic.mockRejectedValueOnce(new Error("Network down."));
+      await act(async () => latest.setParsed(stale)); // not an edit
+      await settle(1300);
+      mocks.getRoom.mockResolvedValue(roomPayload(deleted));
+
+      expect(await sync()).toBe("local-changes");
+      expect(latest.sync.staleCopyPrompt?.reason).toBe("older-copy");
+      expect(latest.sync.staleCopyPrompt?.diff.tasksAdded).toEqual(["Task 3"]);
+      expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not merge such a copy into a teammate's change", async () => {
+      await mount([roomProject(deleted)], PROJECT_ID, alice);
+      await emitRoom(roomPayload(deleted));
+      await act(async () => latest.setParsed(stale));
+      await emitRoom(roomPayload({ ...deleted, tasks: [...deleted.tasks, { ...plan([{}, {}, {}, { label: "New" }]).tasks[3] }] }, "editor", 4));
+      await settle(5000);
+
+      expect(latest.sync.staleCopyPrompt?.reason).toBe("older-copy");
+      expect(latest.parsed?.tasks.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+      expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+    });
+
+    it("uploads a copy that brought the task back as an edit (undo, restore)", async () => {
+      await mount([roomProject(deleted)], PROJECT_ID, alice);
+      await emitRoom(roomPayload(deleted));
+      const { tombstones: _gone, ...meta } = deleted.meta!;
+      await act(async () => latest.setParsed(edited(deleted, { ...stale, meta } as JanttData)));
+      await settle(1300);
+
+      expect(latest.sync.staleCopyPrompt).toBeNull();
+      expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+      expect(mocks.saveRoomDataAtomic.mock.calls[0][1].tasks.map((t: { id: string }) => t.id)).toEqual(["t1", "t2", "t3"]);
+    });
+  });
+
+  it("'Keep my changes' after both changed keeps this device's other edits too (made on a known room state)", async () => {
+    const data = plan([{}]);
+    const mine = { ...plan([{ label: "Mine" }]), categories: { mine: { label: "Mine", color: "#111111" } } } as JanttData;
+    const cloud = { ...plan([{}, { label: "Theirs" }]), categories: { theirs: { label: "Theirs", color: "#222222" } } } as JanttData;
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data));
+    mocks.saveRoomDataAtomic.mockRejectedValueOnce(new Error("Network down."));
+    await act(async () => latest.setParsed(edited(data, mine)));
+    await settle(1300);
+    mocks.getRoom.mockResolvedValue(roomPayload(cloud, "editor", 5));
+    expect(await sync()).toBe("local-changes");
+    expect(latest.sync.staleCopyPrompt?.reason).toBe("both-changed");
+
+    await act(async () => latest.sync.resolveStaleCopy("mine"));
+    await settle();
+
+    const [, sent] = mocks.saveRoomDataAtomic.mock.calls[1];
+    expect(sent.tasks.map((t: { label: string }) => t.label)).toEqual(["Mine", "Theirs"]);
+    expect(Object.keys(sent.categories).sort()).toEqual(["mine", "theirs"]);
+    expect(snapshots).not.toContain("Your copy before Keep my changes (only its task changes were applied)");
   });
 
   describe("a save that settles after the room was left", () => {

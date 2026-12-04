@@ -132,6 +132,15 @@ describe("StaleCopyDialog", () => {
     expect(onChoose).toHaveBeenCalledWith(choice);
   });
 
+  it("says what 'Keep my changes' applies for each reason", () => {
+    render(<StaleCopyDialog prompt={prompt} onChoose={() => {}} />);
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain("Everything else in the cloud stays as it is.");
+    render(<StaleCopyDialog prompt={{ ...prompt, reason: "both-changed" }} onChoose={() => {}} />);
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    expect(dialog.textContent).toContain("Apply your changes to the latest cloud copy, for everyone, including removing tasks.");
+    expect(dialog.textContent).not.toContain("Everything else in the cloud stays as it is.");
+  });
+
   it("focuses the safe choice and treats Escape as Cancel", () => {
     const onChoose = vi.fn();
     render(<StaleCopyDialog prompt={prompt} onChoose={onChoose} />);
