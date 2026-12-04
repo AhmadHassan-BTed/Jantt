@@ -17,6 +17,10 @@ import {
 } from "@jantt/core";
 import { getTrustedAvatarUrl, isValidRoomId } from "../room-storage";
 import { auth, rtdb, isPermissionDeniedError } from "./firebaseConfig";
+import { StaleCopyError, findUntombstonedDrops } from "./stale-copy-guard";
+
+export { StaleCopyError, isStaleCopyError, findUntombstonedDrops } from "./stale-copy-guard";
+export type { StaleCopyReason, StaleCopyDetails } from "./stale-copy-guard";
 import {
   validateRoomMetadata,
   validateRoomMember,
@@ -660,11 +664,25 @@ async function readRevisionSafely(roomId: string): Promise<number> {
   }
 }
 
+export interface SaveRoomDataOptions {
+  /**
+   * Room revision the saved copy was made from (the revision of `baseData`, or of the cached copy
+   * when there is no base). Without a base, a copy made from an older revision than the room has
+   * now is refused (StaleCopyError "older-revision"): nothing tells its edits from other people's.
+   */
+  baseRevision?: number;
+}
+
 /**
  * Saves room data with a compare-and-set transaction on `rooms/{id}/data` only, merging
  * concurrent remote edits 3-way against `baseData`, then stamps the meta leaves
  * (revision, contentHash, updatedAt, counts). Edit access is checked up front and enforced
  * by the database rules; either refusal surfaces as "Permission denied".
+ *
+ * Stale-copy guard: a copy that lacks live tasks of the room without marking them deleted
+ * (`meta.tombstones` or `_deleted`) is an older copy of the plan, not an edit. Writing it would
+ * undo other people's work, so nothing is written and a `StaleCopyError` (with the room's current
+ * plan) is thrown for the caller to ask the person. See `findUntombstonedDrops`.
  *
  * Equality uses the full plan, not the lossy display hash, so edits to any field are kept.
  */
@@ -672,7 +690,8 @@ export async function saveRoomDataAtomic(
   roomId: string,
   updatedData: JanttData,
   user: UserProfile,
-  baseData?: JanttData
+  baseData?: JanttData,
+  options: SaveRoomDataOptions = {}
 ): Promise<{ success: boolean; revision: number; data: JanttData }> {
   assertRoomId(roomId);
   const incoming = sanitizePlanForJson(updatedData);
@@ -685,10 +704,13 @@ export async function saveRoomDataAtomic(
 
   let nextData: JanttData = incoming;
   let unchanged = false;
+  /** Set when the guard refused the write: the room's plan and the tasks the copy would drop. */
+  let refused: { remote: JanttData; dropped: string[] } | null = null;
 
   /** Transaction update: returns the encoded plan to write, or undefined when nothing changes. */
   const mergeIntoRemote = (raw: unknown) => {
     unchanged = false;
+    refused = null;
     if (raw === null || raw === undefined) {
       // Nothing cached yet: propose the local copy. The server reruns this function with
       // its real value on a mismatch, and the rules reject writes to deleted rooms.
@@ -704,6 +726,15 @@ export async function saveRoomDataAtomic(
       return undefined;
     }
 
+    // Checked on the copy itself, not on a merge result: a 3-way merge turns the copy's missing
+    // tasks into deletions (with tombstones), which would hide an older copy from the check.
+    const dropped = findUntombstonedDrops(incoming, remote, base);
+    if (dropped.length > 0) {
+      refused = { remote, dropped };
+      nextData = remote;
+      return undefined; // aborts the transaction: nothing is written
+    }
+
     nextData =
       !base || isSamePlanData(remote, base)
         ? incoming
@@ -712,10 +743,32 @@ export async function saveRoomDataAtomic(
   };
 
   const commit = assertCanEdit(roomId, user.uid)
-    .then(() =>
-      runTransaction(ref(rtdb, `rooms/${roomId}/data`), mergeIntoRemote, { applyLocally: false })
-    )
+    .then(async () => {
+      if (!base && typeof options.baseRevision === "number") {
+        // A blind write (no base to merge against) of a copy made from an older revision.
+        const roomRevision = (await readValue<number>(`rooms/${roomId}/meta/revision`)) || 0;
+        if (roomRevision > options.baseRevision) {
+          const raw = await readValue<JanttData>(`rooms/${roomId}/data`);
+          throw new StaleCopyError({
+            reason: "older-revision",
+            cloud: raw ? decodePlanFromRtdb(raw) : null,
+            cloudRevision: roomRevision,
+            droppedTaskIds: []
+          });
+        }
+      }
+      return runTransaction(ref(rtdb, `rooms/${roomId}/data`), mergeIntoRemote, { applyLocally: false });
+    })
     .then(async (result) => {
+      const refusal = refused as { remote: JanttData; dropped: string[] } | null;
+      if (refusal) {
+        throw new StaleCopyError({
+          reason: "drops-tasks",
+          cloud: refusal.remote,
+          cloudRevision: await readRevisionSafely(roomId),
+          droppedTaskIds: refusal.dropped
+        });
+      }
       if (unchanged) {
         return { success: true, revision: await readRevisionSafely(roomId), data: nextData };
       }

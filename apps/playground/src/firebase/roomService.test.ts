@@ -1,143 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { JanttData } from "@jantt/core";
 import type { FullRoomPayload, RoomMember, UserProfile } from "./dtos";
+import { fake } from "../test/fake-rtdb";
 
-/**
- * In-memory stand-in for the Realtime Database client SDK: multi-path updates, transactions,
- * listeners (notified synchronously per write, like one SDK event batch) and rule-style
- * denials for chosen paths. Rejects `undefined` values exactly like the real SDK.
- */
-const fake = vi.hoisted(() => {
-  type Json = any;
-  type Listener = { path: string; cb: (snap: unknown) => void; cancel?: (err: Error) => void };
-  const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
-  const split = (p: string) => p.split("/").filter(Boolean);
-  const state = {
-    root: {} as Json,
-    updates: [] as Array<{ path: string; values: Record<string, unknown> }>,
-    transactions: [] as string[],
-    gets: [] as string[],
-    listeners: new Set<Listener>(),
-    denyWrites: [] as RegExp[]
-  };
-
-  const getAt = (path: string): Json => {
-    let cur = state.root;
-    for (const seg of split(path)) {
-      if (cur === null || typeof cur !== "object" || !(seg in cur)) return null;
-      cur = cur[seg];
-    }
-    return cur ?? null;
-  };
-  const prune = (value: Json): Json => {
-    if (value === null || typeof value !== "object") return value;
-    const out: Json = Array.isArray(value) ? [] : {};
-    for (const [k, v] of Object.entries(value)) {
-      const pv = prune(v);
-      if (pv !== null && !(typeof pv === "object" && Object.keys(pv).length === 0)) out[k] = pv;
-    }
-    return out;
-  };
-  const setAt = (path: string, value: Json) => {
-    const segs = split(path);
-    if (segs.length === 0) {
-      state.root = value ?? {};
-      return;
-    }
-    let cur = state.root;
-    for (const seg of segs.slice(0, -1)) {
-      if (cur[seg] === null || typeof cur[seg] !== "object") cur[seg] = {};
-      cur = cur[seg];
-    }
-    const last = segs[segs.length - 1];
-    if (value === null || value === undefined) delete cur[last];
-    else cur[last] = prune(clone(value));
-  };
-  const snapshot = (path: string, value: Json) => ({
-    key: split(path).pop() ?? null,
-    exists: () => value !== null && value !== undefined,
-    val: () => (value === null || value === undefined ? null : clone(value)),
-    forEach(fn: (child: unknown) => void) {
-      if (value && typeof value === "object") {
-        for (const [k, v] of Object.entries(value)) fn(snapshot(`${path}/${k}`, v));
-      }
-    }
-  });
-  const assertNoUndefined = (value: Json, path: string) => {
-    if (value === undefined) throw new Error(`update failed: values argument contains undefined in property '${path}'`);
-    if (value && typeof value === "object" && !("__increment" in value)) {
-      for (const [k, v] of Object.entries(value)) assertNoUndefined(v, `${path}/${k}`);
-    }
-  };
-  const permissionDenied = () => Object.assign(new Error("PERMISSION_DENIED: Permission denied"), { code: "PERMISSION_DENIED" });
-  const isDenied = (path: string) => state.denyWrites.some((re) => re.test(path));
-  const notify = (changed: string[]) => {
-    for (const l of [...state.listeners]) {
-      if (changed.some((p) => p.startsWith(l.path) || l.path.startsWith(p))) l.cb(snapshot(l.path, getAt(l.path)));
-    }
-  };
-
-  return {
-    state,
-    getAt,
-    setAt,
-    seed(path: string, value: Json) {
-      setAt(path, value);
-    },
-    reset() {
-      state.root = {};
-      state.updates = [];
-      state.transactions = [];
-      state.gets = [];
-      state.listeners.clear();
-      state.denyWrites = [];
-    },
-    sdk: {
-      ref: (_db: unknown, path = "") => ({ path }),
-      increment: (n: number) => ({ __increment: n }),
-      get: async (r: { path: string }) => {
-        state.gets.push(r.path);
-        return snapshot(r.path, getAt(r.path));
-      },
-      update: async (r: { path: string }, values: Record<string, unknown>) => {
-        const entries = Object.entries(values).map(([k, v]) => [r.path ? `${r.path}/${k}` : k, v] as const);
-        for (const [p, v] of entries) assertNoUndefined(v, p);
-        if (entries.some(([p]) => isDenied(p))) throw permissionDenied();
-        state.updates.push({ path: r.path, values: clone(values) });
-        for (const [p, v] of entries) {
-          const inc = v && typeof v === "object" && "__increment" in (v as object) ? (v as { __increment: number }).__increment : null;
-          setAt(p, inc === null ? v : (Number(getAt(p)) || 0) + inc);
-        }
-        notify(entries.map(([p]) => p));
-      },
-      set: async (r: { path: string }, value: unknown) => {
-        if (isDenied(r.path)) throw permissionDenied();
-        setAt(r.path, value);
-        notify([r.path]);
-      },
-      runTransaction: async (r: { path: string }, fn: (v: unknown) => unknown) => {
-        state.transactions.push(r.path);
-        const current = getAt(r.path);
-        const next = fn(current === null ? null : clone(current));
-        if (next === undefined) return { committed: false, snapshot: snapshot(r.path, current) };
-        if (isDenied(r.path)) throw new Error("permission_denied");
-        setAt(r.path, next);
-        notify([r.path]);
-        return { committed: true, snapshot: snapshot(r.path, getAt(r.path)) };
-      },
-      onValue: (r: { path: string }, cb: (snap: unknown) => void, cancel?: (err: Error) => void) => {
-        const listener = { path: r.path, cb, cancel };
-        state.listeners.add(listener);
-        cb(snapshot(r.path, getAt(r.path)));
-        return () => {
-          state.listeners.delete(listener);
-        };
-      }
-    }
-  };
-});
-
-vi.mock("firebase/database", () => fake.sdk);
+vi.mock("firebase/database", async () => (await import("../test/fake-rtdb")).fake.sdk);
 vi.mock("./firebaseConfig", () => ({
   rtdb: {},
   auth: { currentUser: null as null | { uid: string } },
@@ -158,8 +24,11 @@ import {
   saveRoomDataAtomic,
   shareRoomWithTeam,
   shareRoomWithUser,
-  updateMemberRole
+  updateMemberRole,
+  StaleCopyError,
+  isStaleCopyError
 } from "./roomService";
+import { stampLocalChanges } from "../hooks/useEditorState";
 
 const ROOM = "room_test01";
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -386,6 +255,96 @@ describe("saveRoomDataAtomic", () => {
     await expect(getRoom("Room_Test01")).rejects.toThrow("Invalid room ID.");
     await expect(joinRoomViaInvite("room.test", dave)).rejects.toThrow("Invalid room ID.");
     expect(fake.state.gets).toHaveLength(0);
+  });
+});
+
+describe("saveRoomDataAtomic stale-copy guard", () => {
+  const task = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, label: `Task ${id}`, category: "dev", start: "2026-01-05", end: "2026-01-09", ...extra });
+  const planOf = (...tasks: Array<Record<string, unknown>>): JanttData =>
+    ({ meta: { title: "Roadmap" }, tasks }) as unknown as JanttData;
+
+  async function refusal(promise: Promise<unknown>): Promise<StaleCopyError> {
+    try {
+      await promise;
+    } catch (err) {
+      expect(isStaleCopyError(err)).toBe(true);
+      return err as StaleCopyError;
+    }
+    throw new Error("expected the save to be refused");
+  }
+
+  it("refuses an older copy that drops live room tasks without tombstones, and writes nothing", async () => {
+    const room = planOf(task("t1"), task("t2"), task("t3"));
+    seedRoom(room);
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data`));
+    // The tab's base equals the room (an up-to-date tab), but its editor holds an older copy.
+    const olderCopy = planOf(task("t1", { label: "Old label" }), task("t2"));
+
+    const err = await refusal(saveRoomDataAtomic(ROOM, olderCopy, bob, room));
+
+    expect(err.reason).toBe("drops-tasks");
+    expect(err.droppedTaskIds).toEqual(["t3"]);
+    expect(err.cloud?.tasks.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+    expect(err.cloudRevision).toBe(3);
+    expect(JSON.stringify(fake.getAt(`rooms/${ROOM}/data`))).toBe(before);
+    expect(fake.state.updates).toHaveLength(0);
+    expect(fake.getAt(`rooms/${ROOM}/meta/revision`)).toBe(3);
+  });
+
+  it("refuses the drop through a 3-way merge too (the merge would turn it into deletions)", async () => {
+    const base = planOf(task("t1"), task("t2"), task("t3"));
+    seedRoom(planOf(task("t1", { label: "Teammate edit" }), task("t2"), task("t3")));
+    const olderCopy = planOf(task("t1"));
+    const err = await refusal(saveRoomDataAtomic(ROOM, olderCopy, bob, base));
+    expect(err.droppedTaskIds.sort()).toEqual(["t2", "t3"]);
+    expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/label`)).toBe("Teammate edit");
+  });
+
+  it("saves a deletion made in the JSON editor (stampLocalChanges records the tombstone)", async () => {
+    const room = planOf(task("t1"), task("t2"));
+    seedRoom(room);
+    // What the JSON editor does on a parse: stamp the parsed text against the current plan.
+    const typed = planOf(task("t1"));
+    const committed = stampLocalChanges(room, typed, { peerId: "peer-bob", nowIso: NOW, syncStatusProgress: true });
+    expect(committed.meta?.tombstones?.t2).toMatchObject({ entityType: "task" });
+
+    const result = await saveRoomDataAtomic(ROOM, committed, bob, room);
+
+    expect(result.success).toBe(true);
+    const saved = (await getRoom(ROOM))!.data;
+    expect(saved.tasks.map((t) => t.id)).toEqual(["t1"]);
+    expect(saved.meta?.tombstones?.t2).toBeDefined();
+  });
+
+  it("does not count tasks added to the room after the copy's base", async () => {
+    const base = planOf(task("t1"));
+    seedRoom(planOf(task("t1"), task("t2", { label: "Added by teammate" })));
+    const local = planOf(task("t1", { label: "My edit" }));
+    const result = await saveRoomDataAtomic(ROOM, local, bob, base);
+    expect(Object.fromEntries(result.data.tasks.map((t) => [t.id, t.label]))).toEqual({
+      t1: "My edit",
+      t2: "Added by teammate"
+    });
+  });
+
+  it("keeps soft-deleted copies as deletions, not drops", async () => {
+    const room = planOf(task("t1"), task("t2"));
+    seedRoom(room);
+    const local = planOf(task("t1"), task("t2", { _deleted: true, deletedAt: NOW }));
+    await expect(saveRoomDataAtomic(ROOM, local, bob, room)).resolves.toMatchObject({ success: true });
+  });
+
+  it("refuses a blind write of a copy made from an older room revision", async () => {
+    seedRoom(planOf(task("t1")));
+    const copy = planOf(task("t1", { label: "Edited on an old copy" }));
+    const err = await refusal(saveRoomDataAtomic(ROOM, copy, bob, undefined, { baseRevision: 2 }));
+    expect(err.reason).toBe("older-revision");
+    expect(err.cloud?.tasks[0].label).toBe("Task t1");
+    expect(fake.state.transactions).toHaveLength(0);
+
+    await expect(saveRoomDataAtomic(ROOM, copy, bob, undefined, { baseRevision: 3 })).resolves.toMatchObject({ success: true });
+    expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/label`)).toBe("Edited on an old copy");
   });
 });
 

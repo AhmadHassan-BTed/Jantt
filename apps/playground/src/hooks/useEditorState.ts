@@ -60,8 +60,30 @@ export interface StampOptions {
 }
 
 /**
+ * Records a tombstone in `meta.tombstones` for every live task of `prev` that `next` no longer
+ * has and does not already mark deleted (`meta.tombstones` or `_deleted`). A task removed by
+ * editing the JSON is then a deletion like one made in the chart (`deleteTasks`): it reaches
+ * collaborators, and the room's stale-copy guard tells it apart from an older copy of the plan.
+ */
+function withDeletionTombstones(prev: JanttData | null, next: JanttData, deletedAt: string): JanttData {
+  const prevTasks = prev?.tasks;
+  if (!Array.isArray(prevTasks) || prevTasks.length === 0) return next;
+  const nextIds = new Set((next.tasks || []).map((t) => t?.id));
+  const existing = next.meta?.tombstones;
+  let tombstones: Record<string, { deletedAt: string; entityType?: string }> | null = null;
+  for (const task of prevTasks) {
+    if (!task || typeof task.id !== "string" || task._deleted || nextIds.has(task.id)) continue;
+    if (hasOwn(existing, task.id)) continue;
+    tombstones ??= { ...(existing || {}) };
+    tombstones[task.id] = { deletedAt, entityType: "task" };
+  }
+  return tombstones ? { ...next, meta: { ...(next.meta || {}), tombstones } } : next;
+}
+
+/**
  * Stamps every locally changed task field with a fresh composite timestamp so the edit wins
  * last-writer-wins merges with collaborators. Tasks without changes keep their identity.
+ * Tasks removed since `prev` get a tombstone (see `withDeletionTombstones`).
  */
 export function stampLocalChanges(
   prev: JanttData | null,
@@ -124,7 +146,7 @@ export function stampLocalChanges(
     return current;
   });
 
-  return { ...next, tasks };
+  return withDeletionTombstones(prev, { ...next, tasks }, compositeTs);
 }
 
 /** Bumps the plan revision and refreshes the content hash / sync metadata for a local commit. */

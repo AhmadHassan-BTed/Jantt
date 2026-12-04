@@ -124,3 +124,34 @@ describe("stampLocalChanges status and progress sync", () => {
   });
 });
 
+
+describe("stampLocalChanges deletions", () => {
+  const opts = { peerId: "peer-1", nowIso: "2026-12-04T10:00:00.000Z", syncStatusProgress: true };
+  const task = (id: string) => ({ id, label: id, category: "eng", start: "2026-12-01", end: "2026-12-02" });
+
+  it("records a tombstone for a task removed from the JSON", () => {
+    const prev = basePlan([task("t1"), task("t2"), task("t3")]);
+    const next = stampLocalChanges(prev, basePlan([task("t1"), task("t3")]), opts);
+    expect(next.tasks.map((t) => t.id)).toEqual(["t1", "t3"]);
+    expect(next.meta?.tombstones).toEqual({
+      t2: { deletedAt: "2026-12-04T10:00:00.000Z#peer-1", entityType: "task" }
+    });
+  });
+
+  it("keeps existing tombstones and soft deletes, and adds none when nothing was removed", () => {
+    const prev: JanttData = {
+      ...basePlan([task("t1"), { ...task("t2"), _deleted: true }, task("t3")]),
+      meta: { tombstones: { old: { deletedAt: "2026-01-01T00:00:00.000Z#x", entityType: "task" } } }
+    };
+    const kept = stampLocalChanges(prev, { ...prev, tasks: [prev.tasks[0], prev.tasks[2]] }, opts);
+    // t2 was already soft-deleted: leaving it out of the JSON is not a new deletion.
+    expect(kept.meta?.tombstones).toEqual(prev.meta?.tombstones);
+
+    const explicit = {
+      ...prev,
+      tasks: [prev.tasks[0]],
+      meta: { tombstones: { ...prev.meta!.tombstones, t3: { deletedAt: "2026-12-03T00:00:00.000Z#y" } } }
+    };
+    expect(stampLocalChanges(prev, explicit, opts).meta?.tombstones?.t3).toEqual({ deletedAt: "2026-12-03T00:00:00.000Z#y" });
+  });
+});
