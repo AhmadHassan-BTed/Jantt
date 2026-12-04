@@ -14,9 +14,10 @@ const KEEP_LISTED =
 const COPY: Record<StaleCopyReason, { title: string; intro: string; listTitle: string; keep: string }> = {
   "older-copy": {
     title: "Your copy is older than the cloud copy",
+    // Listed against the cloud copy this copy started from (its merge base), not the cloud now.
     intro:
-      "Saving the copy on this device would undo work that is already in the cloud, so it was not saved. These are the tasks where your copy is different:",
-    listTitle: "Tasks that differ from the cloud",
+      "Saving the copy on this device would undo work that is already in the cloud, so it was not saved. These are the tasks where your copy is different from the cloud copy it started from:",
+    listTitle: "Tasks that differ from the cloud copy yours started from",
     keep: KEEP_LISTED
   },
   "both-changed": {
