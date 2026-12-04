@@ -566,6 +566,9 @@ async function mutatePlanWithCas<TResult>(
     }
 
     const encoded = encodePlanForRtdb(sanitizedNext);
+    // Hash before the data write: a request killed on its CPU limit then saves nothing, instead of
+    // leaving new data under the old revision and contentHash.
+    const nextContentHash = calculatePlanHash(sanitizedNext);
     const putResult = await rtdb.put(`rooms/${roomId}/data`, encoded, etag);
     if (!putResult.ok && putResult.status === 412) {
       continue;
@@ -588,7 +591,7 @@ async function mutatePlanWithCas<TResult>(
       const liveNoteCount = Array.isArray(planForMeta.notes)
         ? planForMeta.notes.filter((n) => n && !n._deleted).length
         : 0;
-      const contentHash = calculatePlanHash(planForMeta);
+      const contentHash = planForMeta === sanitizedNext ? nextContentHash : calculatePlanHash(planForMeta);
 
       const candidateMeta: Omit<RoomMetadata, "secretKey"> = {
         ...freshMeta,
@@ -612,7 +615,7 @@ async function mutatePlanWithCas<TResult>(
       ...currentMeta,
       title: outcome.nextTitle ? clip(outcome.nextTitle.trim(), MAX_TITLE_LENGTH) : currentMeta.title,
       revision: (typeof currentMeta.revision === "number" ? currentMeta.revision : 1) + 1,
-      contentHash: calculatePlanHash(sanitizedNext),
+      contentHash: nextContentHash,
       updatedAt: now,
       taskCount: liveTasksOf(sanitizedNext).length,
       noteCount: Array.isArray(sanitizedNext.notes) ? sanitizedNext.notes.filter((n) => n && !n._deleted).length : 0
