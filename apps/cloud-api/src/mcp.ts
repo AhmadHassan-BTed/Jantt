@@ -225,7 +225,10 @@ export const CLOUD_MCP_TOOLS = [
           },
           required: ["id", "category", "start", "end"]
         },
-        resolveCascade: { type: "boolean", description: "Resolve downstream dependency cascades (default true)" }
+        resolveCascade: {
+          type: "boolean",
+          description: "Resolve downstream dependency cascades (default: the plan's meta.autoCascade, on unless it is false)"
+        }
       },
       required: ["roomId", "task"]
     }
@@ -244,7 +247,11 @@ export const CLOUD_MCP_TOOLS = [
           description:
             "Fields to update on the task (label, start, end, category, assignee, progress, status, priority, dependsOn, gapDays, milestone, locked, urgent, wbs, phase, pert, estimatedCost, actualCost, color, notes, description, baseline, fields). Pass null to clear optional fields."
         },
-        resolveCascade: { type: "boolean", description: "Resolve downstream dependency cascades when dates/deps change (default true)" }
+        resolveCascade: {
+          type: "boolean",
+          description:
+            "Resolve downstream dependency cascades when dates/deps change (default: the plan's meta.autoCascade, on unless it is false)"
+        }
       },
       required: ["roomId", "taskId", "patch"]
     }
@@ -439,7 +446,7 @@ async function executeCloudMcpTool(
         requireString(args, "roomId"),
         args.task,
         rtdb,
-        { resolveCascade: args.resolveCascade !== false },
+        { resolveCascade: typeof args.resolveCascade === "boolean" ? args.resolveCascade : undefined },
         nowMs
       );
 
@@ -454,7 +461,7 @@ async function executeCloudMcpTool(
         requireString(args, "taskId"),
         patch,
         rtdb,
-        { resolveCascade: args.resolveCascade !== false },
+        { resolveCascade: typeof args.resolveCascade === "boolean" ? args.resolveCascade : undefined },
         nowMs
       );
     }

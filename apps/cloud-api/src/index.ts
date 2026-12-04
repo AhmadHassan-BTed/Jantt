@@ -517,7 +517,7 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         if (request.method === "POST") {
           const body = asObjectBody(await readCappedJson(request));
           const taskPayload = "task" in body && body.task && typeof body.task === "object" ? body.task : body;
-          const resolveCascade = body.resolveCascade !== false;
+          const resolveCascade = typeof body.resolveCascade === "boolean" ? body.resolveCascade : undefined;
           return jsonResponse(
             201,
             await addPlanTask(account.uid, roomId, taskPayload, rtdb, { resolveCascade }, nowMs),
@@ -534,7 +534,7 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         const taskId = decodePathSegment(taskItemMatch[2]);
         if (request.method === "PATCH") {
           const body = asObjectBody(await readCappedJson(request));
-          const resolveCascade = body.resolveCascade !== false;
+          const resolveCascade = typeof body.resolveCascade === "boolean" ? body.resolveCascade : undefined;
           return jsonResponse(
             200,
             await updatePlanTask(account.uid, roomId, taskId, body, rtdb, { resolveCascade }, nowMs),

@@ -1291,4 +1291,52 @@ describe("Jantt Cloud API Worker", () => {
       expect(refused.json.error.code).toBe("READ_ONLY");
     });
   });
+
+  it("follows the plan's meta.autoCascade unless the caller sets resolveCascade", async () => {
+    const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Strict Mode" } });
+    const apiKey: string = keyRes.json.apiKey;
+    const created = await call("POST", "/v1/plans", {
+      token: apiKey,
+      body: {
+        title: "Strict",
+        plan: {
+          meta: { title: "Strict", autoCascade: false, defaultGapDays: 0 },
+          categories: { general: { label: "General", color: "#38BDF8" } },
+          tasks: [
+            { id: "a", label: "A", category: "general", start: "2026-12-01", end: "2026-12-05" },
+            { id: "b", label: "B", category: "general", start: "2026-12-02", end: "2026-12-03", dependsOn: "a" }
+          ]
+        }
+      }
+    });
+    const roomId: string = created.json.roomId;
+
+    // Strict mode: a default add or reschedule moves no other task.
+    const added = await call("POST", `/v1/plans/${roomId}/tasks`, {
+      token: apiKey,
+      body: { id: "c", label: "C", category: "general", start: "2026-12-02", end: "2026-12-03", dependsOn: "a" }
+    });
+    expect(added.status).toBe(201);
+    expect(added.json.adjustedByDependencies).toBe(false);
+    expect(added.json.task.start).toBe("2026-12-02");
+
+    const moved = await call("POST", "/v1/mcp", {
+      token: apiKey,
+      body: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "jantt_cloud_update_task", arguments: { roomId, taskId: "a", patch: { end: "2026-12-08" } } }
+      }
+    });
+    expect(JSON.parse(moved.json.result.content[0].text).movedTaskIds).toEqual([]);
+
+    // An explicit resolveCascade: true still cascades.
+    const forced = await call("PATCH", `/v1/plans/${roomId}/tasks/a`, {
+      token: apiKey,
+      body: { end: "2026-12-09", resolveCascade: true }
+    });
+    expect(forced.status).toBe(200);
+    expect(forced.json.movedTaskIds.sort()).toEqual(["b", "c"]);
+  });
 });

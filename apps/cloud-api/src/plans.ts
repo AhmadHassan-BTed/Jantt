@@ -177,6 +177,14 @@ function gapDaysOf(plan: JanttData): number {
   return typeof gap === "number" && Number.isFinite(gap) ? gap : DEFAULT_GAP_DAYS;
 }
 
+/**
+ * Whether a task save resolves the dependency cascade: the caller's explicit choice, else the
+ * plan's own setting (Strict mode, `meta.autoCascade: false`, never cascades), as in the web app.
+ */
+function cascadeEnabled(plan: JanttData, requested: boolean | undefined): boolean {
+  return typeof requested === "boolean" ? requested : plan.meta?.autoCascade !== false;
+}
+
 function resolveScheduleOptionsOf(plan: JanttData) {
   return {
     defaultGapDays: gapDaysOf(plan),
@@ -1124,10 +1132,9 @@ export async function addPlanTask(
         cycleSuggestion: "Remove the dependsOn link that cycles back to this task."
       });
 
-      const resolvedActive =
-        options.resolveCascade === false
-          ? candidateActive
-          : keepUnmovedTasks(candidateActive, resolveSchedule(candidateActive, resolveScheduleOptionsOf(remote)));
+      const resolvedActive = cascadeEnabled(remote, options.resolveCascade)
+        ? keepUnmovedTasks(candidateActive, resolveSchedule(candidateActive, resolveScheduleOptionsOf(remote)))
+        : candidateActive;
       const placed = resolvedActive.find((t) => t.id === newTask.id) ?? newTask;
 
       return {
@@ -1240,7 +1247,7 @@ export async function updatePlanTask(
         cycleSuggestion: "Remove the cyclic dependsOn reference."
       });
 
-      const shouldResolve = options.resolveCascade !== false && scheduleChanged;
+      const shouldResolve = scheduleChanged && cascadeEnabled(remote, options.resolveCascade);
       const resolvedActive = shouldResolve
         ? keepUnmovedTasks(candidateActive, resolveSchedule(candidateActive, resolveScheduleOptionsOf(remote)))
         : candidateActive;

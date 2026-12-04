@@ -166,7 +166,7 @@ interface JanttData {
 | Object form | \`{ "id": "t1", "type": "SS", "lag": 2 }\` | Explicit relation & numeric lag (negative = lead, within ±3650 days) |
 | Multiple links | \`["t1", { "id": "t2", "type": "FF", "lag": -1 }]\` | All constraints must be satisfied |
 
-- When \`resolveCascade\` is \`true\` (default on \`POST /tasks\` and \`PATCH /tasks/:id\`), downstream unlocked tasks automatically cascade forward—honoring \`meta.useWorkingDays\` and \`meta.calendar\` when configured.
+- When \`resolveCascade\` is \`true\` on \`POST /tasks\` and \`PATCH /tasks/:id\`, downstream unlocked tasks automatically cascade forward, honoring \`meta.useWorkingDays\` and \`meta.calendar\` when configured. Without \`resolveCascade\`, the plan's \`meta.autoCascade\` decides: on unless it is \`false\` (Strict mode), as in the web app.
 
 ---
 
