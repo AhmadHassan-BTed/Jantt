@@ -1,8 +1,23 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAuthCaches } from "../src/auth";
 import { createCloudApiHandler } from "../src/index";
 import type { RtdbClient, RtdbEtagResult, RtdbPutResult } from "../src/rtdb";
 import { HttpError, type Env, type ExecutionContextLike } from "../src/types";
+
+const hashFault = vi.hoisted(() => ({ throwNext: false }));
+vi.mock("@jantt/core", async (importOriginal) => {
+  const core = await importOriginal<typeof import("@jantt/core")>();
+  return {
+    ...core,
+    calculatePlanHash: (...args: Parameters<typeof core.calculatePlanHash>) => {
+      if (hashFault.throwNext) {
+        hashFault.throwNext = false;
+        throw new Error("killed while hashing");
+      }
+      return core.calculatePlanHash(...args);
+    }
+  };
+});
 
 type JsonRecord = Record<string, unknown>;
 
@@ -408,6 +423,19 @@ describe("Jantt Cloud API Worker", () => {
     expect(patchTaskRes.status).toBe(200);
     expect(patchTaskRes.json.movedTaskIds).toContain("t2");
     expect(patchTaskRes.json.task.progress).toBe(0.5);
+
+    // A request that dies while hashing must save nothing: no new data under the old revision
+    const dataBefore = rtdb.rawGet(`rooms/${roomId}/data`);
+    const metaBefore = rtdb.rawGet(`rooms/${roomId}/meta`);
+    hashFault.throwNext = true;
+    const killedRes = await call("PATCH", `/v1/plans/${roomId}/tasks/t1`, {
+      token: adminKey,
+      body: { label: "Never saved" }
+    });
+    expect(killedRes.status).toBe(500);
+    expect(hashFault.throwNext).toBe(false);
+    expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+    expect(rtdb.rawGet(`rooms/${roomId}/meta`)).toEqual(metaBefore);
 
     // 4. Inspect, audit, and export CSV
     const inspectRes = await call("GET", `/v1/plans/${roomId}/inspect`, { token: adminKey });
