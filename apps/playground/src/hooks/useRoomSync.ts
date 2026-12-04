@@ -30,7 +30,7 @@ import {
 import { rtdb, isPermissionDeniedError } from "../firebase/firebaseConfig";
 import type { UserProfile, RoomPresence, FullRoomPayload } from "../firebase/types";
 import { createRoom, joinRoomViaInvite, getRoom, saveRoomDataAtomic, listenToRoom } from "../firebase/roomService";
-import { findUntombstonedDrops, isStaleCopyError } from "../firebase/stale-copy-guard";
+import { isOlderCopy, isStaleCopyError } from "../firebase/stale-copy-guard";
 import { trackRoomPresence, listenToRoomPresence } from "../firebase/presenceService";
 import { ENABLE_GITHUB_VERIFICATION_GATE } from "../firebase/githubVerificationService";
 import { computePlanDiff, onlyTaskChanges } from "../services/ai/plan-differ";
@@ -712,12 +712,20 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const committed = result.data;
       const committedHash = calculatePlanHash(committed);
       if (!isActiveCtx(ctx)) {
-        // Saved after switching away. Edits newer than this save stay in the cached copy: the
-        // stored hash then differs from it, so they are pushed or merged when the room reopens.
-        const cached = customProjectsRef.current.find((p) => p.source === "room" && p.roomId === ctx.roomId)?.data;
+        // Saved after switching away.
+        const cachedProject = customProjectsRef.current.find((p) => p.source === "room" && p.roomId === ctx.roomId);
+        const cached = cachedProject?.data;
         const cachedHash = cached ? calculatePlanHash(cached) : null;
-        const keep = cached && cachedHash !== sentHash && cachedHash !== committedHash ? cached : committed;
-        acknowledge(ctx, committed, committedHash, result.revision, keep);
+        if (!cached || cachedHash === sentHash || cachedHash === committedHash) {
+          acknowledge(ctx, committed, committedHash, result.revision, committed);
+        } else if (cachedProject?.etag === ctx.baseHash) {
+          // The cached copy has edits made after this save was sent, on top of the state it
+          // started from. It was not made from the commit (which may hold others' merged changes),
+          // so it keeps the room state stored with it, plus that state as its merge base: reopening
+          // the room merges it 3-way instead of uploading it as an edit of the commit.
+          persistBase(ctx);
+        }
+        // Otherwise it is another tab's copy, stored with that tab's room state: left as it is.
         return;
       }
 
@@ -913,8 +921,16 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const base = ctx.base;
       if (base === null) {
         if (ctx.baseHash !== null && incomingHash === ctx.baseHash) {
+          if (isOlderCopy(local, incoming)) {
+            // The copy names the room's current state but does not hold it: it lacks tasks it
+            // never deleted, or has older values than the room without having edited them (a copy
+            // stored with another tab's room state, or by an older version of the app). Uploading
+            // it would undo work in the room. Ask the person.
+            holdStaleCopy(ctx, incoming, revision, "older-copy");
+            return;
+          }
           // Edits from an earlier session on top of the very room state they were made from
-          // (hash-checked). The save itself still refuses a copy that drops room tasks.
+          // (hash-checked, and stamped later than the values they replace).
           acknowledge(ctx, incoming, incomingHash, revision, local);
           schedulePush(ctx, local);
           report("syncing", "Uploading changes made while you were away…");
@@ -929,9 +945,10 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         return;
       }
 
-      // Both sides changed: 3-way merge, unless this copy lacks room tasks it never deleted
-      // (an older copy): the merge would turn those into deletions for everyone.
-      if (findUntombstonedDrops(local, incoming, base).length > 0) {
+      // Both sides changed: 3-way merge, unless this copy is older than its base (it lacks room
+      // tasks it never deleted, or holds older values it never edited): the merge would take
+      // those for deletions and edits, for everyone.
+      if (isOlderCopy(local, incoming, base)) {
         holdStaleCopy(ctx, incoming, revision, "older-copy");
         return;
       }
@@ -1456,15 +1473,16 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         return finish("cloud-newer");
       }
 
-      const dropsTasks = findUntombstonedDrops(local, cloud, ctx.base).length > 0;
-      if (held || ctx.base === null || dropsTasks || cloudHash !== ctx.baseHash) {
-        const reason: StaleCopyReason = held
-          ? holdRef.current!.reason
-          : ctx.base === null
-          ? "unknown-base"
-          : dropsTasks
-          ? "older-copy"
-          : "both-changed";
+      const reason: StaleCopyReason | null = held
+        ? holdRef.current!.reason
+        : ctx.base === null
+        ? "unknown-base"
+        : isOlderCopy(local, cloud, ctx.base)
+        ? "older-copy"
+        : cloudHash !== ctx.baseHash
+        ? "both-changed"
+        : null;
+      if (reason) {
         holdStaleCopy(ctx, cloud, cloudRevision, reason);
         return finish("local-changes");
       }

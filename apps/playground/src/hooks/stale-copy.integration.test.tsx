@@ -27,6 +27,7 @@ vi.mock("../firebase/githubVerificationService", () => ({ ENABLE_GITHUB_VERIFICA
 import { useEditorState } from "./useEditorState";
 import { useRoomSync } from "./useRoomSync";
 import { useDynamicSync } from "./useDynamicSync";
+import { prepareVersionRestore } from "../utils";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -56,6 +57,8 @@ const planOf = (...tasks: Array<Record<string, unknown>>): JanttData =>
 /** The room today, and the copy of 1 Dec that a frozen tab still holds. */
 const CURRENT = planOf(task("t1", { label: "Current label" }), task("t2"), task("t3"));
 const OLD_COPY = planOf(task("t1", { label: "Old label" }), task("t2"));
+/** An older copy that still has every task: only values are older. */
+const OLD_ALL = planOf(task("t1", { label: "Old label" }), task("t2"), task("t3"));
 
 function seedRoom(data: JanttData) {
   fake.seed(".info/connected", true);
@@ -66,7 +69,7 @@ function seedRoom(data: JanttData) {
   });
 }
 
-function roomProject(data: JanttData): SavedProject {
+function roomProject(data: JanttData, ackedData: JanttData = data): SavedProject {
   return {
     id: PROJECT_ID,
     name: "Board",
@@ -76,7 +79,7 @@ function roomProject(data: JanttData): SavedProject {
     roomId: ROOM_ID,
     role: "collaborator",
     revision: 7,
-    etag: calculatePlanHash(data)
+    etag: calculatePlanHash(ackedData)
   };
 }
 
@@ -127,9 +130,9 @@ async function wait(ms: number) {
   });
 }
 
-async function openTab() {
+async function openTab(initial: SavedProject = roomProject(CURRENT)) {
   root = createRoot(document.createElement("div"));
-  await act(async () => root!.render(<Harness initial={roomProject(CURRENT)} />));
+  await act(async () => root!.render(<Harness initial={initial} />));
   await wait(10);
 }
 
@@ -192,6 +195,90 @@ describe("stale copies of a cloud room", () => {
     expect(tab.editor.parsedData?.tasks.map((t) => t.label)).toEqual(["Current label", "Task t2", "Task t3"]);
     expect(roomLabels()).toEqual({ t1: "Current label", t2: "Task t2", t3: "Task t3" });
     expect(tab.sync.syncStatus).toBe("in-sync");
+  });
+
+  describe("older values, every task kept", () => {
+    const untouched = { t1: "Current label", t2: "Task t2", t3: "Task t3" };
+
+    it("refuses an older copy with every task that reaches an up-to-date editor (as Reset did)", async () => {
+      await openTab();
+      await act(async () => tab.editor.setParsedData(OLD_ALL));
+      await wait(1400);
+
+      expect(roomLabels()).toEqual(untouched);
+      expect(fake.getAt(`rooms/${ROOM_ID}/meta/revision`)).toBe(7);
+      const prompt = tab.sync.staleCopyPrompt;
+      expect(prompt?.reason).toBe("older-copy");
+      expect(prompt?.diff.tasksModified.map((m) => [m.label, m.changedFields])).toEqual([["Old label", ["label"]]]);
+      expect(prompt?.diff.tasksRemoved).toEqual([]);
+    });
+
+    it("asks about a stored copy paired with the room's newer state, and uploads nothing", async () => {
+      // What the earlier build's autosave could store: another tab's older plan with this tab's etag.
+      await openTab(roomProject(OLD_ALL, CURRENT));
+      await wait(1400);
+
+      expect(roomLabels()).toEqual(untouched);
+      expect(fake.state.transactions).toHaveLength(0);
+      expect(tab.sync.staleCopyPrompt?.reason).toBe("older-copy");
+      expect(tab.editor.parsedData?.tasks[0].label).toBe("Old label");
+
+      await act(async () => tab.sync.resolveStaleCopy("cloud"));
+      await wait(1400);
+      expect(tab.editor.parsedData?.tasks.map((t) => t.label)).toEqual(["Current label", "Task t2", "Task t3"]);
+      expect(roomLabels()).toEqual(untouched);
+    });
+
+    it("refuses bringing back a task deleted through the API", async () => {
+      await openTab();
+      // The Worker soft-deletes t3 (value and updatedAt only, no field stamps); the tab adopts it.
+      const afterApi = planOf(
+        task("t1", { label: "Current label" }),
+        task("t2"),
+        task("t3", { _deleted: true, updatedAt: "2026-12-02T19:40:00.000Z", updatedBy: "@api" })
+      );
+      await act(async () => {
+        await fake.sdk.set({ path: `rooms/${ROOM_ID}/data` }, afterApi);
+      });
+      await wait(50);
+      expect(tab.editor.parsedData?.tasks[2]._deleted).toBe(true);
+
+      await act(async () => tab.editor.setParsedData(CURRENT));
+      await wait(1400);
+
+      expect(fake.getAt(`rooms/${ROOM_ID}/data/tasks/2/_deleted`)).toBe(true);
+      expect(tab.sync.staleCopyPrompt?.reason).toBe("older-copy");
+    });
+
+    it("saves a Version History restore, which reverts values as stamped edits", async () => {
+      await openTab();
+      const current = tab.editor.parsedData!;
+      await act(async () => {
+        tab.editor.handleChartCommit(prepareVersionRestore(current, OLD_ALL, `${new Date().toISOString()}#peer`));
+      });
+      await wait(1400);
+
+      expect(tab.sync.staleCopyPrompt).toBeNull();
+      expect(roomLabels()).toEqual({ t1: "Old label", t2: "Task t2", t3: "Task t3" });
+      expect(fake.getAt(`rooms/${ROOM_ID}/meta/revision`)).toBe(8);
+    });
+
+    it("saves an edit made on a device whose clock is behind the one that last changed the field", async () => {
+      const ahead = `${new Date(Date.now() + 30 * 60 * 1000).toISOString()}#peer-fast-clock`;
+      seedRoom(planOf(task("t1", { label: "Current label", fieldTimestamps: { label: ahead } }), task("t2"), task("t3")));
+      await openTab(roomProject(fake.getAt(`rooms/${ROOM_ID}/data`) as JanttData));
+      const current = tab.editor.parsedData!;
+      await act(async () => {
+        tab.editor.handleChartCommit({
+          ...current,
+          tasks: current.tasks.map((t) => (t.id === "t1" ? { ...t, label: "My edit" } : t))
+        });
+      });
+      await wait(1400);
+
+      expect(tab.sync.staleCopyPrompt).toBeNull();
+      expect(roomLabels().t1).toBe("My edit");
+    });
   });
 
   it("still saves a task deleted in the JSON editor", async () => {

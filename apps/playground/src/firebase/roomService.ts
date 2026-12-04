@@ -17,9 +17,9 @@ import {
 } from "@jantt/core";
 import { getTrustedAvatarUrl, isValidRoomId } from "../room-storage";
 import { auth, rtdb, isPermissionDeniedError } from "./firebaseConfig";
-import { StaleCopyError, findUntombstonedDrops } from "./stale-copy-guard";
+import { StaleCopyError, findOlderTaskValues, findUntombstonedDrops } from "./stale-copy-guard";
 
-export { StaleCopyError, isStaleCopyError, findUntombstonedDrops } from "./stale-copy-guard";
+export { StaleCopyError, isStaleCopyError, findOlderTaskValues, findUntombstonedDrops } from "./stale-copy-guard";
 export type { StaleCopyReason, StaleCopyDetails } from "./stale-copy-guard";
 import {
   validateRoomMetadata,
@@ -680,9 +680,11 @@ export interface SaveRoomDataOptions {
  * by the database rules; either refusal surfaces as "Permission denied".
  *
  * Stale-copy guard: a copy that lacks live tasks of the room without marking them deleted
- * (`meta.tombstones` or `_deleted`) is an older copy of the plan, not an edit. Writing it would
- * undo other people's work, so nothing is written and a `StaleCopyError` (with the room's current
- * plan) is thrown for the caller to ask the person. See `findUntombstonedDrops`.
+ * (`meta.tombstones` or `_deleted`), or that holds older values of tasks than the room state it
+ * was edited from (`baseData`, else the room) without stamping them as edits, is an older copy of
+ * the plan, not an edit. Writing it would undo other people's work (in the app or through the API),
+ * so nothing is written and a `StaleCopyError` (with the room's current plan) is thrown for the
+ * caller to ask the person. See `findUntombstonedDrops` and `findOlderTaskValues`.
  *
  * Equality uses the full plan, not the lossy display hash, so edits to any field are kept.
  */
@@ -704,8 +706,10 @@ export async function saveRoomDataAtomic(
 
   let nextData: JanttData = incoming;
   let unchanged = false;
-  /** Set when the guard refused the write: the room's plan and the tasks the copy would drop. */
-  let refused: { remote: JanttData; dropped: string[] } | null = null;
+  /** Set when the guard refused the write: the room's plan, and the tasks the copy would drop or revert. */
+  let refused: { remote: JanttData; dropped: string[]; older: string[] } | null = null;
+  /** Tasks the copy holds older values of than its base (the base does not change between retries). */
+  let olderThanBase: string[] | null = null;
 
   /** Transaction update: returns the encoded plan to write, or undefined when nothing changes. */
   const mergeIntoRemote = (raw: unknown) => {
@@ -729,8 +733,11 @@ export async function saveRoomDataAtomic(
     // Checked on the copy itself, not on a merge result: a 3-way merge turns the copy's missing
     // tasks into deletions (with tombstones), which would hide an older copy from the check.
     const dropped = findUntombstonedDrops(incoming, remote, base);
-    if (dropped.length > 0) {
-      refused = { remote, dropped };
+    // The copy's own changes are what differs from its base (the room itself without one). They
+    // must be edits made on top of it: a value with an older stamp, or none, is an earlier value.
+    const older = base ? (olderThanBase ??= findOlderTaskValues(incoming, base)) : findOlderTaskValues(incoming, remote);
+    if (dropped.length > 0 || older.length > 0) {
+      refused = { remote, dropped, older };
       nextData = remote;
       return undefined; // aborts the transaction: nothing is written
     }
@@ -760,13 +767,14 @@ export async function saveRoomDataAtomic(
       return runTransaction(ref(rtdb, `rooms/${roomId}/data`), mergeIntoRemote, { applyLocally: false });
     })
     .then(async (result) => {
-      const refusal = refused as { remote: JanttData; dropped: string[] } | null;
+      const refusal = refused as { remote: JanttData; dropped: string[]; older: string[] } | null;
       if (refusal) {
         throw new StaleCopyError({
-          reason: "drops-tasks",
+          reason: refusal.dropped.length > 0 ? "drops-tasks" : "older-values",
           cloud: refusal.remote,
           cloudRevision: await readRevisionSafely(roomId),
-          droppedTaskIds: refusal.dropped
+          droppedTaskIds: refusal.dropped,
+          olderTaskIds: refusal.older
         });
       }
       if (unchanged) {

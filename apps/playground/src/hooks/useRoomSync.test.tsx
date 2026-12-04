@@ -48,7 +48,9 @@ vi.mock("firebase/database", () => ({
 }));
 
 import { useRoomSync } from "./useRoomSync";
+import { stampLocalChanges } from "./useEditorState";
 import { StaleCopyError } from "../firebase/stale-copy-guard";
+import { loadRoomBase } from "../room-storage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -68,6 +70,11 @@ function plan(tasks: Array<Record<string, unknown>>): JanttData {
     meta: { title: "Plan" },
     tasks: tasks.map((t, i) => ({ id: `t${i + 1}`, label: `Task ${i + 1}`, start: "2026-01-05", end: "2026-01-09", ...t }))
   } as JanttData;
+}
+
+/** `next` as an edit of `prev` made in the app: every editor commit stamps what it changed. */
+function edited(prev: JanttData, next: JanttData): JanttData {
+  return stampLocalChanges(prev, next, { peerId: "peer-alice", nowIso: new Date().toISOString(), syncStatusProgress: false });
 }
 
 function roomPayload(data: JanttData, role: "editor" | "viewer" | null = "editor", revision = 2): FullRoomPayload {
@@ -112,6 +119,8 @@ interface HarnessState {
   parsed: JanttData | null;
   setActiveId: (id: string) => void;
   setParsed: (data: JanttData | null) => void;
+  /** Changes the plan list as another writer would (the autosave, another tab). */
+  setProjects: React.Dispatch<React.SetStateAction<SavedProject[]>>;
 }
 
 let latest: HarnessState;
@@ -142,7 +151,7 @@ function Harness({ projects: initialProjects, activeId: initialActiveId, user }:
     captureSnapshot: (_id, _data, reason) => snapshots.push(reason),
     userProfile: user
   });
-  latest = { sync, projects, activeId, parsed, setActiveId, setParsed };
+  latest = { sync, projects, activeId, parsed, setActiveId, setParsed, setProjects };
   return null;
 }
 
@@ -300,7 +309,7 @@ describe("useRoomSync", () => {
     await mount([roomProject(data)], PROJECT_ID, alice);
     await emitRoom(roomPayload(data));
 
-    await act(async () => latest.setParsed(plan([{ label: "Mine" }])));
+    await act(async () => latest.setParsed(edited(data, plan([{ label: "Mine" }]))));
     await emitRoom(roomPayload(plan([{}, { label: "Theirs" }]), "editor", 4));
 
     const labels = latest.parsed?.tasks.map((t) => t.label);
@@ -310,7 +319,7 @@ describe("useRoomSync", () => {
 
   it("after a reload, pushes edits that never reached the room instead of adopting the room copy", async () => {
     const synced = plan([{}]);
-    const unsynced = plan([{ label: "Edited offline" }]);
+    const unsynced = edited(synced, plan([{ label: "Edited offline" }]));
     await mount([roomProject(unsynced, synced)], PROJECT_ID, alice);
     await emitRoom(roomPayload(synced));
 
@@ -390,11 +399,13 @@ describe("useRoomSync Sync button and stale-copy prompt", () => {
   }
 
   /** Mounts an editor on `data`, synced with the room, whose next local edit fails to upload. */
+  const stamped = edited;
+
   async function editorWithUnsentEdit(data: JanttData, edited: JanttData) {
     await mount([roomProject(data)], PROJECT_ID, alice);
     await emitRoom(roomPayload(data));
     mocks.saveRoomDataAtomic.mockRejectedValueOnce(new Error("Network down."));
-    await act(async () => latest.setParsed(edited));
+    await act(async () => latest.setParsed(stamped(data, edited)));
     await settle(1300);
     expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
     expect(latest.sync.syncStatus).toBe("error");
@@ -492,7 +503,7 @@ describe("useRoomSync Sync button and stale-copy prompt", () => {
       expect(latest.sync.staleCopyPrompt).toBeNull();
       expect(latest.parsed?.tasks.map((t) => t.label)).toEqual(["Mine"]);
       expect(latest.sync.syncStatus).toBe("conflict");
-      await act(async () => latest.setParsed(plan([{ label: "Mine, edited again" }])));
+      await act(async () => latest.setParsed(stamped(latest.parsed!, plan([{ label: "Mine, edited again" }]))));
       await settle(5000);
       expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
 
@@ -588,6 +599,154 @@ describe("useRoomSync Sync button and stale-copy prompt", () => {
     expect(latest.sync.staleCopyPrompt).toBeNull();
     await settle(5000);
     expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+  });
+
+  describe("copies that hold older task values than the room", () => {
+    const current = plan([{ label: "Current label" }, {}, {}]);
+    const older = plan([{ label: "Old label" }, {}, {}]);
+
+    it("asks instead of uploading a stored copy that names the room's state but holds older values", async () => {
+      // As the earlier build could store it: another tab's older plan with this room state's etag.
+      await mount([roomProject(older, current)], PROJECT_ID, alice);
+      await emitRoom(roomPayload(current));
+      await settle(5000);
+
+      expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+      const prompt = latest.sync.staleCopyPrompt;
+      expect(prompt?.reason).toBe("older-copy");
+      expect(prompt?.diff.tasksModified.map((m) => [m.label, m.changedFields])).toEqual([["Old label", ["label"]]]);
+      expect(prompt?.diff.tasksAdded).toEqual([]);
+      expect(prompt?.diff.tasksRemoved).toEqual([]);
+      expect(latest.parsed?.tasks[0].label).toBe("Old label");
+
+      await act(async () => latest.sync.resolveStaleCopy("cloud"));
+      await settle(5000);
+      expect(latest.parsed?.tasks[0].label).toBe("Current label");
+      expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+    });
+
+    it("asks about a stored copy that still has a task the API deleted since", async () => {
+      const deleted = plan([{}, { _deleted: true, updatedAt: "2026-01-06T10:00:00.000Z", updatedBy: "@api" }]);
+      await mount([roomProject(plan([{}, {}]), deleted)], PROJECT_ID, alice);
+      await emitRoom(roomPayload(deleted));
+      await settle(5000);
+
+      expect(latest.sync.staleCopyPrompt?.reason).toBe("older-copy");
+      expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+    });
+
+    it("Sync asks instead of uploading when this copy holds older values than the state it started from", async () => {
+      await mount([roomProject(current)], PROJECT_ID, alice);
+      await emitRoom(roomPayload(current));
+      mocks.saveRoomDataAtomic.mockRejectedValueOnce(new Error("Network down."));
+      await act(async () => latest.setParsed(older)); // not an edit: no field stamps
+      await settle(1300);
+      mocks.getRoom.mockResolvedValue(roomPayload(current));
+
+      expect(await sync()).toBe("local-changes");
+      expect(latest.sync.cloudCheck.message).toBe("You have changes not in the cloud");
+      expect(latest.sync.staleCopyPrompt?.reason).toBe("older-copy");
+      expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not merge older values into a teammate's change", async () => {
+      await mount([roomProject(current)], PROJECT_ID, alice);
+      await emitRoom(roomPayload(current));
+      await act(async () => latest.setParsed(older));
+      await emitRoom(roomPayload(plan([{ label: "Current label" }, {}, {}, { label: "New" }]), "editor", 4));
+      await settle(5000);
+
+      expect(latest.sync.staleCopyPrompt?.reason).toBe("older-copy");
+      expect(latest.parsed?.tasks.map((t) => t.label)).toEqual(["Old label", "Task 2", "Task 3"]);
+      expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+    });
+
+    it("Reset in a room loads the cloud copy and uploads nothing", async () => {
+      await mount([roomProject(current)], PROJECT_ID, alice);
+      await emitRoom(roomPayload(current));
+      mocks.saveRoomDataAtomic.mockRejectedValueOnce(new Error("Network down."));
+      await act(async () => latest.setParsed(edited(current, plan([{ label: "Unsent" }, {}, {}]))));
+      await settle(1300);
+      mocks.getRoom.mockResolvedValue(roomPayload(current, "editor", 2));
+
+      let ok = false;
+      await act(async () => {
+        ok = await latest.sync.resetActiveRoomToServer();
+      });
+      await settle(5000);
+
+      expect(ok).toBe(true);
+      expect(latest.parsed?.tasks[0].label).toBe("Current label");
+      expect(latest.sync.syncStatus).toBe("in-sync");
+      expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a save that settles after the room was left", () => {
+    const data = plan([{}]);
+    const theirs = { id: "t9", label: "Theirs", start: "2026-01-05", end: "2026-01-09" };
+
+    /** Sends a first edit, holds its save, then leaves the room with `afterLeaving` as the cached copy. */
+    async function leaveWhileSaving(afterLeaving: (first: JanttData) => Partial<SavedProject>) {
+      await mount([roomProject(data)], PROJECT_ID, alice);
+      await emitRoom(roomPayload(data));
+      let release: () => void = () => {};
+      mocks.saveRoomDataAtomic.mockImplementationOnce(
+        (_roomId: string, sent: JanttData) =>
+          new Promise((resolve) => {
+            // The room merged a teammate's task into this save.
+            release = () => resolve({ success: true, revision: 3, data: { ...sent, tasks: [...sent.tasks, theirs] } });
+          })
+      );
+      const first = edited(data, plan([{ label: "First" }]));
+      await act(async () => latest.setParsed(first));
+      await settle(1300);
+      expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+      mocks.saveRoomDataAtomic.mockImplementation(() => new Promise(() => {})); // later saves never settle
+      await act(async () => {
+        latest.setProjects((list) => list.map((p) => (p.id === PROJECT_ID ? { ...p, ...afterLeaving(first) } : p)));
+        latest.setActiveId("default");
+      });
+      await act(async () => release());
+      await settle();
+      return latest.projects.find((p) => p.id === PROJECT_ID)!;
+    }
+
+    it("keeps later edits paired with the state they started from, and merges them when the room reopens", async () => {
+      let second: JanttData = data;
+      const stored = await leaveWhileSaving((first) => {
+        second = edited(first, plan([{ label: "Second" }]));
+        return { data: second };
+      });
+
+      // Not paired with the commit (which also holds the teammate's task).
+      expect(stored.data.tasks.map((t) => t.label)).toEqual(["Second"]);
+      expect(stored.etag).toBe(calculatePlanHash(data));
+      expect(loadRoomBase(PROJECT_ID)?.hash).toBe(calculatePlanHash(data));
+
+      // Reopened: merged 3-way with the room, never uploaded as an edit of the commit.
+      await act(async () => root?.unmount());
+      mocks.saveRoomDataAtomic.mockReset();
+      mocks.saveRoomDataAtomic.mockImplementation(async (_roomId: string, sent: JanttData) => ({ success: true, revision: 4, data: sent }));
+      await mount([stored], PROJECT_ID, alice);
+      const committed = { ...plan([{ label: "First" }]), tasks: [...plan([{ label: "First" }]).tasks, theirs] } as JanttData;
+      await emitRoom(roomPayload(committed, "editor", 3));
+      await settle(1300);
+
+      expect(latest.sync.staleCopyPrompt).toBeNull();
+      expect(latest.parsed?.tasks.map((t) => t.label)).toEqual(["Second", "Theirs"]);
+      expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
+      expect(mocks.saveRoomDataAtomic.mock.calls[0][1].tasks.map((t: { label: string }) => t.label)).toEqual(["Second", "Theirs"]);
+    });
+
+    it("leaves another tab's cached copy paired with that tab's room state", async () => {
+      const otherTab = plan([{ label: "Another tab" }]);
+      const stored = await leaveWhileSaving(() => ({ data: otherTab, etag: "etag-of-another-tab" }));
+
+      expect(stored.data).toEqual(otherTab);
+      expect(stored.etag).toBe("etag-of-another-tab");
+      expect(loadRoomBase(PROJECT_ID)).toBeNull();
+    });
   });
 
   it("reports this tab's own acknowledged room state for plan saves", async () => {

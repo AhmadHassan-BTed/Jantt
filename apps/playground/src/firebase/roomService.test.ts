@@ -64,6 +64,11 @@ function seedRoom(data: JanttData = plan()) {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** `next` as an edit of `prev` made in the app: every editor commit stamps what it changed. */
+function edit(prev: JanttData, next: JanttData, nowIso = "2026-01-02T00:00:00.000Z"): JanttData {
+  return stampLocalChanges(prev, next, { peerId: "peer-bob", nowIso, syncStatusProgress: false });
+}
+
 beforeEach(() => {
   fake.reset();
   (auth as { currentUser: { uid: string } | null }).currentUser = { uid: "alice" };
@@ -199,7 +204,7 @@ describe("saveRoomDataAtomic", () => {
 
   it("keeps edits to fields the display hash ignores", async () => {
     seedRoom();
-    const edited = plan({ milestone: true, priority: "high" });
+    const edited = edit(plan(), plan({ milestone: true, priority: "high" }));
     const result = await saveRoomDataAtomic(ROOM, edited, bob, plan());
     expect(result.data.tasks[0]).toMatchObject({ milestone: true, priority: "high" });
     expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/milestone`)).toBe(true);
@@ -207,7 +212,7 @@ describe("saveRoomDataAtomic", () => {
 
   it("transacts on the data node only and stamps the meta leaves", async () => {
     seedRoom();
-    const result = await saveRoomDataAtomic(ROOM, plan({ label: "Build" }), bob, plan());
+    const result = await saveRoomDataAtomic(ROOM, edit(plan(), plan({ label: "Build" })), bob, plan());
     expect(fake.state.transactions).toEqual([`rooms/${ROOM}/data`]);
     const metaWrite = fake.state.updates.find((u) => u.path === `rooms/${ROOM}/meta`);
     expect(Object.keys(metaWrite?.values || {}).sort()).toEqual(["contentHash", "noteCount", "revision", "taskCount", "updatedAt"]);
@@ -225,7 +230,7 @@ describe("saveRoomDataAtomic", () => {
   it("merges against concurrent remote edits instead of overwriting them", async () => {
     const base = { meta: { title: "Roadmap" }, tasks: [plan().tasks[0], { id: "t2", label: "Ship", category: "dev", start: "2026-02-01", end: "2026-02-02" }] } as unknown as JanttData;
     seedRoom({ ...base, tasks: [base.tasks[0], { ...base.tasks[1], label: "Ship it" }] } as JanttData);
-    const local = { ...base, tasks: [{ ...base.tasks[0], label: "Design v2" }, base.tasks[1]] } as JanttData;
+    const local = edit(base, { ...base, tasks: [{ ...base.tasks[0], label: "Design v2" }, base.tasks[1]] } as JanttData);
     const result = await saveRoomDataAtomic(ROOM, local, bob, base);
     const labels = Object.fromEntries(result.data.tasks.map((t) => [t.id, t.label]));
     expect(labels).toEqual({ t1: "Design v2", t2: "Ship it" });
@@ -241,7 +246,7 @@ describe("saveRoomDataAtomic", () => {
   it("maps a rules rejection to a readable error", async () => {
     seedRoom();
     fake.state.denyWrites = [/\/data$/];
-    await expect(saveRoomDataAtomic(ROOM, plan({ label: "x" }), bob)).rejects.toThrow(
+    await expect(saveRoomDataAtomic(ROOM, edit(plan(), plan({ label: "x" })), bob)).rejects.toThrow(
       "Permission denied: You do not have edit access to this room."
     );
   });
@@ -320,7 +325,7 @@ describe("saveRoomDataAtomic stale-copy guard", () => {
   it("does not count tasks added to the room after the copy's base", async () => {
     const base = planOf(task("t1"));
     seedRoom(planOf(task("t1"), task("t2", { label: "Added by teammate" })));
-    const local = planOf(task("t1", { label: "My edit" }));
+    const local = edit(base, planOf(task("t1", { label: "My edit" })));
     const result = await saveRoomDataAtomic(ROOM, local, bob, base);
     expect(Object.fromEntries(result.data.tasks.map((t) => [t.id, t.label]))).toEqual({
       t1: "My edit",
@@ -331,13 +336,13 @@ describe("saveRoomDataAtomic stale-copy guard", () => {
   it("keeps soft-deleted copies as deletions, not drops", async () => {
     const room = planOf(task("t1"), task("t2"));
     seedRoom(room);
-    const local = planOf(task("t1"), task("t2", { _deleted: true, deletedAt: NOW }));
+    const local = edit(room, planOf(task("t1"), task("t2", { _deleted: true, deletedAt: NOW })));
     await expect(saveRoomDataAtomic(ROOM, local, bob, room)).resolves.toMatchObject({ success: true });
   });
 
   it("refuses a blind write of a copy made from an older room revision", async () => {
     seedRoom(planOf(task("t1")));
-    const copy = planOf(task("t1", { label: "Edited on an old copy" }));
+    const copy = edit(planOf(task("t1")), planOf(task("t1", { label: "Edited on an old copy" })));
     const err = await refusal(saveRoomDataAtomic(ROOM, copy, bob, undefined, { baseRevision: 2 }));
     expect(err.reason).toBe("older-revision");
     expect(err.cloud?.tasks[0].label).toBe("Task t1");
@@ -345,6 +350,94 @@ describe("saveRoomDataAtomic stale-copy guard", () => {
 
     await expect(saveRoomDataAtomic(ROOM, copy, bob, undefined, { baseRevision: 3 })).resolves.toMatchObject({ success: true });
     expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/label`)).toBe("Edited on an old copy");
+  });
+
+  describe("older task values", () => {
+    const EARLY = "2026-01-01T10:00:00.000Z#peer-alice";
+    const LATE = "2026-01-01T12:00:00.000Z#peer-alice";
+
+    it("refuses an older copy that still has every task, and writes nothing (reverted values only)", async () => {
+      // The room's t1 label was changed after the copy was taken; the copy keeps every task.
+      const room = planOf(task("t1", { label: "Current label" }), task("t2"), task("t3"));
+      seedRoom(room);
+      const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data`));
+      const olderCopy = planOf(task("t1", { label: "Old label" }), task("t2"), task("t3"));
+
+      // Up-to-date base (an older copy put into the editor), and a blind write: both refused.
+      for (const base of [room, undefined]) {
+        const err = await refusal(saveRoomDataAtomic(ROOM, olderCopy, bob, base));
+        expect(err.reason).toBe("older-values");
+        expect(err.olderTaskIds).toEqual(["t1"]);
+        expect(err.droppedTaskIds).toEqual([]);
+        expect(err.message).toBe(
+          "Not saved: this copy has older versions of 1 task than the cloud room and would undo changes for everyone."
+        );
+        expect(err.cloud?.tasks[0].label).toBe("Current label");
+      }
+      expect(JSON.stringify(fake.getAt(`rooms/${ROOM}/data`))).toBe(before);
+      expect(fake.state.updates).toHaveLength(0);
+    });
+
+    it("refuses values stamped before the room's, as a stale copy carries them", async () => {
+      const room = planOf(task("t1", { label: "Current label", fieldTimestamps: { label: LATE } }));
+      seedRoom(room);
+      const olderCopy = planOf(task("t1", { label: "Old label", fieldTimestamps: { label: EARLY } }));
+      const err = await refusal(saveRoomDataAtomic(ROOM, olderCopy, bob, room));
+      expect(err.olderTaskIds).toEqual(["t1"]);
+      expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/label`)).toBe("Current label");
+    });
+
+    it("refuses undoing a change made through the API, which keeps the field stamps", async () => {
+      // The Worker updates the value and updatedAt only: the room's label stamp is still the
+      // one the older copy has.
+      const copyBefore = planOf(task("t1", { label: "Before the API", fieldTimestamps: { label: EARLY } }));
+      const room = planOf(
+        task("t1", { label: "Set through the API", fieldTimestamps: { label: EARLY }, updatedAt: "2026-01-01T13:00:00.000Z" })
+      );
+      seedRoom(room);
+      const err = await refusal(saveRoomDataAtomic(ROOM, copyBefore, bob, room));
+      expect(err.reason).toBe("older-values");
+      expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/label`)).toBe("Set through the API");
+    });
+
+    it("refuses bringing back a task the API soft-deleted (the drop check skips deleted tasks)", async () => {
+      const room = planOf(task("t1"), task("t2", { _deleted: true, updatedAt: "2026-01-01T13:00:00.000Z", updatedBy: "@api" }));
+      seedRoom(room);
+      const olderCopy = planOf(task("t1"), task("t2"));
+      const err = await refusal(saveRoomDataAtomic(ROOM, olderCopy, bob, room));
+      expect(err.olderTaskIds).toEqual(["t2"]);
+      expect(fake.getAt(`rooms/${ROOM}/data/tasks/1/_deleted`)).toBe(true);
+    });
+
+    it("checks the copy against its base, also when the room moved on (the 3-way merge would keep the older values)", async () => {
+      const base = planOf(task("t1", { label: "Current label" }), task("t2"));
+      seedRoom(planOf(task("t1", { label: "Current label" }), task("t2", { label: "Teammate edit" })));
+      const olderCopy = planOf(task("t1", { label: "Old label" }), task("t2"));
+      const err = await refusal(saveRoomDataAtomic(ROOM, olderCopy, bob, base));
+      expect(err.olderTaskIds).toEqual(["t1"]);
+      expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/label`)).toBe("Current label");
+      expect(fake.getAt(`rooms/${ROOM}/data/tasks/1/label`)).toBe("Teammate edit");
+    });
+
+    it("saves the same change once it is an edit (stamped after the room's value)", async () => {
+      const room = planOf(task("t1", { label: "Current label", fieldTimestamps: { label: LATE } }));
+      seedRoom(room);
+      const reverted = edit(room, planOf(task("t1", { label: "Old label", fieldTimestamps: { label: EARLY } })));
+      expect(reverted.tasks[0].fieldTimestamps?.label).toBe("2026-01-02T00:00:00.000Z#peer-bob");
+      await expect(saveRoomDataAtomic(ROOM, reverted, bob, room)).resolves.toMatchObject({ success: true });
+      expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/label`)).toBe("Old label");
+    });
+
+    it("ignores differences between two deleted versions of a task", async () => {
+      const room = planOf(task("t1"), task("t2", { _deleted: true, notes: "Deleted later, with notes" }));
+      seedRoom(room);
+      const copy = edit(
+        planOf(task("t1"), task("t2", { _deleted: true })),
+        planOf(task("t1", { label: "My edit" }), task("t2", { _deleted: true }))
+      );
+      await expect(saveRoomDataAtomic(ROOM, copy, bob)).resolves.toMatchObject({ success: true });
+      expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/label`)).toBe("My edit");
+    });
   });
 });
 

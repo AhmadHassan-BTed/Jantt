@@ -10,7 +10,8 @@ import {
   syncTaskProgressAndStatus,
   reconcileTaskStatusAndProgress,
   calculatePlanHash,
-  compareCompositeTimestamps
+  compareCompositeTimestamps,
+  compositeTimestampToMillis
 } from "@jantt/core";
 import { commandBus } from "../services/bus";
 import { getPeerId } from "../utils";
@@ -52,6 +53,18 @@ function mergeFieldTimestamps(
   return merged;
 }
 
+/**
+ * The stamp of an edit that replaces a value stamped `prior`: `compositeTs`, or just after `prior`
+ * when that is not earlier (another device's clock ahead of this one). An edit then always stamps
+ * after the value it replaces, so it wins over that value and the room's stale-copy guard never
+ * takes it for an older copy (see `findOlderTaskValues`).
+ */
+function stampAfter(compositeTs: string, prior: string | undefined, peerId: string): string {
+  if (!prior || compareCompositeTimestamps(compositeTs, prior) > 0) return compositeTs;
+  const ms = compositeTimestampToMillis(prior);
+  return Number.isFinite(ms) ? `${new Date(ms + 1).toISOString()}#${peerId}` : compositeTs;
+}
+
 export interface StampOptions {
   peerId: string;
   nowIso: string;
@@ -82,7 +95,8 @@ function withDeletionTombstones(prev: JanttData | null, next: JanttData, deleted
 
 /**
  * Stamps every locally changed task field with a fresh composite timestamp so the edit wins
- * last-writer-wins merges with collaborators. Tasks without changes keep their identity.
+ * last-writer-wins merges with collaborators (always later than the stamp of the value it
+ * replaces, see `stampAfter`). Tasks without changes keep their identity.
  * Tasks removed since `prev` get a tombstone (see `withDeletionTombstones`).
  */
 export function stampLocalChanges(
@@ -132,7 +146,7 @@ export function stampLocalChanges(
       if (UNSTAMPED_TASK_KEYS.has(field)) continue;
       const value = current[field];
       if (before ? !sameValue(value, before[field]) : value !== undefined) {
-        fieldTimestamps[field] = compositeTs;
+        fieldTimestamps[field] = stampAfter(compositeTs, fieldTimestamps[field], peerId);
         changed = true;
       }
     }

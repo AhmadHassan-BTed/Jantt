@@ -453,6 +453,16 @@ export function App() {
   });
 
   roomAckStateRef.current = roomSync.getAcknowledgedState;
+
+  // The editor's Reset: a cloud room reloads its cloud copy (read now). The copy kept on this
+  // device may be another tab's or older than the room, and loading it would get it uploaded.
+  const { activeRoomId: resetRoomId, resetActiveRoomToServer } = roomSync;
+  const { handleResetActiveProject } = project;
+  const handleResetEditor = useCallback(() => {
+    if (resetRoomId) void resetActiveRoomToServer();
+    else handleResetActiveProject();
+  }, [resetRoomId, resetActiveRoomToServer, handleResetActiveProject]);
+
   const isPendingLoginEditor = roomSync.isPendingLoginEditor;
   const isViewer = roomSync.activeRoomRole === "viewer";
   // Invited editors who have not signed in yet cannot save either: every view treats them as
@@ -1579,7 +1589,7 @@ export function App() {
           parsedData={editor.parsedData}
           validationResult={editor.validationResult}
           formatJson={editor.formatJson}
-          handleResetActiveProject={project.handleResetActiveProject}
+          handleResetActiveProject={handleResetEditor}
           handleCopyJson={editor.handleCopyJson}
           copiedJson={editor.copiedJson}
           handleEditorChange={editor.handleEditorChange}

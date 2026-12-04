@@ -155,3 +155,23 @@ describe("stampLocalChanges deletions", () => {
     expect(stampLocalChanges(prev, explicit, opts).meta?.tombstones?.t3).toEqual({ deletedAt: "2026-12-03T00:00:00.000Z#y" });
   });
 });
+
+describe("stampLocalChanges field stamps", () => {
+  const task = (extra: Record<string, unknown> = {}) =>
+    ({ id: "t1", label: "Plan", category: "eng", start: "2026-12-01", end: "2026-12-02", ...extra }) as JanttData["tasks"][number];
+  const opts = { peerId: "peer-1", nowIso: "2026-11-29T12:00:00.000Z", syncStatusProgress: false };
+
+  it("stamps a changed field with this edit's time when that is later than the value it replaces", () => {
+    const prev = basePlan([task({ fieldTimestamps: { label: "2026-11-29T11:00:00.000Z#peer-2" } })]);
+    const next = stampLocalChanges(prev, basePlan([task({ label: "Renamed" })]), opts);
+    expect(next.tasks[0].fieldTimestamps?.label).toBe("2026-11-29T12:00:00.000Z#peer-1");
+  });
+
+  it("stamps just after the replaced value when another device's clock was ahead, so the edit is never older", () => {
+    const ahead = "2026-11-29T12:05:00.000Z#peer-2";
+    const prev = basePlan([task({ fieldTimestamps: { label: ahead, start: ahead } })]);
+    const next = stampLocalChanges(prev, basePlan([task({ label: "Renamed", fieldTimestamps: { label: ahead, start: ahead } })]), opts);
+    expect(next.tasks[0].fieldTimestamps).toEqual({ label: "2026-11-29T12:05:00.001Z#peer-1", start: ahead });
+    expect(next.tasks[0].updatedAt).toBe(opts.nowIso);
+  });
+});
