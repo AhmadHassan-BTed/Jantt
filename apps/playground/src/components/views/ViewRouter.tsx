@@ -28,6 +28,8 @@ import { STORAGE_KEYS } from "../../constants";
 import { storageService } from "../../services/storage";
 import { triggerHaptic } from "../../services/platform";
 import { TimelineHeading } from "./TimelineHeading";
+import { I18nContext, useI18n } from "../../i18n/I18nProvider";
+
 
 // Heavy, less-used views load on first use: the canvas renderer and the EVM / schedule-health
 // dashboard stay out of the startup bundle. (They are deliberately not re-exported from the
@@ -38,11 +40,14 @@ const NotesView = React.lazy(() => import("./NotesView").then((m) => ({ default:
 const CanvasView = React.lazy(() => import("./CanvasView").then((m) => ({ default: m.CanvasView })));
 const BudgetKpiView = React.lazy(() => import("./BudgetKpiView").then((m) => ({ default: m.BudgetKpiView })));
 
-const viewLoadingFallback = (
-  <div className="today-empty-state" role="status" aria-live="polite">
-    <p>Loading view...</p>
-  </div>
-);
+const ViewLoadingFallback: React.FC = () => {
+  const { t } = useI18n();
+  return (
+    <div className="today-empty-state" role="status" aria-live="polite">
+      <p>{t("router.loading")}</p>
+    </div>
+  );
+};
 
 export interface ViewRouterProps {
   remotePresence?: RoomPresence[];
@@ -98,6 +103,9 @@ interface ViewErrorBoundaryProps {
 
 /** Keeps one failing view (e.g. malformed shared data) from blanking the whole app. */
 class ViewErrorBoundary extends React.Component<ViewErrorBoundaryProps, { error: Error | null }> {
+  static contextType = I18nContext;
+  declare context: React.ContextType<typeof I18nContext>;
+
   state: { error: Error | null } = { error: null };
 
   static getDerivedStateFromError(error: Error) {
@@ -118,17 +126,16 @@ class ViewErrorBoundary extends React.Component<ViewErrorBoundaryProps, { error:
     if (!this.state.error) return this.props.children;
     return (
       <div className="today-empty-state" role="alert">
-        <h3>This view could not be displayed</h3>
+        <h3>{this.context.t("router.errorTitle")}</h3>
         <p>
-          Your plan was not changed. Some data may have an unexpected format, or the view could not be loaded (check
-          your connection and reload). Try another view, or check the plan in the JSON editor.
+          {this.context.t("router.errorBody")}
           <button
             type="button"
             className="date-filter-reset-btn"
             style={{ marginTop: "12px", display: "inline-flex" }}
             onClick={() => this.setState({ error: null })}
           >
-            Try Again
+            {this.context.t("router.tryAgain")}
           </button>
         </p>
       </div>
@@ -168,6 +175,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
   isViewer = false,
   onPromptFork
 }) => {
+  const { locale } = useI18n();
   const [jumpToTodayCount, setJumpToTodayCount] = React.useState(0);
   const [showMobileTaskList, setShowMobileTaskList] = React.useState(true);
   const handleToggleMobileTaskList = React.useCallback(() => {
@@ -286,7 +294,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
       )}
 
       <ViewErrorBoundary resetKey={activeView}>
-        <React.Suspense fallback={viewLoadingFallback}>
+        <React.Suspense fallback={<ViewLoadingFallback />}>
           {isAllChartTasksHidden ? (
             <div className="chart-empty-filter-overlay" role="status" aria-live="polite">
               <div className="today-empty-state">
@@ -349,6 +357,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               onInspectTask={onInspectTask}
               inspectingUsers={inspectingUsers}
               data={ganttDisplayData}
+              locale={locale}
               onCommit={handleGanttCommit}
               readOnly={isViewer}
               showToolbar={false}

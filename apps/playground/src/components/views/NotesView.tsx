@@ -13,6 +13,7 @@ import type { EffectivePerson, NotesNavigationIntent } from "../../types";
 import { commandBus } from "../../services/bus";
 import { storageService } from "../../services/storage";
 import { STORAGE_KEYS } from "../../constants";
+import { useI18n } from "../../i18n/I18nProvider";
 import {
   DEFAULT_NOTE_COLOR,
   getCaretTextOffset,
@@ -58,6 +59,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   notesIntent,
   onConsumeNotesIntent
 }) => {
+  const { t } = useI18n();
   const notes: NoteItem[] = useMemo(
     () => (Array.isArray(parsedData.notes) ? parsedData.notes : []).filter((n) => n && typeof n.id === "string" && !n._deleted),
     [parsedData.notes]
@@ -399,8 +401,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return;
     }
     const target = notes.find((n) => n.id === noteId);
-    const label = toText(target?.title).trim() || "this note";
-    if (!window.confirm(`Delete "${label}" from the project?`)) return;
+    const label = toText(target?.title).trim() || t("notes.thisNote");
+    if (!window.confirm(t("notes.deleteConfirm", { title: label }))) return;
 
     if (pendingRef.current?.noteId === noteId) {
       if (debounceTimerRef.current !== null) window.clearTimeout(debounceTimerRef.current);
@@ -548,7 +550,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         />
       ) : (
         <div className="note-editor-empty-state">
-          <p className="note-editor-empty-title">Select or create a note</p>
+          <p className="note-editor-empty-title">{t("notes.selectOrCreate")}</p>
           <p className="note-editor-empty-sub">
             {isViewer
               ? "This shared room is read-only. Select a note to read it, or make a local copy to edit."

@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
     resolve: {
       // Build workspace packages from source: no prior package build needed, HMR across packages.
       alias: {
+        "@jantt/core/locales": resolve(repoRoot, "packages/core/src/locales"),
         "@jantt/core": workspaceSource("core"),
         "@jantt/react": workspaceSource("react"),
         "@jantt/interop": workspaceSource("interop"),

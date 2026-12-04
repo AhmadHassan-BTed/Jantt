@@ -1,3 +1,4 @@
+import { getLocale } from "@jantt/core";
 import { useRef, useEffect, useCallback, useState } from "react";
 import {
   type AutoColorConfig,
@@ -13,6 +14,7 @@ import {
   TaskScheduleCoordinator,
   resolveSchedule
 } from "@jantt/core";
+import { useI18n } from "../i18n/I18nProvider";
 import type { ActiveView } from "../types";
 import { triggerHaptic } from "../services/platform";
 import { commandBus } from "../services/bus";
@@ -80,6 +82,7 @@ export function useTaskDetailSidebar({
   onAddTaskNote,
   onOpenTaskNotes
 }: UseTaskDetailSidebarOptions) {
+  const { locale, t } = useI18n();
   const inspectRef = useRef(onInspectTask);
   inspectRef.current = onInspectTask;
   const activeSidebarRef = useRef<ReturnType<typeof createTaskSidebar> | null>(null);
@@ -154,6 +157,8 @@ export function useTaskDetailSidebar({
           : tasks;
 
       const sidebarInstance = createTaskSidebar({
+        locale,
+        translate: key => getLocale(locale)?.sidebar?.[key],
         task,
         allTasks: openedWith.tasks,
         allTags: collectPlanTags(openedWith),
@@ -221,7 +226,7 @@ export function useTaskDetailSidebar({
       inspectRef.current?.(task.id);
       setIsTaskDetailOpen(true);
     },
-    [closeSidebar]
+    [closeSidebar, locale, t]
   );
 
   return {

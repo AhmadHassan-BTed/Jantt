@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/I18nProvider";
 import React, { useMemo, useState } from "react";
 import {
   addDays,
@@ -34,6 +35,16 @@ export const checklistActions = {
 } as const;
 
 export type ChecklistAction = keyof typeof checklistActions | "dates";
+
+/** Message keys for the action titles; `checklistActions` stays untouched for existing consumers. */
+export const CHECKLIST_ACTION_KEYS = {
+  status: "check.action.status",
+  color: "check.action.color",
+  category: "check.action.category",
+  shift: "check.action.shift",
+  assignee: "check.action.assignee",
+  delete: "check.action.delete"
+} as const;
 export interface TaskSelection {
   action: ChecklistAction;
   ids: Set<string>;
@@ -49,11 +60,12 @@ interface Props {
 }
 
 export function ChecklistActionDialog({ selection, plan, people, onCommit, onDelete, onClose }: Props) {
+  const { t } = useI18n();
   const { action, ids } = selection;
   const tasks = plan.tasks.filter(task => !task._deleted && ids.has(task.id));
   const first = tasks[0];
   const single = tasks.length === 1;
-  const title = action === "dates" ? "Edit dates" : checklistActions[action];
+  const title = action === "dates" ? t("check.action.dates") : t(CHECKLIST_ACTION_KEYS[action]);
   const categoryItems = useMemo<OptionComboboxItem[]>(
     () =>
       collectPlanCategories(plan.categories, plan.tasks).map((c) => ({
@@ -127,7 +139,7 @@ export function ChecklistActionDialog({ selection, plan, people, onCommit, onDel
         if (!isValidISODate(from) || !isValidISODate(to) || toEpochMinutes(from) > toEpochMinutes(to)) invalid = true;
         return { ...task, start: from, end: to };
       });
-      if (invalid) { setError("Choose a valid date and time range with the finish on or after the start."); return; }
+      if (invalid) { setError(t("check.invalidRange")); return; }
       if ((affectsDates || action === "assignee") && isAutoCascadeEnabled()) {
         next = resolveSchedule(next, { defaultGapDays: plan.meta?.defaultGapDays, calendar: plan.meta?.calendar,
           useWorkingDays: plan.meta?.useWorkingDays, people: plan.people, calendars: plan.calendars });
@@ -143,7 +155,7 @@ export function ChecklistActionDialog({ selection, plan, people, onCommit, onDel
   };
 
   return <Modal maxWidth={400} onClose={onClose}>
-    <ModalHeader title={title} subtitle={single ? first.label || first.name || first.id : `${tasks.length} selected tasks`} />
+    <ModalHeader title={title} subtitle={single ? first.label || first.name || first.id : t("check.selectedTasks", { count: tasks.length })} />
     <form className="task-action-form" onSubmit={apply}>
       {action === "status" && (
         <div className="task-action-field">
@@ -225,11 +237,11 @@ export function ChecklistActionDialog({ selection, plan, people, onCommit, onDel
           </div>
         </label>}
       </>}
-      {action === "delete" && <p>Delete {tasks.length} selected {single ? "task" : "tasks"} and remove dependency links to {single ? "it" : "them"}?</p>}
-      {locked && <p role="status">Unlock selected tasks before changing their dates.</p>}
+      {action === "delete" && <p>{t(single ? "check.deleteBodyOne" : "check.deleteBodyMany", { count: tasks.length })}</p>}
+      {locked && <p role="status">{t("check.locked")}</p>}
       {error && <p role="alert">{error}</p>}
       <button className="btn-nav is-primary" type="submit" disabled={!tasks.length || locked || (action === "shift" && (!Number.isSafeInteger(Number(value)) || Number(value) === 0))}>
-        {action === "delete" ? "Delete selected tasks" : "Apply changes"}
+        {action === "delete" ? t("check.deleteSelected") : t("check.apply")}
       </button>
     </form>
   </Modal>;

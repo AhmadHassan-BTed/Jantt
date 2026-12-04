@@ -1,3 +1,5 @@
+import { translateNotice } from "../../i18n/notices";
+import { translateEnglish } from "../../i18n";
 import { describe, it, expect, beforeEach, beforeAll, vi, afterEach } from "vitest";
 import type { JanttData } from "@jantt/core";
 import { extractJsonFromResponse } from "./json-extractor";
@@ -251,9 +253,9 @@ describe("AI Copilot - plan-differ", () => {
     expect(diff.tasksModified[0].changedFields).toContain("status");
     expect(diff.tasksModified[0].changedFields).toContain("progress");
     expect(diff.metaChanged).toContain("title");
-    expect(diff.summary).toContain("Added 1 task");
-    expect(diff.summary).toContain("Modified 1 task");
-    expect(diff.summary).toContain("Removed 1 task");
+    expect(diff.summary.map(item => translateNotice(item, translateEnglish))).toContain("Added 1 task");
+    expect(diff.summary.map(item => translateNotice(item, translateEnglish))).toContain("Modified 1 task");
+    expect(diff.summary.map(item => translateNotice(item, translateEnglish))).toContain("Removed 1 task");
   });
 });
 

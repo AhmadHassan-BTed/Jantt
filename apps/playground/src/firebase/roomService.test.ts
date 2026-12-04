@@ -271,8 +271,8 @@ describe("renameRoom", () => {
     seedRoom();
     await renameRoom(ROOM, "Launch", alice);
     expect(fake.getAt(`user_rooms/alice/owned/${ROOM}`)).toBeNull();
-    await expect(renameRoom(ROOM, "Mine now", bob)).rejects.toThrow(/Only the room owner/);
-    await expect(renameRoom(ROOM, "   ", alice)).rejects.toThrow(/cannot be empty/);
+    await expect(renameRoom(ROOM, "Mine now", bob)).rejects.toThrow("services.room.onlyOwnerRename");
+    await expect(renameRoom(ROOM, "   ", alice)).rejects.toThrow("services.room.emptyName");
     await expect(renameRoom("room_missing", "x", alice)).rejects.toThrow(/no longer exists/);
     expect(fake.getAt(`rooms/${ROOM}/meta/title`)).toBe("Launch");
   });
@@ -382,9 +382,9 @@ describe("saveRoomDataAtomic", () => {
   });
 
   it("rejects ids that would address other database paths", async () => {
-    await expect(saveRoomDataAtomic("x/members/bob", plan(), bob)).rejects.toThrow("Invalid room ID.");
-    await expect(getRoom("Room_Test01")).rejects.toThrow("Invalid room ID.");
-    await expect(joinRoomViaInvite("room.test", dave)).rejects.toThrow("Invalid room ID.");
+    await expect(saveRoomDataAtomic("x/members/bob", plan(), bob)).rejects.toThrow("services.room.invalidRoomId");
+    await expect(getRoom("Room_Test01")).rejects.toThrow("services.room.invalidRoomId");
+    await expect(joinRoomViaInvite("room.test", dave)).rejects.toThrow("services.room.invalidRoomId");
     expect(fake.state.gets).toHaveLength(0);
   });
 });
@@ -411,7 +411,7 @@ describe("joinRoomViaInvite", () => {
 
   it("treats a node without meta (e.g. a stray presence write) as missing", async () => {
     fake.seed("rooms/room_ghost/presence/dave", { uid: "dave", status: "online" });
-    await expect(joinRoomViaInvite("room_ghost", dave)).rejects.toThrow(/was not found/);
+    await expect(joinRoomViaInvite("room_ghost", dave)).rejects.toThrow("services.room.roomDeleted");
     expect(await getRoom("room_ghost")).toBeNull();
   });
 });
@@ -448,7 +448,7 @@ describe("member management", () => {
 
   it("refuses a team share that would add nobody real", async () => {
     seedRoom();
-    await expect(shareRoomWithTeam(ROOM, { id: "t", name: "Ghosts" }, [profile("user-x")])).rejects.toThrow(/Jantt account/);
+    await expect(shareRoomWithTeam(ROOM, { id: "t", name: "Ghosts" }, [profile("user-x")])).rejects.toThrow("services.room.noTeamAccounts");
     expect(fake.state.updates).toHaveLength(0);
   });
 
@@ -460,12 +460,12 @@ describe("member management", () => {
     (auth as { currentUser: { uid: string } | null }).currentUser = { uid: "bob" };
     await removeMemberFromRoom(ROOM, "bob");
     expect(fake.getAt(`rooms/${ROOM}/banned/bob`)).toBeNull();
-    await expect(removeMemberFromRoom(ROOM, "alice")).rejects.toThrow(/owner cannot be removed/);
+    await expect(removeMemberFromRoom(ROOM, "alice")).rejects.toThrow("services.room.ownerCannotBeRemoved");
   });
 
   it("does not resurrect a member who already left when changing roles", async () => {
     seedRoom();
-    await expect(updateMemberRole(ROOM, "dave", "editor")).rejects.toThrow(/no longer a member/);
+    await expect(updateMemberRole(ROOM, "dave", "editor")).rejects.toThrow("services.room.memberNotFound");
     await updateMemberRole(ROOM, "carol", "editor");
     expect(fake.getAt(`user_rooms/carol/shared/${ROOM}`)).toMatchObject({ roomId: ROOM, role: "editor", ownerUid: "alice" });
   });

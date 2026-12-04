@@ -331,7 +331,7 @@ describe("useWorksheetAttributeFilter & useWorksheetExclusions + TaskQueryPipeli
     expect(commits).toHaveLength(1);
     const created = commits[0].tasks.find((t) => t.label === "New Hidden Design Task");
     expect(created?.category).toBe("design");
-    expect(showToast).toHaveBeenCalledWith(expect.stringContaining("hidden by active filters or exclusions"));
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ key: "rules.createHidden", params: { task: "New Hidden Design Task" } }));
 
     act(() => root.unmount());
   });

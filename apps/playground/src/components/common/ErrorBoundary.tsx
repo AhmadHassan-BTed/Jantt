@@ -1,8 +1,10 @@
+import { I18nContext } from "../../i18n/I18nProvider";
 import React from "react";
 import { AlertTriangle, RotateCcw, Download, LayoutTemplate, FileJson } from "lucide-react";
 import { STORAGE_KEYS } from "../../constants";
 import { storageService } from "../../services/storage";
 import { requestOpenJsonEditor } from "./EmptyChartState";
+
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -46,6 +48,9 @@ function readRecoverablePlanJson(): string | null {
  * crash again, so the fallback also offers to open the built-in template or download the plan.
  */
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  static contextType = I18nContext;
+  declare context: React.ContextType<typeof I18nContext>;
+
   state: ErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
@@ -104,16 +109,22 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       return (
         <div className="empty-chart-state" role="alert">
           <AlertTriangle size={32} color="#F43F5E" aria-hidden="true" />
-          <h3>This view could not be displayed</h3>
-          <p>{error.message || "An unexpected error occurred while drawing this view."}</p>
+          <h3>{this.context.t("error.paneTitle")}</h3>
+          <p>{this.context.t("error.paneBody")}</p>
+          {error.message && (
+            <details>
+              <summary>{this.context.t("editor.diagnostics.technicalDetails")}</summary>
+              <pre className="app-error-detail">{error.message}</pre>
+            </details>
+          )}
           <div className="app-error-actions">
             <button type="button" className="btn btn-primary" onClick={this.handleRetry}>
               <RotateCcw size={14} aria-hidden="true" />
-              <span>Try again</span>
+              <span>{this.context.t("error.retry")}</span>
             </button>
             <button type="button" className="btn btn-secondary" onClick={requestOpenJsonEditor}>
               <FileJson size={14} aria-hidden="true" />
-              <span>Open JSON editor</span>
+              <span>{this.context.t("error.openJson")}</span>
             </button>
           </div>
         </div>
@@ -126,25 +137,25 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       <div className="app-error-boundary" role="alert">
         <div className="app-error-card">
           <AlertTriangle size={36} className="app-error-icon" aria-hidden="true" />
-          <h1>Something went wrong</h1>
-          <p>
-            Jantt hit an unexpected error while drawing this screen. Your saved plans are still in this
-            browser.
-          </p>
-          <pre className="app-error-detail">{error.message || String(error)}</pre>
+          <h1>{this.context.t("error.title")}</h1>
+          <p>{this.context.t("error.body")}</p>
+          <details>
+            <summary>{this.context.t("editor.diagnostics.technicalDetails")}</summary>
+            <pre className="app-error-detail">{error.message || String(error)}</pre>
+          </details>
           <div className="app-error-actions">
             <button type="button" className="btn btn-primary" onClick={this.handleReload}>
               <RotateCcw size={14} aria-hidden="true" />
-              <span>Reload</span>
+              <span>{this.context.t("error.reload")}</span>
             </button>
             <button type="button" className="btn btn-secondary" onClick={this.handleOpenTemplate}>
               <LayoutTemplate size={14} aria-hidden="true" />
-              <span>Open built-in template</span>
+              <span>{this.context.t("error.openTemplate")}</span>
             </button>
             {hasRecoverablePlan && (
               <button type="button" className="btn btn-secondary" onClick={this.handleDownload}>
                 <Download size={14} aria-hidden="true" />
-                <span>Download current plan (JSON)</span>
+                <span>{this.context.t("error.downloadPlan")}</span>
               </button>
             )}
           </div>

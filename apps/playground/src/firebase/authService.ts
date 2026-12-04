@@ -27,6 +27,7 @@ import { ENABLE_GITHUB_VERIFICATION_GATE } from "./githubVerificationService";
 import { releaseAllRoomPresence } from "./presenceService";
 import { getTrustedAvatarUrl } from "../room-storage";
 import { storageService } from "../services/storage";
+import { AppIssue, notice, type NoticeDetail } from "../notices";
 
 const GH_TOKEN_KEY = "jantt_gh_access_token";
 const REDIRECT_PENDING_KEY = "jantt_auth_redirect_pending";
@@ -110,22 +111,22 @@ function getErrorCode(error: unknown): string {
  * Maps a sign-in failure to a message for the user, or null when the user simply closed or
  * replaced the popup.
  */
-export function describeAuthError(error: unknown): string | null {
+export function describeAuthError(error: unknown): NoticeDetail | null {
   const code = getErrorCode(error);
   if (SILENT_AUTH_CODES.has(code)) return null;
   switch (code) {
     case "auth/network-request-failed":
-      return "Network error during sign-in. Check your connection and try again.";
+      return notice("auth.networkError");
     case "auth/unauthorized-domain":
-      return "GitHub sign-in is not enabled for this site.";
+      return notice("services.auth.unauthorizedDomain");
     case "auth/account-exists-with-different-credential":
-      return "An account with this email already exists with another sign-in method.";
+      return notice("services.auth.accountExistsOtherMethod");
     case "auth/too-many-requests":
-      return "Too many sign-in attempts. Please wait a moment and try again.";
+      return notice("services.auth.tooManyAttempts");
     case "auth/user-disabled":
-      return "This account has been disabled.";
+      return notice("services.auth.accountDisabled");
     default:
-      return "GitHub sign-in failed. Please try again.";
+      return notice("auth.githubFailed");
   }
 }
 
@@ -416,7 +417,7 @@ export async function syncPublicProfile(profile: UserProfile, hasStoredEmail: bo
 export async function checkUsernameAvailable(rawUsername: string): Promise<{
   available: boolean;
   normalized: string;
-  error?: string;
+  error?: NoticeDetail;
 }> {
   const normalized = normalizeUsername(rawUsername);
   const validation = validateUsername(normalized);
@@ -424,7 +425,7 @@ export async function checkUsernameAvailable(rawUsername: string): Promise<{
     return { available: false, normalized, error: validation.error };
   }
   if (RESERVED_USERNAMES.has(normalized)) {
-    return { available: false, normalized, error: "This username is reserved. Try another." };
+    return { available: false, normalized, error: notice("auth.usernameReserved") };
   }
 
   try {
@@ -434,7 +435,7 @@ export async function checkUsernameAvailable(rawUsername: string): Promise<{
       return {
         available: isCurrent,
         normalized,
-        error: isCurrent ? undefined : "This username is already taken. Try another."
+        error: isCurrent ? undefined : notice("services.auth.usernameTaken")
       };
     }
     return { available: true, normalized };
@@ -444,8 +445,8 @@ export async function checkUsernameAvailable(rawUsername: string): Promise<{
       available: false,
       normalized,
       error: isPermissionDeniedError(err)
-        ? "Usernames can't be checked right now. Please try again later."
-        : "Couldn't check availability. Check your connection and try again."
+        ? notice("services.auth.usernameCheckDenied")
+        : notice("services.auth.usernameCheckFailed")
     };
   }
 }
@@ -460,7 +461,7 @@ export async function claimUsername(
 ): Promise<UserProfile> {
   const { available, normalized, error } = await checkUsernameAvailable(rawUsername);
   if (!available) {
-    throw new Error(error || "Username is not available.");
+    throw new AppIssue(error || notice("services.auth.usernameUnavailable"));
   }
 
   const previous = await getUserProfile(user.uid);
@@ -488,10 +489,11 @@ export async function claimUsername(
   } catch (err) {
     if (!isPermissionDeniedError(err)) throw err;
     console.warn("[authService] Username claim rejected by the database rules:", err);
-    throw new Error("This username can't be claimed right now. Try another one, or try again later.");
+    // i18n: asserted by tests
+    throw new AppIssue(notice("services.auth.cannotClaimUsername"));
   }
   if (outcome === "taken") {
-    throw new Error("This username was just taken. Please choose another.");
+    throw new AppIssue(notice("auth.usernameTaken"));
   }
   return withSessionEmail(merged, user);
 }
