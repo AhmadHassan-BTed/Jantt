@@ -1,21 +1,47 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { calculatePlanHash, decodePlanFromRtdb, type JanttData } from "@jantt/core";
 import { clearAuthCaches } from "../src/auth";
 import { createCloudApiHandler } from "../src/index";
 import type { RtdbClient, RtdbEtagResult, RtdbPutResult } from "../src/rtdb";
 import { HttpError, type Env, type ExecutionContextLike } from "../src/types";
 
 const hashFault = vi.hoisted(() => ({ throwNext: false }));
+// How often the save path calls the whole-plan steps, and how many tasks each sanitize call copies.
+const coreCalls = vi.hoisted(() => ({
+  counts: {} as Record<string, number>,
+  sanitizedTaskCounts: [] as number[],
+  reset() {
+    this.counts = {};
+    this.sanitizedTaskCounts = [];
+  }
+}));
 vi.mock("@jantt/core", async (importOriginal) => {
   const core = await importOriginal<typeof import("@jantt/core")>();
+  const counted =
+    <A extends unknown[], R>(name: string, fn: (...args: A) => R) =>
+    (...args: A): R => {
+      coreCalls.counts[name] = (coreCalls.counts[name] ?? 0) + 1;
+      return fn(...args);
+    };
   return {
     ...core,
     calculatePlanHash: (...args: Parameters<typeof core.calculatePlanHash>) => {
+      coreCalls.counts.calculatePlanHash = (coreCalls.counts.calculatePlanHash ?? 0) + 1;
       if (hashFault.throwNext) {
         hashFault.throwNext = false;
         throw new Error("killed while hashing");
       }
       return core.calculatePlanHash(...args);
-    }
+    },
+    sanitizePlanForJson: (data: Parameters<typeof core.sanitizePlanForJson>[0]) => {
+      coreCalls.counts.sanitizePlanForJson = (coreCalls.counts.sanitizePlanForJson ?? 0) + 1;
+      coreCalls.sanitizedTaskCounts.push(Array.isArray(data?.tasks) ? data.tasks.length : 0);
+      return core.sanitizePlanForJson(data);
+    },
+    validate: counted("validate", core.validate),
+    hasDependencyCycle: counted("hasDependencyCycle", core.hasDependencyCycle),
+    encodePlanForRtdb: counted("encodePlanForRtdb", core.encodePlanForRtdb),
+    decodePlanFromRtdb: counted("decodePlanFromRtdb", core.decodePlanFromRtdb)
   };
 });
 
@@ -848,5 +874,167 @@ describe("Jantt Cloud API Worker", () => {
     });
     expect(validateTool.json.result.isError).toBeUndefined();
     expect(JSON.parse(validateTool.json.result.content[0].text).strictValid).toBe(true);
+  });
+
+  describe("save path cost", () => {
+    const TASK_COUNT = 60;
+
+    async function createBigRoom() {
+      const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Save Path" } });
+      const apiKey: string = keyRes.json.apiKey;
+      const tasks = Array.from({ length: TASK_COUNT }, (_, i) => ({
+        id: `t${i}`,
+        label: `Task ${i}`,
+        category: i % 2 ? "eng.core" : "ops",
+        start: "2026-12-01",
+        end: "2026-12-03",
+        notes: `Note ${i} `.repeat(20),
+        fields: { "a/b": i, plain: "x" },
+        ...(i > 0 && i % 3 === 0 ? { dependsOn: `t${i - 1}` } : {})
+      }));
+      const created = await call("POST", "/v1/plans", {
+        token: apiKey,
+        body: {
+          title: "Big",
+          plan: {
+            meta: { title: "Big", defaultGapDays: 0 },
+            categories: { "eng.core": { label: "Eng", color: "#38BDF8" }, ops: { label: "Ops", color: "#22C55E" } },
+            tasks
+          }
+        }
+      });
+      expect(created.status).toBe(201);
+      return { apiKey, roomId: created.json.roomId as string };
+    }
+
+    function storedTasks(roomId: string): Record<string, unknown>[] {
+      return rtdb.rawGet(`rooms/${roomId}/data/tasks`) as Record<string, unknown>[];
+    }
+
+    it("runs each whole-plan step once per update_task and re-sends untouched tasks as stored", async () => {
+      const { apiKey, roomId } = await createBigRoom();
+      const before = storedTasks(roomId);
+      coreCalls.reset();
+
+      const res = await call("PATCH", `/v1/plans/${roomId}/tasks/t7`, {
+        token: apiKey,
+        body: { status: "in-progress", fields: { "a/b": 99, plain: "y" } }
+      });
+      expect(res.status).toBe(200);
+      expect(res.json.task.status).toBe("in-progress");
+      expect(res.json.task.fields).toEqual({ "a/b": 99, plain: "y" });
+
+      // One validation (no second whole-plan pass), one hash, no cycle check (dependsOn untouched),
+      // one sanitize of the changed task only, one encode (the changed task), and decoding only the
+      // non-task part plus the tasks whose keys are escaped in storage.
+      expect(coreCalls.counts.validate).toBe(1);
+      expect(coreCalls.counts.calculatePlanHash).toBe(1);
+      expect(coreCalls.counts.hasDependencyCycle ?? 0).toBe(0);
+      expect(coreCalls.sanitizedTaskCounts).toEqual([1]);
+      expect(coreCalls.counts.encodePlanForRtdb).toBe(1);
+      expect(coreCalls.counts.decodePlanFromRtdb).toBe(1 + TASK_COUNT);
+
+      const after = storedTasks(roomId);
+      expect(after).toHaveLength(TASK_COUNT);
+      after.forEach((task, i) => {
+        if (task.id === "t7") return;
+        expect(task).toEqual(before[i]);
+      });
+      const saved = after.find((t) => t.id === "t7")!;
+      expect(saved.status).toBe("in-progress");
+      expect(saved.fields).toEqual({ "a~sb": 99, plain: "y" });
+      expect(saved.updatedBy).toBe("@ahmad");
+
+      const meta = rtdb.rawGet(`rooms/${roomId}/meta`) as Record<string, unknown>;
+      expect(meta.revision).toBe(2);
+      expect(meta.taskCount).toBe(TASK_COUNT);
+      const storedPlan = decodePlanFromRtdb(rtdb.rawGet(`rooms/${roomId}/data`) as JanttData);
+      expect(meta.contentHash).toBe(calculatePlanHash(storedPlan));
+    });
+
+    it("checks for a new cycle only when dependsOn changes, and refuses it", async () => {
+      const { apiKey, roomId } = await createBigRoom();
+      const dataBefore = rtdb.rawGet(`rooms/${roomId}/data`);
+      coreCalls.reset();
+
+      // t3 depends on t2; making t2 depend on t3 closes a loop.
+      const res = await call("PATCH", `/v1/plans/${roomId}/tasks/t2`, { token: apiKey, body: { dependsOn: "t3" } });
+      expect(res.status).toBe(400);
+      expect(res.json.error.code).toBe("INVALID_TASK");
+      expect(res.json.error.message).toContain("CIRCULAR_DEPENDENCY");
+      expect(coreCalls.counts.validate).toBe(1);
+      expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+
+      // An error on another task still blocks the save, as a whole-plan validation would.
+      rtdb.seed(`rooms/${roomId}/data/tasks/0/category`, "missing-category");
+      const blocked = await call("PATCH", `/v1/plans/${roomId}/tasks/t5`, { token: apiKey, body: { label: "Fine" } });
+      expect(blocked.status).toBe(400);
+      expect(blocked.json.error.code).toBe("PLAN_VALIDATION_FAILED");
+      expect(blocked.json.error.message).toContain("t0");
+    });
+
+    it("re-reads only the meta when the meta write conflicts, so nothing is hashed after the data write", async () => {
+      const { apiKey, roomId } = await createBigRoom();
+      const getSpy = vi.spyOn(rtdb, "get");
+      const getWithEtagSpy = vi.spyOn(rtdb, "getWithEtag");
+      rtdb.forceNextPut412Path = `rooms/${roomId}/meta`;
+      coreCalls.reset();
+
+      const res = await call("PATCH", `/v1/plans/${roomId}/tasks/t4`, { token: apiKey, body: { label: "Renamed" } });
+      expect(res.status).toBe(200);
+      const dataReads = [...getSpy.mock.calls, ...getWithEtagSpy.mock.calls].filter(
+        ([path]) => path === `rooms/${roomId}/data`
+      );
+      expect(dataReads).toHaveLength(1);
+      expect(coreCalls.counts.calculatePlanHash).toBe(1);
+
+      const meta = rtdb.rawGet(`rooms/${roomId}/meta`) as Record<string, unknown>;
+      expect(meta.revision).toBe(2);
+      const storedPlan = decodePlanFromRtdb(rtdb.rawGet(`rooms/${roomId}/data`) as JanttData);
+      expect(meta.contentHash).toBe(calculatePlanHash(storedPlan));
+    });
+
+    it("updates a plan stored as a sparse task object with escaped keys", async () => {
+      const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Sparse" } });
+      const apiKey: string = keyRes.json.apiKey;
+      const roomId = "room-sparse-plan";
+      const now = new Date(NOW_MS).toISOString();
+      rtdb.seed(`rooms/${roomId}/meta`, {
+        roomId,
+        title: "Sparse",
+        ownerUid: ADMIN_UID,
+        ownerUsername: "ahmad",
+        createdAt: now,
+        updatedAt: now,
+        revision: 5
+      });
+      rtdb.seed(`rooms/${roomId}/members/${ADMIN_UID}`, { uid: ADMIN_UID, username: "ahmad", role: "owner" });
+      // What RTDB returns after a task was removed by path: an index-keyed object, with escaped keys.
+      rtdb.seed(`rooms/${roomId}/data`, {
+        __schema: "https://jantt.dev/schema/v1.json",
+        meta: { title: "Sparse" },
+        categories: { "eng~pcore": { label: "Eng", color: "#38BDF8" } },
+        tasks: {
+          "0": { id: "a", label: "A", category: "eng.core", start: "2026-12-01", end: "2026-12-02", fields: { "x~py": 1 } },
+          "2": { id: "b", label: "B", category: "eng.core", start: "2026-12-03", end: "2026-12-04", dependsOn: "a" }
+        }
+      });
+
+      const res = await call("PATCH", `/v1/plans/${roomId}/tasks/a`, { token: apiKey, body: { label: "A2" } });
+      expect(res.status).toBe(200);
+      expect(res.json.task.fields).toEqual({ "x.y": 1 });
+
+      const data = rtdb.rawGet(`rooms/${roomId}/data`) as Record<string, any>;
+      expect(Array.isArray(data.tasks)).toBe(true);
+      expect(data.tasks.map((t: { id: string }) => t.id)).toEqual(["a", "b"]);
+      expect(data.tasks[0].fields).toEqual({ "x~py": 1 });
+      expect(data.tasks[0].label).toBe("A2");
+      expect(data.categories).toEqual({ "eng~pcore": { label: "Eng", color: "#38BDF8" } });
+      expect(data.__schema).toBe("https://jantt.dev/schema/v1.json");
+
+      const plan = await call("GET", `/v1/plans/${roomId}`, { token: apiKey });
+      expect(plan.json.plan.$schema).toBe("https://jantt.dev/schema/v1.json");
+      expect(Object.keys(plan.json.plan.categories)).toEqual(["eng.core"]);
+    });
   });
 });

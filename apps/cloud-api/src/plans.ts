@@ -6,6 +6,7 @@ import {
   decodePlanFromRtdb,
   diffDays,
   encodePlanForRtdb,
+  encodeRtdbKey,
   exportToCsv,
   generateRoomId,
   hasDependencyCycle,
@@ -505,6 +506,160 @@ interface CasMutationOutcome<TResult> {
   nextPlan: JanttData;
   nextTitle?: string;
   result: TResult;
+  /**
+   * True when the mutator already ran the full validator on this plan's live tasks and refused
+   * every error, so the save does not validate the whole plan a second time.
+   */
+  validated?: boolean;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The room's data as read from the database: the decoded plan the mutator works on, plus the raw
+ * (encoded) form, so the save re-sends unchanged parts exactly as read instead of decoding,
+ * deep-copying and re-encoding the whole plan on every write.
+ */
+interface StoredPlan {
+  raw: Record<string, unknown>;
+  plan: JanttData;
+  /** Decoded task object -> its raw form. A task the mutator leaves untouched keeps its object. */
+  rawTaskOf: Map<object, unknown>;
+}
+
+/** The array, or the index-keyed object RTDB returns for a sparse array, as a dense list (as decodePlanFromRtdb does). */
+function storedList(value: unknown): unknown[] | null {
+  if (Array.isArray(value)) return value.filter((item) => item !== null && item !== undefined);
+  if (!isPlainRecord(value)) return null;
+  const indexes = Object.keys(value);
+  if (indexes.length === 0 || !indexes.every((index) => /^\d+$/.test(index))) return null;
+  return indexes.sort((a, b) => Number(a) - Number(b)).map((index) => value[index]);
+}
+
+/**
+ * True when some key in the value would change when decoded from its RTDB form (an escaped
+ * character, the encoded "$schema" or a "__proto__" key, which decoding drops). Such values are
+ * rare, and checking keys is far cheaper than decoding, which copies every object.
+ */
+function needsKeyDecode(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false;
+  if (Array.isArray(value)) {
+    for (const item of value) if (needsKeyDecode(item)) return true;
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (key.includes("~") || key === "__schema" || key === "__proto__") return true;
+    if (needsKeyDecode((value as Record<string, unknown>)[key])) return true;
+  }
+  return false;
+}
+
+function readStoredPlan(rawValue: unknown): StoredPlan {
+  const raw = isPlainRecord(rawValue) ? rawValue : {};
+  const rawTasks = storedList(raw.tasks);
+  // Everything but the tasks is small: decode it in one go (this also restores notes, people, ...).
+  const rest: Record<string, unknown> = {};
+  for (const key of Object.keys(raw)) {
+    if (key !== "tasks" && key !== "__proto__") rest[key] = raw[key];
+  }
+  rest.tasks = rawTasks ? [] : raw.tasks;
+  const plan = decodePlanFromRtdb(rest) as unknown as JanttData;
+  const rawTaskOf = new Map<object, unknown>();
+  if (rawTasks) {
+    // A task whose keys need no decoding is used as read: the mutators never modify a task in
+    // place (they copy it), so the decoded and the raw form can be the same object.
+    plan.tasks = rawTasks.map((rawTask) => {
+      const task = (needsKeyDecode(rawTask) ? decodePlanFromRtdb([rawTask])[0] : rawTask) as Task;
+      if (task && typeof task === "object") rawTaskOf.set(task, rawTask);
+      return task;
+    });
+  }
+  return { raw, plan, rawTaskOf };
+}
+
+/**
+ * Sanitizes what the mutator changed or added (new or edited tasks, replaced top-level values),
+ * which is where untrusted input enters, and keeps untouched stored parts as they are.
+ */
+function sanitizeChanges(stored: StoredPlan, next: JanttData): JanttData {
+  const nextRecord = next as unknown as Record<string, unknown>;
+  const storedRecord = stored.plan as unknown as Record<string, unknown>;
+  const tasks = Array.isArray(next.tasks) ? next.tasks : null;
+  const changedTaskIndexes: number[] = [];
+  tasks?.forEach((task, i) => {
+    if (!(task && typeof task === "object" && stored.rawTaskOf.has(task))) changedTaskIndexes.push(i);
+  });
+
+  // Only an object read from storage and handed back untouched counts as unchanged; scalars are
+  // always re-sanitized (cheap), so a stored root identity key such as "uid" is still dropped.
+  const isStoredObject = (key: string, value: unknown) =>
+    typeof value === "object" && value !== null && value === storedRecord[key];
+  const partial: Record<string, unknown> = {};
+  for (const key of Object.keys(nextRecord)) {
+    if (key === "__proto__" || (key === "tasks" && tasks)) continue;
+    const value = nextRecord[key];
+    if (value !== undefined && !isStoredObject(key, value)) partial[key] = value;
+  }
+  if (tasks) partial.tasks = changedTaskIndexes.map((i) => tasks[i]);
+  const clean = sanitizePlanForJson(partial as unknown as JanttData) as unknown as Record<string, unknown>;
+
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(nextRecord)) {
+    if (key === "__proto__" || (key === "tasks" && tasks)) continue;
+    const value = nextRecord[key];
+    if (value === undefined) continue;
+    if (isStoredObject(key, value)) out[key] = value;
+    else if (Object.hasOwn(clean, key)) out[key] = clean[key];
+  }
+  if (tasks) {
+    const cleanTasks = clean.tasks as unknown[];
+    const merged: unknown[] = tasks.slice();
+    changedTaskIndexes.forEach((taskIndex, j) => {
+      merged[taskIndex] = cleanTasks[j];
+    });
+    out.tasks = merged;
+  }
+  return out as unknown as JanttData;
+}
+
+/** The RTDB form of the next plan: unchanged tasks and top-level values are re-sent as read. */
+function encodeForSave(stored: StoredPlan, next: JanttData): Record<string, unknown> {
+  const storedRecord = stored.plan as unknown as Record<string, unknown>;
+  const body: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(next as unknown as Record<string, unknown>)) {
+    if (value === undefined || key === "__proto__") continue;
+    if (key === "tasks" && Array.isArray(value)) {
+      body.tasks = value.map((task) => {
+        const raw = task && typeof task === "object" ? stored.rawTaskOf.get(task) : undefined;
+        return raw !== undefined ? raw : encodePlanForRtdb(task);
+      });
+      continue;
+    }
+    const rawKey = encodeRtdbKey(key);
+    const unchanged = typeof value === "object" && value !== null && value === storedRecord[key];
+    body[rawKey] = unchanged && Object.hasOwn(stored.raw, rawKey) ? stored.raw[rawKey] : encodePlanForRtdb(value);
+  }
+  return body;
+}
+
+/**
+ * Cascade resolution returns a fresh copy of every task. A copy whose dates did not move is
+ * content-equal to its input (only start/end are rewritten), so the input object is kept: the
+ * save then sees the task as untouched and re-sends it as read.
+ */
+function keepUnmovedTasks(before: Task[], after: Task[]): Task[] {
+  return after.map((task, i) => {
+    const original = before[i];
+    return original && task && original.id === task.id && original.start === task.start && original.end === task.end
+      ? original
+      : task;
+  });
+}
+
+function liveNoteCountOf(plan: JanttData): number {
+  return Array.isArray(plan.notes) ? plan.notes.filter((n) => n && !n._deleted).length : 0;
 }
 
 async function mutatePlanWithCas<TResult>(
@@ -534,14 +689,16 @@ async function mutatePlanWithCas<TResult>(
       await sleepMs(15 + Math.floor(Math.random() * 45));
     }
     const [{ value: rawRemote, etag }, latestMeta] = await Promise.all([
-      rtdb.getWithEtag<JanttData>(`rooms/${roomId}/data`),
+      rtdb.getWithEtag<Record<string, unknown>>(`rooms/${roomId}/data`),
       attempt === 0 ? Promise.resolve(meta) : rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`)
     ]);
     const currentMeta = latestMeta ? stripLegacySecret(latestMeta) : meta;
-    const remote: JanttData = rawRemote ? sanitizePlanForJson(decodePlanFromRtdb(rawRemote)) : { tasks: [] };
+    // The stored plan is not deep-copied or re-sanitized: it was sanitized when written, and
+    // anything the mutator changes is sanitized below before it is validated and saved.
+    const stored = readStoredPlan(rawRemote);
 
-    const outcome = mutator({ remote, meta: currentMeta, role, mention, now });
-    const sanitizedNext = sanitizePlanForJson(outcome.nextPlan);
+    const outcome = mutator({ remote: stored.plan, meta: currentMeta, role, mention, now });
+    const sanitizedNext = sanitizeChanges(stored, outcome.nextPlan);
     const liveCount = liveTasksOf(sanitizedNext).length;
     if (liveCount > MAX_PLAN_TASKS) {
       throw new HttpError(
@@ -550,25 +707,28 @@ async function mutatePlanWithCas<TResult>(
         `Plan has ${liveCount} live tasks, exceeding the maximum of ${MAX_PLAN_TASKS} tasks per cloud plan.`
       );
     }
-    const validation = validate(sanitizedNext);
-    const extraBlockers =
-      casOptions.strict || casOptions.checkPlanSyntaxWarnings
-        ? blockingWarningsOf(validation.warnings, Boolean(casOptions.strict))
-        : [];
-    const allErrors = [...validation.errors, ...extraBlockers];
-    if (allErrors.length > 0) {
-      throw new HttpError(
-        400,
-        "PLAN_VALIDATION_FAILED",
-        `Plan update is invalid: ${formatValidationErrors(allErrors)}`,
-        allErrors
-      );
+    if (!outcome.validated) {
+      const validation = validate(sanitizedNext);
+      const extraBlockers =
+        casOptions.strict || casOptions.checkPlanSyntaxWarnings
+          ? blockingWarningsOf(validation.warnings, Boolean(casOptions.strict))
+          : [];
+      const allErrors = [...validation.errors, ...extraBlockers];
+      if (allErrors.length > 0) {
+        throw new HttpError(
+          400,
+          "PLAN_VALIDATION_FAILED",
+          `Plan update is invalid: ${formatValidationErrors(allErrors)}`,
+          allErrors
+        );
+      }
     }
 
-    const encoded = encodePlanForRtdb(sanitizedNext);
-    // Hash before the data write: a request killed on its CPU limit then saves nothing, instead of
-    // leaving new data under the old revision and contentHash.
+    const encoded = encodeForSave(stored, sanitizedNext);
+    // Everything the meta needs is computed before the data write: a request killed on its CPU
+    // limit then saves nothing, instead of leaving new data under the old revision and contentHash.
     const nextContentHash = calculatePlanHash(sanitizedNext);
+    const liveNoteCount = liveNoteCountOf(sanitizedNext);
     const putResult = await rtdb.put(`rooms/${roomId}/data`, encoded, etag);
     if (!putResult.ok && putResult.status === 412) {
       continue;
@@ -576,30 +736,20 @@ async function mutatePlanWithCas<TResult>(
 
     let committedMeta: Omit<RoomMetadata, "secretKey"> | null = null;
     for (let metaAttempt = 0; metaAttempt < MAX_META_CAS_RETRIES; metaAttempt++) {
+      // A retry only re-reads the meta: the hash and counts describe the data this request just
+      // wrote, so no plan is decoded or hashed after the data write.
       const { value: rawMeta, etag: metaEtag } = await rtdb.getWithEtag<RoomMetadata>(`rooms/${roomId}/meta`);
       const freshMeta = stripLegacySecret(rawMeta || currentMeta);
-      let planForMeta = sanitizedNext;
-      if (metaAttempt > 0) {
-        const latestData = await rtdb.get<JanttData>(`rooms/${roomId}/data`);
-        if (latestData) {
-          planForMeta = sanitizePlanForJson(decodePlanFromRtdb(latestData));
-        }
-      }
       const nextRevision = (typeof freshMeta.revision === "number" ? freshMeta.revision : 1) + 1;
       const nextTitle = outcome.nextTitle ? clip(outcome.nextTitle.trim(), MAX_TITLE_LENGTH) : freshMeta.title;
-      const liveTaskCount = liveTasksOf(planForMeta).length;
-      const liveNoteCount = Array.isArray(planForMeta.notes)
-        ? planForMeta.notes.filter((n) => n && !n._deleted).length
-        : 0;
-      const contentHash = planForMeta === sanitizedNext ? nextContentHash : calculatePlanHash(planForMeta);
 
       const candidateMeta: Omit<RoomMetadata, "secretKey"> = {
         ...freshMeta,
         title: nextTitle,
         revision: nextRevision,
-        contentHash,
+        contentHash: nextContentHash,
         updatedAt: now,
-        taskCount: liveTaskCount,
+        taskCount: liveCount,
         noteCount: liveNoteCount
       };
 
@@ -617,8 +767,8 @@ async function mutatePlanWithCas<TResult>(
       revision: (typeof currentMeta.revision === "number" ? currentMeta.revision : 1) + 1,
       contentHash: nextContentHash,
       updatedAt: now,
-      taskCount: liveTasksOf(sanitizedNext).length,
-      noteCount: Array.isArray(sanitizedNext.notes) ? sanitizedNext.notes.filter((n) => n && !n._deleted).length : 0
+      taskCount: liveCount,
+      noteCount: liveNoteCount
     };
     if (!committedMeta) {
       await rtdb.patch(`rooms/${roomId}/meta`, {
@@ -750,7 +900,8 @@ export async function patchAccountPlan(
     roomId: assertRoomId(rawRoomId),
     revision: committed.revision,
     meta: committed.meta,
-    plan: committed.plan
+    // The tasks were re-sent as stored, not copied through the sanitizer, so the response is.
+    plan: sanitizePlanForJson(committed.plan)
   };
 }
 
@@ -822,6 +973,60 @@ export async function listPlanTasks(
   };
 }
 
+/**
+ * Validates a task change against the whole plan in one validator run. Errors on the changed task,
+ * and blocking syntax warnings on it, are refused as INVALID_TASK; an error anywhere else still
+ * refuses the save, as a validation of the whole plan would. The validator already reports every
+ * dependency cycle, so the separate cycle checks run only when the change touched dependsOn or the
+ * validator found a cycle.
+ */
+function assertTaskChangeValid(
+  remote: JanttData,
+  activeBefore: Task[],
+  candidateActive: Task[],
+  taskId: string,
+  dependsOnChanged: boolean,
+  text: { invalid: string; cycle: string; cycleSuggestion: string }
+): void {
+  const validation = validate({ ...remote, tasks: candidateActive });
+  const errors = [
+    ...validation.errors.filter((e) => e.taskId === taskId),
+    ...blockingWarningsOf(validation.warnings, false).filter((w) => w.taskId === taskId)
+  ];
+  const candidateHasCycle =
+    validation.errors.some((e) => e.code === "CIRCULAR_DEPENDENCY") ||
+    (dependsOnChanged && hasDependencyCycle(candidateActive));
+  if (
+    candidateHasCycle &&
+    !errors.some((e) => e.code === "CIRCULAR_DEPENDENCY") &&
+    !hasDependencyCycle(activeBefore)
+  ) {
+    errors.push({
+      path: "task.dependsOn",
+      taskId,
+      code: "CIRCULAR_DEPENDENCY",
+      message: text.cycle,
+      suggestion: text.cycleSuggestion
+    });
+  }
+  if (errors.length > 0) {
+    throw new HttpError(400, "INVALID_TASK", `${text.invalid}: ${formatValidationErrors(errors)}`, errors);
+  }
+  if (validation.errors.length > 0) {
+    throw new HttpError(
+      400,
+      "PLAN_VALIDATION_FAILED",
+      `Plan update is invalid: ${formatValidationErrors(validation.errors)}`,
+      validation.errors
+    );
+  }
+}
+
+/** The saved (sanitized) copy of a task, for the response. */
+function savedTask(plan: JanttData, taskId: string, fallback: Task): Task {
+  return liveTasksOf(plan).find((t) => t.id === taskId) ?? fallback;
+}
+
 export async function addPlanTask(
   uid: string,
   rawRoomId: string,
@@ -874,41 +1079,21 @@ export async function addPlanTask(
       const activeBefore = liveTasksOf(remote);
       const tombstones = tombstonesOf(remote);
       const candidateActive = [...activeBefore, newTask];
-      const taskValidation = validate({ ...remote, tasks: candidateActive });
-      const errors = [
-        ...taskValidation.errors.filter((e) => e.taskId === newTask.id),
-        ...blockingWarningsOf(taskValidation.warnings, false).filter((w) => w.taskId === newTask.id)
-      ];
-      if (
-        !errors.some((e) => e.code === "CIRCULAR_DEPENDENCY") &&
-        hasDependencyCycle(candidateActive) &&
-        !hasDependencyCycle(activeBefore)
-      ) {
-        errors.push({
-          path: "task.dependsOn",
-          taskId: newTask.id,
-          code: "CIRCULAR_DEPENDENCY",
-          message: `Adding task '${newTask.id}' would create a circular dependency.`,
-          suggestion: "Remove the dependsOn link that cycles back to this task."
-        });
-      }
-      if (errors.length > 0) {
-        throw new HttpError(
-          400,
-          "INVALID_TASK",
-          `Task '${newTask.id}' is invalid: ${formatValidationErrors(errors)}`,
-          errors
-        );
-      }
+      assertTaskChangeValid(remote, activeBefore, candidateActive, newTask.id, newTask.dependsOn !== undefined, {
+        invalid: `Task '${newTask.id}' is invalid`,
+        cycle: `Adding task '${newTask.id}' would create a circular dependency.`,
+        cycleSuggestion: "Remove the dependsOn link that cycles back to this task."
+      });
 
       const resolvedActive =
         options.resolveCascade === false
           ? candidateActive
-          : resolveSchedule(candidateActive, resolveScheduleOptionsOf(remote));
+          : keepUnmovedTasks(candidateActive, resolveSchedule(candidateActive, resolveScheduleOptionsOf(remote)));
       const placed = resolvedActive.find((t) => t.id === newTask.id) ?? newTask;
 
       return {
         nextPlan: { ...remote, tasks: [...resolvedActive, ...tombstones] },
+        validated: true,
         result: {
           task: placed,
           adjustedByDependencies: placed.start !== newTask.start || placed.end !== newTask.end,
@@ -922,7 +1107,8 @@ export async function addPlanTask(
   return {
     roomId: assertRoomId(rawRoomId),
     revision: committed.revision,
-    ...committed.result
+    ...committed.result,
+    task: savedTask(committed.plan, cleanTaskId, committed.result.task)
   };
 }
 
@@ -1009,41 +1195,21 @@ export async function updatePlanTask(
       updatedTask.updatedBy = mention;
 
       const candidateActive = activeBefore.map((t) => (t.id === cleanId ? (updatedTask as unknown as Task) : t));
-      const taskValidation = validate({ ...remote, tasks: candidateActive });
-      const errors = [
-        ...taskValidation.errors.filter((e) => e.taskId === cleanId),
-        ...blockingWarningsOf(taskValidation.warnings, false).filter((w) => w.taskId === cleanId)
-      ];
-      if (
-        !errors.some((e) => e.code === "CIRCULAR_DEPENDENCY") &&
-        hasDependencyCycle(candidateActive) &&
-        !hasDependencyCycle(activeBefore)
-      ) {
-        errors.push({
-          path: "task.dependsOn",
-          taskId: cleanId,
-          code: "CIRCULAR_DEPENDENCY",
-          message: `Updating task '${cleanId}' creates a circular dependency.`,
-          suggestion: "Remove the cyclic dependsOn reference."
-        });
-      }
-      if (errors.length > 0) {
-        throw new HttpError(
-          400,
-          "INVALID_TASK",
-          `Task update for '${cleanId}' is invalid: ${formatValidationErrors(errors)}`,
-          errors
-        );
-      }
+      assertTaskChangeValid(remote, activeBefore, candidateActive, cleanId, "dependsOn" in patch, {
+        invalid: `Task update for '${cleanId}' is invalid`,
+        cycle: `Updating task '${cleanId}' creates a circular dependency.`,
+        cycleSuggestion: "Remove the cyclic dependsOn reference."
+      });
 
       const shouldResolve = options.resolveCascade !== false && scheduleChanged;
       const resolvedActive = shouldResolve
-        ? resolveSchedule(candidateActive, resolveScheduleOptionsOf(remote))
+        ? keepUnmovedTasks(candidateActive, resolveSchedule(candidateActive, resolveScheduleOptionsOf(remote)))
         : candidateActive;
       const applied = resolvedActive.find((t) => t.id === cleanId) ?? (updatedTask as unknown as Task);
 
       return {
         nextPlan: { ...remote, tasks: [...resolvedActive, ...tombstones] },
+        validated: true,
         result: {
           task: applied,
           adjustedByDependencies: applied.start !== updatedTask.start || applied.end !== updatedTask.end,
@@ -1057,7 +1223,8 @@ export async function updatePlanTask(
   return {
     roomId: assertRoomId(rawRoomId),
     revision: committed.revision,
-    ...committed.result
+    ...committed.result,
+    task: savedTask(committed.plan, cleanId, committed.result.task)
   };
 }
 
