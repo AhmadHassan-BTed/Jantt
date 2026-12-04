@@ -176,6 +176,38 @@ describe("stampLocalChanges field stamps", () => {
   });
 });
 
+describe("stampLocalChanges dates a deletion after the version of the task it removes", () => {
+  const opts = { peerId: "peer-1", nowIso: "2026-11-29T12:00:00.000Z", syncStatusProgress: false };
+  /** Last edited by a device whose clock is five minutes ahead of this one. */
+  const ahead = "2026-11-29T12:05:00.000Z#peer-2";
+  const task = (extra: Record<string, unknown> = {}) =>
+    ({ id: "t1", label: "Plan", category: "eng", start: "2026-12-01", end: "2026-12-02", ...extra }) as JanttData["tasks"][number];
+  const withTombstone = (deletedAt: string, extra: Record<string, unknown> = {}): JanttData => ({
+    ...basePlan([]),
+    meta: { tombstones: { t1: { deletedAt, entityType: "task", ...extra } } }
+  });
+
+  it("dates a chart deletion made on a clock behind the task's last edit just after that edit", () => {
+    const prev = basePlan([task({ fieldTimestamps: { label: ahead } })]);
+    const next = stampLocalChanges(prev, withTombstone("2026-11-29T12:00:00.000Z#peer-1"), opts);
+    expect(next.meta?.tombstones?.t1).toEqual({ deletedAt: "2026-11-29T12:05:00.001Z#peer-1", entityType: "task" });
+  });
+
+  it("dates an older tombstone a copy carried in (Keep my changes) anew, and a JSON removal too", () => {
+    const prev = basePlan([task({ updatedAt: "2026-11-29T11:00:00.000Z", updatedBy: "peer-2" })]);
+    const carried = stampLocalChanges(prev, withTombstone("2026-11-29T10:00:00.000Z#peer-3", { deletedBy: "carol" }), opts);
+    expect(carried.meta?.tombstones?.t1).toEqual({ deletedAt: "2026-11-29T12:00:00.000Z#peer-1", entityType: "task", deletedBy: "carol" });
+    const removed = stampLocalChanges(basePlan([task({ fieldTimestamps: { label: ahead } })]), basePlan([]), opts);
+    expect(removed.meta?.tombstones?.t1?.deletedAt).toBe("2026-11-29T12:05:00.001Z#peer-1");
+  });
+
+  it("keeps a tombstone already later than the task's last edit as it is", () => {
+    const prev = basePlan([task({ fieldTimestamps: { label: "2026-11-29T11:00:00.000Z#peer-2" } })]);
+    const tombstoned = withTombstone("2026-11-29T11:30:00.000Z#peer-1");
+    expect(stampLocalChanges(prev, tombstoned, opts).meta?.tombstones?.t1?.deletedAt).toBe("2026-11-29T11:30:00.000Z#peer-1");
+  });
+});
+
 describe("stampLocalChanges for a task brought back after a deletion", () => {
   const opts = { peerId: "peer-1", nowIso: "2026-11-29T12:00:00.000Z", syncStatusProgress: false };
   const task = (extra: Record<string, unknown> = {}) =>

@@ -522,6 +522,46 @@ describe("saveRoomDataAtomic: tasks the room deleted", () => {
   });
 });
 
+describe("saveRoomDataAtomic: tasks the room brought back", () => {
+  const task = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, label: `Task ${id}`, category: "dev", start: "2026-01-05", end: "2026-01-09", ...extra }) as unknown as JanttData["tasks"][number];
+  const RESTORED_AT = "2026-01-01T13:00:00.000Z#peer-dave";
+  /** t3 deleted at noon, then brought back (an undo or a restore) at 13:00. */
+  const restored = { meta: { title: "Roadmap" }, tasks: [task("t1"), task("t2"), task("t3", { fieldTimestamps: { label: RESTORED_AT } })] } as JanttData;
+  /** A copy from between the two: t3 still deleted. */
+  const olderCopy = {
+    meta: { title: "Roadmap", tombstones: { t3: { deletedAt: "2026-01-01T12:00:00.000Z#peer-carol", entityType: "task" } } },
+    tasks: [task("t1"), task("t2")]
+  } as JanttData;
+
+  it("refuses a copy whose deletion of a task is older than the room's version of it, with or without a base", async () => {
+    seedRoom(restored);
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data`));
+    for (const base of [restored, undefined]) {
+      let err: unknown = null;
+      try {
+        await saveRoomDataAtomic(ROOM, olderCopy, bob, base);
+      } catch (e) {
+        err = e;
+      }
+      expect(isStaleCopyError(err)).toBe(true);
+      expect((err as StaleCopyError).reason).toBe("drops-tasks");
+      expect((err as StaleCopyError).droppedTaskIds).toEqual(["t3"]);
+    }
+    expect(JSON.stringify(fake.getAt(`rooms/${ROOM}/data`))).toBe(before);
+    expect(fake.state.updates).toHaveLength(0);
+  });
+
+  it("saves a deletion made after the room's version of the task", async () => {
+    seedRoom(restored);
+    const deletion = edit(restored, { meta: { title: "Roadmap" }, tasks: [task("t1"), task("t2")] } as JanttData);
+    await expect(saveRoomDataAtomic(ROOM, deletion, bob, restored)).resolves.toMatchObject({ success: true });
+    const saved = (await getRoom(ROOM))!.data;
+    expect(saved.tasks.map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(saved.meta?.tombstones?.t3).toBeDefined();
+  });
+});
+
 describe("joinRoomViaInvite", () => {
   it("self-joins as viewer even when an invite key is supplied", async () => {
     seedRoom();

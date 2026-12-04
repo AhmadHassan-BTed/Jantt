@@ -12,6 +12,7 @@ import {
   calculatePlanHash,
   compareCompositeTimestamps,
   compositeTimestampToMillis,
+  getLatestTaskTimestamp,
   readTimestamp
 } from "@jantt/core";
 import { commandBus } from "../services/bus";
@@ -99,18 +100,27 @@ export interface StampOptions {
  * has and does not already mark deleted (`meta.tombstones` or `_deleted`). A task removed by
  * editing the JSON is then a deletion like one made in the chart (`deleteTasks`): it reaches
  * collaborators, and the room's stale-copy guard tells it apart from an older copy of the plan.
+ *
+ * Every such deletion is dated after the version of the task it removes (its latest stamp, see
+ * `stampAfter`): a tombstone `next` already holds that is not later (made on a device whose clock
+ * is behind the one that last edited the task, or an older one a copy carried in, applied through
+ * "Keep my changes") is dated anew. The deletion then wins over that version in every merge, and
+ * the room's stale-copy guard never takes it for one from before it (see `findStaleDeletions`).
  */
-function withDeletionTombstones(prev: JanttData | null, next: JanttData, deletedAt: string): JanttData {
+function withDeletionTombstones(prev: JanttData | null, next: JanttData, compositeTs: string, peerId: string): JanttData {
   const prevTasks = prev?.tasks;
   if (!Array.isArray(prevTasks) || prevTasks.length === 0) return next;
   const nextIds = new Set((next.tasks || []).map((t) => t?.id));
-  const existing = next.meta?.tombstones;
+  const existing = next.meta?.tombstones as Record<string, { deletedAt?: unknown; entityType?: unknown } | undefined> | undefined;
   let tombstones: Record<string, { deletedAt: string; entityType?: string }> | null = null;
   for (const task of prevTasks) {
     if (!task || typeof task.id !== "string" || task._deleted || nextIds.has(task.id)) continue;
-    if (hasOwn(existing, task.id)) continue;
-    tombstones ??= { ...(existing || {}) };
-    tombstones[task.id] = { deletedAt, entityType: "task" };
+    const record = hasOwn(existing, task.id) ? existing![task.id] : undefined;
+    if (record && record.entityType !== undefined && record.entityType !== "task") continue;
+    const latest = getLatestTaskTimestamp(task);
+    if (record && compareCompositeTimestamps(readTimestamp(record.deletedAt), latest) > 0) continue;
+    tombstones ??= { ...(existing || {}) } as Record<string, { deletedAt: string; entityType?: string }>;
+    tombstones[task.id] = { ...(record || {}), deletedAt: stampAfter(compositeTs, latest, peerId), entityType: "task" };
   }
   return tombstones ? { ...next, meta: { ...(next.meta || {}), tombstones } } : next;
 }
@@ -185,7 +195,7 @@ export function stampLocalChanges(
     return current;
   });
 
-  return withDeletionTombstones(prev, { ...next, tasks }, compositeTs);
+  return withDeletionTombstones(prev, { ...next, tasks }, compositeTs, peerId);
 }
 
 /** Bumps the plan revision and refreshes the content hash / sync metadata for a local commit. */

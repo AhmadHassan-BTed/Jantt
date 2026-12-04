@@ -494,6 +494,78 @@ describe("a copy that still has a task deleted in the cloud", { timeout: 20000 }
   });
 });
 
+/** The room after a teammate brought t3 back (an undo or a restore) after the deletion at DELETED_AT. */
+const RESTORED_AT = "2026-12-02T19:25:00.000Z#peer-c";
+const ROOM_T3_RESTORED = planOf(
+  task("t1", { label: "Current label" }),
+  task("t2"),
+  task("t3", { fieldTimestamps: { label: RESTORED_AT, category: RESTORED_AT, start: RESTORED_AT, end: RESTORED_AT } })
+);
+
+describe("a copy that deletes a task the cloud brought back since", { timeout: 20000 }, () => {
+  it("asks about a stored copy (paired with the room's state) that still deletes it, and writes nothing", async () => {
+    seedRoom(ROOM_T3_RESTORED);
+    await openTab(roomProject(ROOM_T3_DELETED, ROOM_T3_RESTORED));
+    await wait(1400);
+
+    expect(tab.sync.staleCopyPrompt?.reason).toBe("older-copy");
+    expect(tab.sync.staleCopyPrompt?.diff.tasksRemoved).toEqual(["Task t3"]);
+    expect(tab.sync.staleCopyPrompt?.diff.tasksAdded).toEqual([]);
+    expect(tab.sync.staleCopyPrompt?.diff.tasksModified).toEqual([]);
+    expect(roomIds()).toEqual(["t1", "t2", "t3"]);
+    expect(roomTombstones()).toBeNull();
+    expect(fake.state.transactions).toHaveLength(0);
+  });
+
+  it("the room itself refuses it, with its base and without one", async () => {
+    seedRoom(ROOM_T3_RESTORED);
+    const base = fake.getAt(`rooms/${ROOM_ID}/data`) as JanttData;
+    for (const sentBase of [base, undefined]) {
+      let err: unknown = null;
+      try {
+        await saveRoomDataAtomic(ROOM_ID, ROOM_T3_DELETED, alice, sentBase);
+      } catch (e) {
+        err = e;
+      }
+      expect(isStaleCopyError(err)).toBe(true);
+      expect((err as StaleCopyError).reason).toBe("drops-tasks");
+      expect((err as StaleCopyError).droppedTaskIds).toEqual(["t3"]);
+    }
+    expect(roomIds()).toEqual(["t1", "t2", "t3"]);
+    expect(fake.state.updates).toHaveLength(0);
+  });
+
+  it("'Keep my changes' deletes it, as the prompt listed", async () => {
+    seedRoom(ROOM_T3_RESTORED);
+    await openTab(roomProject(ROOM_T3_DELETED, ROOM_T3_RESTORED));
+    await wait(1400);
+    expect(tab.sync.staleCopyPrompt?.diff.tasksRemoved).toEqual(["Task t3"]);
+
+    await act(async () => tab.sync.resolveStaleCopy("mine"));
+    await wait(300);
+
+    expect(tab.sync.staleCopyPrompt).toBeNull();
+    expect(roomIds()).toEqual(["t1", "t2"]);
+    expect(roomTombstones()?.t3).toBeDefined();
+  });
+
+  it("a deletion made on a device whose clock is behind the task's last edit still saves", async () => {
+    const ahead = `${new Date(Date.now() + 30 * 60 * 1000).toISOString()}#peer-fast-clock`;
+    const room = planOf(task("t1", { label: "Current label" }), task("t2"), task("t3", { label: "Edited", fieldTimestamps: { label: ahead } }));
+    seedRoom(room);
+    await openTab(roomProject(room));
+    await wait(1400);
+    await act(async () => {
+      tab.editor.handleChartCommit(deleteTasks(tab.editor.parsedData!, ["t3"], `${new Date().toISOString()}#peer`));
+    });
+    await wait(1400);
+
+    expect(tab.sync.staleCopyPrompt).toBeNull();
+    expect(roomIds()).toEqual(["t1", "t2"]);
+    expect(roomTombstones()?.t3).toBeDefined();
+  });
+});
+
 describe("undo after the stale-copy prompt", { timeout: 20000 }, () => {
   it("Ctrl+Z after 'Keep my changes' takes back this device's changes only, never a teammate's", async () => {
     // Review probe L.

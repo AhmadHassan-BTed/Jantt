@@ -17,13 +17,20 @@ import {
 } from "@jantt/core";
 import { getTrustedAvatarUrl, isValidRoomId } from "../room-storage";
 import { auth, rtdb, isPermissionDeniedError } from "./firebaseConfig";
-import { StaleCopyError, findOlderTaskValues, findRevivedTasks, findUntombstonedDrops } from "./stale-copy-guard";
+import {
+  StaleCopyError,
+  findOlderTaskValues,
+  findRevivedTasks,
+  findStaleDeletions,
+  findUntombstonedDrops
+} from "./stale-copy-guard";
 
 export {
   StaleCopyError,
   isStaleCopyError,
   findOlderTaskValues,
   findRevivedTasks,
+  findStaleDeletions,
   findUntombstonedDrops
 } from "./stale-copy-guard";
 export type { StaleCopyReason, StaleCopyDetails } from "./stale-copy-guard";
@@ -695,11 +702,12 @@ export interface SaveRoomDataOptions {
  *
  * Stale-copy guard: a copy that lacks live tasks of the room without marking them deleted
  * (`meta.tombstones` or `_deleted`), that holds older values of tasks than the room state it was
- * edited from (`baseData`, else the room) without stamping them as edits, or that still has tasks
- * that state deleted without editing them since, is an older copy of the plan, not an edit.
+ * edited from (`baseData`, else the room) without stamping them as edits, that still has tasks
+ * that state deleted without editing them since, or that deletes tasks with a deletion from before
+ * that state's version of them, is an older copy of the plan, not an edit.
  * Writing it would undo other people's work (in the app or through the API), so nothing is written
  * and a `StaleCopyError` (with the room's current plan) is thrown for the caller to ask the person.
- * See `findUntombstonedDrops`, `findOlderTaskValues` and `findRevivedTasks`.
+ * See `findUntombstonedDrops`, `findStaleDeletions`, `findOlderTaskValues` and `findRevivedTasks`.
  *
  * Equality uses the full plan, not the lossy display hash, so edits to any field are kept.
  */
@@ -727,6 +735,8 @@ export async function saveRoomDataAtomic(
   let olderThanBase: string[] | null = null;
   /** Tasks its base deleted that the copy still has, not edited since (the base does not change either). */
   let revivedFromBase: string[] | null = null;
+  /** Tasks its base has that the copy deletes with a deletion from before the base's version of them. */
+  let staleDeletionsFromBase: string[] | null = null;
 
   /** Transaction update: returns the encoded plan to write, or undefined when nothing changes. */
   const mergeIntoRemote = (raw: unknown) => {
@@ -749,7 +759,12 @@ export async function saveRoomDataAtomic(
 
     // Checked on the copy itself, not on a merge result: a 3-way merge turns the copy's missing
     // tasks into deletions (with tombstones), which would hide an older copy from the check.
-    const dropped = findUntombstonedDrops(incoming, remote, base);
+    // A deletion the copy holds counts only when it is later than the version of the task it
+    // removes: a tombstone from before an edit or a restore in that state is an older copy's.
+    const staleDeletions = base
+      ? (staleDeletionsFromBase ??= findStaleDeletions(incoming, base))
+      : findStaleDeletions(incoming, remote);
+    const dropped = [...findUntombstonedDrops(incoming, remote, base), ...staleDeletions];
     // The copy's own changes are what differs from its base (the room itself without one). They
     // must be edits made on top of it: a value with an older stamp, or none, is an earlier value.
     const older = base ? (olderThanBase ??= findOlderTaskValues(incoming, base)) : findOlderTaskValues(incoming, remote);

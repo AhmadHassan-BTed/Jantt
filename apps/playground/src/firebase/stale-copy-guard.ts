@@ -27,11 +27,16 @@ import {
  * copy that still has a task the room (or its base) tombstones or soft-deletes, with no stamp later
  * than the deletion, is a copy from before it (see `findRevivedTasks`).
  *
+ * Likewise a save may delete a task the room has live only with a deletion made after the room's
+ * version of it: a copy whose tombstone of the task is not later than that version (an edit, an
+ * undo, a restore) is a copy from before it (see `findStaleDeletions`).
+ *
  * Pure module (no Firebase imports) so the sync hook and tests can use it directly.
  */
 
 export type StaleCopyReason =
-  /** The copy lacks live tasks of the room and does not mark them as deleted. */
+  /** The copy lacks live tasks of the room and does not mark them as deleted, or deletes them with a
+   * deletion from before the room's (or its base's) version of them. */
   | "drops-tasks"
   /** The copy still has tasks the room (or its base) deleted, without editing them since. */
   | "revives-tasks"
@@ -250,14 +255,38 @@ export function findRevivedTasks(copy: JanttData, reference: JanttData): string[
 }
 
 /**
+ * Tasks live in `reference` (the room, or the room state the copy was edited from) that `copy`
+ * removed with a tombstone (`meta.tombstones`) not later than the reference's version of the task
+ * (its latest stamp, `getLatestTaskTimestamp`). The reference edited or brought back the task after
+ * that deletion (an edit, an undo, a Version History restore, "Keep my changes"), so the copy is
+ * from before that: saving it would delete the task again for everyone. The mirror of
+ * `findRevivedTasks`, and the rule `reconcilePlans` uses without a base. Every deletion made in the
+ * app is stamped after the version of the task it removes (see `stampLocalChanges`), so it still
+ * saves. A tombstone without a date counts as a deletion made on purpose.
+ */
+export function findStaleDeletions(copy: JanttData, reference: JanttData): string[] {
+  const copyIds = new Set(taskList(copy).map((t) => t.id));
+  const stale: string[] = [];
+  for (const task of taskList(reference)) {
+    if (task._deleted || typeof task.id !== "string" || copyIds.has(task.id)) continue;
+    const deletedAt = readTimestamp(taskTombstone(copy, task.id)?.deletedAt);
+    if (deletedAt === undefined) continue; // no tombstone (see findUntombstonedDrops), or an undated one
+    if (compareCompositeTimestamps(deletedAt, getLatestTaskTimestamp(task)) <= 0) stale.push(task.id);
+  }
+  return stale;
+}
+
+/**
  * Whether saving `copy` over the room plan `remote` would undo work already in the room: it drops
  * live tasks it never deleted, holds older values of tasks than the room state it was edited from
- * (`base`, the room itself when unknown), or still has tasks that state deleted.
+ * (`base`, the room itself when unknown), still has tasks that state deleted, or deletes tasks with
+ * a deletion from before that state's version of them.
  */
 export function isOlderCopy(copy: JanttData, remote: JanttData, base?: JanttData | null): boolean {
   const reference = base ?? remote;
   return (
     findUntombstonedDrops(copy, remote, base).length > 0 ||
+    findStaleDeletions(copy, reference).length > 0 ||
     findOlderTaskValues(copy, reference).length > 0 ||
     findRevivedTasks(copy, reference).length > 0
   );
