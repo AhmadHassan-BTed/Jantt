@@ -94,3 +94,31 @@ export function computePlanDiff(oldPlan: JanttData | null, newPlan: JanttData): 
     summary
   };
 }
+
+/** "Added 2 tasks • Modified 1 task", or the empty-diff sentence, from the task groups only. */
+export function summarizeTaskChanges(diff: Pick<PlanDiff, "tasksAdded" | "tasksModified" | "tasksRemoved">): string {
+  const parts: string[] = [];
+  const count = (n: number) => `${n} task${n === 1 ? "" : "s"}`;
+  if (diff.tasksAdded.length > 0) parts.push(`Added ${count(diff.tasksAdded.length)}`);
+  if (diff.tasksModified.length > 0) parts.push(`Modified ${count(diff.tasksModified.length)}`);
+  if (diff.tasksRemoved.length > 0) parts.push(`Removed ${count(diff.tasksRemoved.length)}`);
+  return parts.length > 0 ? parts.join(" • ") : "No task differences";
+}
+
+/**
+ * The task part of a plan diff (added, removed, changed tasks with their fields and date
+ * changes) without plan settings, categories, people or notes: what the stale-copy and restore
+ * dialogs list.
+ */
+export function onlyTaskChanges(diff: PlanDiff): PlanDiff {
+  return {
+    tasksAdded: diff.tasksAdded,
+    tasksRemoved: diff.tasksRemoved,
+    tasksModified: diff.tasksModified,
+    metaChanged: [],
+    categoriesChanged: false,
+    peopleChanged: false,
+    notesChanged: false,
+    summary: summarizeTaskChanges(diff)
+  };
+}
