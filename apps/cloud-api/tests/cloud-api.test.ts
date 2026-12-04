@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { calculatePlanHash, decodePlanFromRtdb, type JanttData } from "@jantt/core";
 import { clearAuthCaches } from "../src/auth";
 import { createCloudApiHandler } from "../src/index";
+import { CLOUD_MCP_TOOLS } from "../src/mcp";
 import type { RtdbClient, RtdbEtagResult, RtdbPutResult } from "../src/rtdb";
 import { HttpError, type Env, type ExecutionContextLike } from "../src/types";
 
@@ -1142,6 +1143,152 @@ describe("Jantt Cloud API Worker", () => {
       });
       expect(viaBody.status).toBe(200);
       expect(rtdb.rawGet(`rooms/${roomId}/meta/taskCount`)).toBe(0);
+    });
+  });
+
+  describe("view-only access", () => {
+    // Every MCP tool, by whether it changes a room. A new tool must be added to one list (and,
+    // if it writes, to the checks below) or this test fails.
+    const READ_TOOLS = [
+      "jantt_cloud_get_guide",
+      "jantt_cloud_validate_plan",
+      "jantt_cloud_list_plans",
+      "jantt_cloud_get_plan",
+      "jantt_cloud_inspect_plan",
+      "jantt_cloud_audit_schedule",
+      "jantt_cloud_export_csv"
+    ];
+    // create_plan only creates a room the caller owns, so it needs no role on an existing room.
+    const ROOM_WRITE_TOOLS = [
+      "jantt_cloud_replace_plan",
+      "jantt_cloud_add_task",
+      "jantt_cloud_update_task",
+      "jantt_cloud_delete_task",
+      "jantt_cloud_delete_plan"
+    ];
+
+    async function grantedKey(uid: string, token: string, label: string): Promise<string> {
+      if (uid !== ADMIN_UID) {
+        await call("PUT", `/v1/admin/entitlements/${uid}`, { token: "fb-admin", body: { enabled: true, tier: "granted" } });
+      }
+      const res = await call("POST", "/v1/keys", { token, body: { label } });
+      expect(res.status).toBe(201);
+      return res.json.apiKey;
+    }
+
+    function addMember(roomId: string, uid: string, username: string, role: "editor" | "viewer") {
+      rtdb.seed(`rooms/${roomId}/members/${uid}`, { uid, username, displayName: username, role, joinedAt: "2026-11-28T10:00:00.000Z" });
+    }
+
+    async function setup() {
+      const ownerKey = await grantedKey(ADMIN_UID, "fb-admin", "Owner");
+      const viewerKey = await grantedKey(CAROL_UID, "fb-carol", "Viewer");
+      const otherKey = await grantedKey(BOB_UID, "fb-bob", "Outsider");
+      const created = await call("POST", "/v1/plans", {
+        token: ownerKey,
+        body: {
+          title: "Shared",
+          plan: {
+            meta: { title: "Shared" },
+            categories: { general: { label: "General", color: "#38BDF8" } },
+            tasks: [{ id: "t1", label: "One", category: "general", start: "2026-12-01", end: "2026-12-02" }]
+          }
+        }
+      });
+      const roomId: string = created.json.roomId;
+      addMember(roomId, CAROL_UID, "carol", "viewer");
+      return { ownerKey, viewerKey, otherKey, roomId };
+    }
+
+    function writeAttempts(roomId: string) {
+      const task = { id: "t2", label: "Two", category: "general", start: "2026-12-03", end: "2026-12-04" };
+      const plan = {
+        meta: { title: "Hijacked" },
+        categories: { general: { label: "General", color: "#38BDF8" } },
+        tasks: [{ id: "t1", label: "Hijacked", category: "general", start: "2026-12-01", end: "2026-12-02" }]
+      };
+      const rest = [
+        { name: "PUT plan", method: "PUT", path: `/v1/plans/${roomId}`, body: { plan, allowTaskRemoval: true } },
+        { name: "PATCH plan", method: "PATCH", path: `/v1/plans/${roomId}`, body: { title: "Hijacked" } },
+        { name: "DELETE plan", method: "DELETE", path: `/v1/plans/${roomId}` },
+        { name: "POST task", method: "POST", path: `/v1/plans/${roomId}/tasks`, body: task },
+        { name: "PATCH task", method: "PATCH", path: `/v1/plans/${roomId}/tasks/t1`, body: { label: "Hijacked" } },
+        { name: "DELETE task", method: "DELETE", path: `/v1/plans/${roomId}/tasks/t1` }
+      ];
+      const mcp: Record<string, Record<string, unknown>> = {
+        jantt_cloud_replace_plan: { roomId, plan, allowTaskRemoval: true },
+        jantt_cloud_add_task: { roomId, task },
+        jantt_cloud_update_task: { roomId, taskId: "t1", patch: { label: "Hijacked" } },
+        jantt_cloud_delete_task: { roomId, taskId: "t1" },
+        jantt_cloud_delete_plan: { roomId }
+      };
+      return { rest, mcp };
+    }
+
+    it("classifies every MCP tool", () => {
+      expect(CLOUD_MCP_TOOLS.map((t) => t.name).sort()).toEqual(
+        [...READ_TOOLS, ...ROOM_WRITE_TOOLS, "jantt_cloud_create_plan"].sort()
+      );
+    });
+
+    it("refuses every write route and MCP write tool to a viewer and to a non-member, and changes nothing", async () => {
+      const { viewerKey, otherKey, roomId } = await setup();
+      const roomBefore = rtdb.rawGet(`rooms/${roomId}`);
+      const { rest, mcp } = writeAttempts(roomId);
+      expect(Object.keys(mcp).sort()).toEqual([...ROOM_WRITE_TOOLS].sort());
+
+      for (const [who, key, expected] of [
+        ["viewer", viewerKey, "READ_ONLY"],
+        ["non-member", otherKey, "FORBIDDEN"]
+      ] as const) {
+        for (const attempt of rest) {
+          const res = await call(attempt.method, attempt.path, { token: key, body: attempt.body });
+          // Deleting a room is checked against the owner alone, before any role.
+          const code = attempt.name === "DELETE plan" ? "OWNER_REQUIRED" : expected;
+          expect({ who, route: attempt.name, status: res.status, code: res.json?.error?.code }).toEqual({
+            who,
+            route: attempt.name,
+            status: 403,
+            code
+          });
+        }
+        let id = 0;
+        for (const [name, args] of Object.entries(mcp)) {
+          const res = await call("POST", "/v1/mcp", {
+            token: key,
+            body: { jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args } }
+          });
+          expect({ who, tool: name, isError: res.json.result.isError }).toEqual({ who, tool: name, isError: true });
+          const text: string = res.json.result.content[0].text;
+          expect(text).toMatch(/read-only|do not have access|Only the room owner/);
+        }
+      }
+      expect(rtdb.rawGet(`rooms/${roomId}`)).toEqual(roomBefore);
+
+      // The viewer can still read the plan.
+      const read = await call("GET", `/v1/plans/${roomId}`, { token: viewerKey });
+      expect(read.status).toBe(200);
+      expect(read.json.canEdit).toBe(false);
+    });
+
+    it("lets an editor write tasks but not delete the room", async () => {
+      const { otherKey, roomId } = await setup();
+      addMember(roomId, BOB_UID, "bob", "editor");
+      const added = await call("POST", `/v1/plans/${roomId}/tasks`, {
+        token: otherKey,
+        body: { id: "t2", label: "Two", category: "general", start: "2026-12-03", end: "2026-12-04" }
+      });
+      expect(added.status).toBe(201);
+      expect(added.json.task.updatedBy).toBe("@bob");
+      const deleted = await call("DELETE", `/v1/plans/${roomId}`, { token: otherKey });
+      expect(deleted.status).toBe(403);
+      expect(deleted.json.error.code).toBe("OWNER_REQUIRED");
+
+      // Demoting the editor to viewer takes effect on the next request.
+      addMember(roomId, BOB_UID, "bob", "viewer");
+      const refused = await call("PATCH", `/v1/plans/${roomId}/tasks/t2`, { token: otherKey, body: { label: "No" } });
+      expect(refused.status).toBe(403);
+      expect(refused.json.error.code).toBe("READ_ONLY");
     });
   });
 });
