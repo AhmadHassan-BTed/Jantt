@@ -217,8 +217,9 @@ export function buildPlanLists({
       list: "shared",
       roomId,
       taskCount: project.data?.tasks?.length ?? 0,
-      // Editing a room needs a signed-in account, so a signed-out copy is view-only.
-      hideTaskCount: shouldHideCounts(project.data?.meta, project.role !== "collaborator" || !isLoggedIn),
+      // Editing a room needs a signed-in account, so a signed-out copy is view-only. An engine-locked
+      // owner or editor (role "viewer") keeps an editor's counts, as in the views.
+      hideTaskCount: shouldHideCounts(project.data?.meta, !isLoggedIn || (project.role !== "collaborator" && !project.engineLocked)),
       updatedAt: project.updatedAt,
       data: project.data,
       roleLabel: project.role === "collaborator" ? "Editor" : "Viewer",

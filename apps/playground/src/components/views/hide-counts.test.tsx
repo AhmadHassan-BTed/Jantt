@@ -668,6 +668,16 @@ describe("hideCounts: dialogs", () => {
     expect(withoutKey.shared[0].hideTaskCount).toBe(false);
   });
 
+  it("plan manager: an engine-locked owner's or editor's room copy keeps its task count, as in the views", () => {
+    // Its role is "viewer" (the engine lock makes the room view only), yet it keeps an editor's counts.
+    const lists = (isLoggedIn: boolean) => buildPlanLists({
+      customProjects: [cached({ role: "viewer", engineLocked: true })], ownedRooms: [], sharedRooms: [], activeProjectId: "room-r1", isLoggedIn
+    });
+    expect(lists(true).shared[0].hideTaskCount).toBe(false);
+    // Signed out, the copy is view-only for everyone (the views decide the same).
+    expect(lists(false).shared[0].hideTaskCount).toBe(true);
+  });
+
   it("version history: restore points show no task count when hidden", () => {
     const snapshots = [{ id: "s1", timestamp: "2026-12-01T00:00:00Z", reason: "Manual", taskCount: 3, contentHash: "abcdef0123", data: plan() }];
     const modal = (hideTaskCounts: boolean) => (
