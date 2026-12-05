@@ -25,6 +25,7 @@ import {
   normalizeUsername,
   encodePlanForRtdb,
   decodePlanFromRtdb,
+  encodeRtdbKey,
   type UserProfile,
   type RoomMember,
   type RoomMemberRole,
@@ -661,10 +662,136 @@ async function readRevisionSafely(roomId: string): Promise<number> {
 }
 
 /**
+ * The raw value of `rooms/{id}/data` as this client's open room listeners last received it. Only an
+ * open room has one; the partial save builds the saved plan from it.
+ */
+const liveRoomData = new Map<string, { listeners: number; raw: unknown; loaded: boolean }>();
+
+/** More changed parts than this take the whole-plan save. */
+const MAX_PARTIAL_PARTS = 16;
+
+interface PlanPart {
+  /** Path under `rooms/{id}/data`, in stored (encoded) form. */
+  path: string;
+  /** The plan's top-level key ("tasks" for a task). */
+  key: string;
+  base: unknown;
+  next: unknown;
+}
+
+/** A part sanitized exactly as the whole-plan save sanitizes it inside a plan. */
+function sanitizePart(key: string, value: unknown): unknown {
+  if (key === "tasks") return sanitizePlanForJson({ tasks: [value] } as unknown as JanttData).tasks[0];
+  return (sanitizePlanForJson({ tasks: [], [key]: value } as unknown as JanttData) as unknown as Record<string, unknown>)[key];
+}
+
+/** A stored part, decoded and sanitized for comparison with the editor's plans. */
+function readPart(key: string, raw: unknown): unknown {
+  if (raw === null || raw === undefined) return undefined;
+  const decoded = (decodePlanFromRtdb({ [key === "tasks" ? "item" : key]: raw }) as Record<string, unknown>)[
+    key === "tasks" ? "item" : key
+  ];
+  return sanitizePart(key, decoded);
+}
+
+/**
+ * The parts of the plan an edit changed, when it changed only existing tasks in place and other
+ * top-level values (meta, categories, notes, ...): each changed task (by its position, which the
+ * edit did not move) and each changed top-level value. Null when the edit added, removed or
+ * reordered tasks, removed a top-level value, or changed too much: those take the whole-plan save.
+ */
+function changedParts(base: JanttData, next: JanttData): PlanPart[] | null {
+  const parts: PlanPart[] = [];
+  const left = base as unknown as Record<string, unknown>;
+  const right = next as unknown as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+    if (isSamePlanData(left[key], right[key])) continue;
+    if (encodeRtdbKey(key) !== key || isEmptyValue(right[key])) return null;
+    if (key !== "tasks") {
+      parts.push({ path: key, key, base: left[key], next: right[key] });
+      continue;
+    }
+    const before = Array.isArray(left.tasks) ? (left.tasks as Array<{ id?: unknown }>) : [];
+    const after = Array.isArray(right.tasks) ? (right.tasks as Array<{ id?: unknown }>) : [];
+    if (before.length !== after.length) return null;
+    for (let i = 0; i < after.length; i++) {
+      if (!before[i] || !after[i] || typeof after[i].id !== "string" || before[i].id !== after[i].id) return null;
+      if (!isSamePlanData(before[i], after[i])) parts.push({ path: `tasks/${i}`, key, base: before[i], next: after[i] });
+    }
+  }
+  return parts.length <= MAX_PARTIAL_PARTS ? parts : null;
+}
+
+/**
+ * Saves an edit by writing only the parts it changed, each with its own compare-and-set
+ * transaction: a part is written only while the room still holds the base's value there (a task
+ * that moved, or that a teammate or the API changed, aborts it). Other clients then receive only
+ * the changed parts, and this client is sent back only those, not the whole plan.
+ *
+ * Returns the saved plan, or null when the edit needs the whole-plan save (a 3-way merge): no base,
+ * the room not open in this client, a structural edit, or any part changed in the room since the
+ * base. Parts already written by then are the edit's own values, which that merge keeps.
+ */
+async function savePartsAtomic(roomId: string, incoming: JanttData, base: JanttData | undefined): Promise<JanttData | null> {
+  const live = liveRoomData.get(roomId);
+  if (!base || !live?.loaded || live.raw === null || live.raw === undefined) return null;
+  const parts = changedParts(base, incoming);
+  if (!parts || parts.length === 0) return null;
+
+  const committed = new Map<string, unknown>();
+  for (const part of parts) {
+    let state: "write" | "same" | "changed" = "changed";
+    const result = await runTransaction(
+      ref(rtdb, `rooms/${roomId}/data/${part.path}`),
+      (raw: unknown) => {
+        const current = readPart(part.key, raw);
+        if (isSamePlanData(current, part.next)) {
+          state = "same";
+          return undefined;
+        }
+        if (current === undefined || !isSamePlanData(current, part.base)) {
+          // Not loaded, moved, or changed in the room since the base: the whole-plan merge decides.
+          state = "changed";
+          return undefined;
+        }
+        state = "write";
+        return encodePlanForRtdb(part.next);
+      },
+      { applyLocally: false }
+    );
+    if (state === "write" && result.committed) {
+      committed.set(part.path, result.snapshot.val());
+    } else if (state === "same") {
+      committed.set(part.path, encodePlanForRtdb(part.next));
+    } else {
+      return null;
+    }
+  }
+
+  // The saved plan: the room as this client holds it, with the written parts.
+  const raw = structuredClone((liveRoomData.get(roomId)?.raw ?? live.raw) as Record<string, unknown>);
+  for (const [path, value] of committed) {
+    const [key, index] = path.split("/");
+    if (index === undefined) raw[key] = value;
+    else {
+      const list = raw[key];
+      if (Array.isArray(list)) list[Number(index)] = value;
+      else if (list && typeof list === "object") (list as Record<string, unknown>)[index] = value;
+      else return null;
+    }
+  }
+  return decodePlanFromRtdb(raw as unknown as JanttData);
+}
+
+/**
  * Saves room data with a compare-and-set transaction on `rooms/{id}/data` only, merging
  * concurrent remote edits 3-way against `baseData`, then stamps the meta leaves
  * (revision, contentHash, updatedAt, counts). Edit access is checked up front and enforced
  * by the database rules; either refusal surfaces as "Permission denied".
+ *
+ * An edit of existing tasks or other top-level values of an open room is written part by part
+ * (`savePartsAtomic`), so a save does not send the whole plan back and forth; anything else, and
+ * any part a teammate changed meanwhile, takes the whole-plan transaction and its merge.
  *
  * Equality uses the full plan, not the lossy display hash, so edits to any field are kept.
  */
@@ -712,19 +839,21 @@ export async function saveRoomDataAtomic(
   };
 
   const commit = assertCanEdit(roomId, user.uid)
-    .then(() =>
-      runTransaction(ref(rtdb, `rooms/${roomId}/data`), mergeIntoRemote, { applyLocally: false })
-    )
-    .then(async (result) => {
-      if (unchanged) {
+    .then(async () => {
+      const saved = await savePartsAtomic(roomId, incoming, base);
+      if (saved) return { saved };
+      return { whole: await runTransaction(ref(rtdb, `rooms/${roomId}/data`), mergeIntoRemote, { applyLocally: false }) };
+    })
+    .then(async ({ saved, whole }: { saved?: JanttData; whole?: Awaited<ReturnType<typeof runTransaction>> }) => {
+      if (!saved && unchanged) {
         return { success: true, revision: await readRevisionSafely(roomId), data: nextData };
       }
-      if (!result.committed) {
+      if (!saved && !whole?.committed) {
         throw new Error("Failed to save room data atomically. The room may have been deleted or modified.");
       }
 
-      const committed = result.snapshot.val();
-      const data = committed ? decodePlanFromRtdb(committed as JanttData) : nextData;
+      const committed = saved ? null : whole!.snapshot.val();
+      const data = saved ?? (committed ? decodePlanFromRtdb(committed as JanttData) : nextData);
       let revision = 1;
       try {
         revision = await stampRoomMeta(roomId, data);
@@ -915,6 +1044,10 @@ export function listenToRoom(
     }
   };
 
+  const live = liveRoomData.get(roomId) ?? { listeners: 0, raw: null, loaded: false };
+  live.listeners += 1;
+  liveRoomData.set(roomId, live);
+
   const unsubscribers = [
     onValue(
       ref(rtdb, `rooms/${roomId}/meta`),
@@ -935,6 +1068,8 @@ export function listenToRoom(
     onValue(
       ref(rtdb, `rooms/${roomId}/data`),
       (snap) => {
+        live.raw = snap.val();
+        live.loaded = true;
         data = snap.exists() ? decodePlanFromRtdb(snap.val() as JanttData) : null;
         dataHash = data ? calculatePlanHash(data) : "";
         schedule();
@@ -944,7 +1079,10 @@ export function listenToRoom(
   ];
 
   return () => {
+    if (!active) return;
     active = false;
     for (const stop of unsubscribers) stop();
+    live.listeners -= 1;
+    if (live.listeners <= 0 && liveRoomData.get(roomId) === live) liveRoomData.delete(roomId);
   };
 }
