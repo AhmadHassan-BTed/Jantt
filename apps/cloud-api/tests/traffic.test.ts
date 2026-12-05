@@ -286,6 +286,16 @@ describe("database traffic of the local server", () => {
     expect((db.read(`rooms/${roomId}/data`) as { tasks: { label: string }[] }).tasks[0].label).toBe("York");
   });
 
+  it("a batch for another board's key saves nothing", async () => {
+    const { roomId, revision } = await cachedRoom(["York"]);
+    const task = plan("B", ["x"]).tasks[0];
+    const wrong = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [task], expectedRevision: revision, expectedKey: "k2" });
+    expect(wrong.status).toBe(409);
+    expect(wrong.json.error.code).toBe("BOARD_KEY_MISMATCH");
+    const right = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [task], expectedRevision: revision, expectedKey: "k1" });
+    expect(right.status).toBe(200);
+  });
+
   it("a batch naming an id twice, or a tombstone as an upsert, is refused", async () => {
     const { roomId } = await cachedRoom(["York"]);
     const task = plan("B", ["x"]).tasks[0];

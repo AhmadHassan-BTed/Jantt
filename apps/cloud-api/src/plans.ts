@@ -935,6 +935,15 @@ export async function replaceAccountPlan(
 
 const MAX_BATCH_ITEMS = 1000;
 
+/** The room is the board of `key`: data.meta.coldimailBoard equals it, or (no meta key) every category
+ * id ends with "-<key>" (a writer's fallback for a server that dropped the meta key). */
+function carriesBoardKey(plan: JanttData, key: string): boolean {
+  const found = (plan.meta as Record<string, unknown> | undefined)?.coldimailBoard;
+  if (typeof found === "string" && found) return found === key;
+  const ids = plan.categories && typeof plan.categories === "object" ? Object.keys(plan.categories) : [];
+  return ids.length > 0 && ids.every((id) => id.endsWith(`-${key}`));
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -967,11 +976,15 @@ export async function batchUpdateAccountPlan(
     meta?: unknown;
     categories?: unknown;
     expectedRevision?: unknown;
+    expectedKey?: unknown;
     strict?: unknown;
   },
   rtdb: RtdbClient,
   nowMs: number = Date.now()
 ) {
+  if (input.expectedKey !== undefined && (typeof input.expectedKey !== "string" || !input.expectedKey)) {
+    throw new HttpError(400, "INVALID_BODY", "Field 'expectedKey' must be a non-empty string.");
+  }
   const upserts = input.upserts ?? [];
   if (!Array.isArray(upserts) || upserts.length > MAX_BATCH_ITEMS) {
     throw new HttpError(400, "INVALID_BODY", "Field 'upserts' must be a list of tasks.");
@@ -1008,6 +1021,9 @@ export async function batchUpdateAccountPlan(
           "REVISION_MISMATCH",
           `Expected revision ${input.expectedRevision}, but current cloud revision is ${meta.revision}.`
         );
+      }
+      if (typeof input.expectedKey === "string" && !carriesBoardKey(remote, input.expectedKey)) {
+        throw new HttpError(409, "BOARD_KEY_MISMATCH", "This room does not carry the expected board key. Nothing was saved.");
       }
       const tasks: Task[] = Array.isArray(remote.tasks) ? [...remote.tasks] : [];
       const at = new Map<string, number>();
