@@ -504,8 +504,6 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const [lastSyncTime, setLastSyncTime] = useState<Date>(() => new Date());
   const [onlineUsers, setOnlineUsers] = useState<RoomPresence[]>([]);
   const [isActiveRoomMember, setIsActiveRoomMember] = useState(false);
-  /** The owner or an editor of the active room, held to view only because the room is engine-owned. */
-  const [isEngineLockedEditor, setIsEngineLockedEditor] = useState(false);
   /** Edits of this user that merges with teammates' changes replaced, until restored or dismissed. */
   const [syncConflicts, setSyncConflicts] = useState<ConflictRecord[]>([]);
   /** True while the tab has been hidden long enough to stop listening to the room (see roomStreamTiming). */
@@ -831,12 +829,13 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const proj = getActiveProject();
       if (!user || !proj || proj.source !== "room" || proj.roomId !== ctx.roomId) {
         setIsActiveRoomMember(false);
-        setIsEngineLockedEditor(false);
         return;
       }
       const { isMember, role, engineLocked } = deriveAccess(room, user);
       setIsActiveRoomMember(isMember);
-      setIsEngineLockedEditor(engineLocked);
+      // Kept with the project, as the role is: when the room opens again its views know the lock
+      // from the first render (an engine-locked owner's role is "viewer", which hides counts).
+      if (Boolean(proj.engineLocked) !== engineLocked) patchRoomProject(ctx.roomId, { engineLocked }, true);
       const lostMembership = !isMember && memberSeenRef.current === ctx.roomId;
       memberSeenRef.current = isMember ? ctx.roomId : null;
       if (proj.role === role && !lostMembership) return;
@@ -1098,6 +1097,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
                   roomId: undefined,
                   secretKey: undefined,
                   role: undefined,
+                  engineLocked: undefined,
                   etag: undefined,
                   revision: undefined,
                   lastSyncedAt: undefined,
@@ -1312,7 +1312,6 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     if (!activeRoomId) {
       ctxRef.current = null;
       setIsActiveRoomMember(false);
-      setIsEngineLockedEditor(false);
       clearLostEdits();
       releaseHold();
       setCloudCheck({ result: null, message: "", at: 0 });
@@ -1356,7 +1355,6 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     lastSnapshotRef.current = null;
     stashedSnapshotRef.current = null;
     setIsActiveRoomMember(false);
-    setIsEngineLockedEditor(false);
     clearLostEdits();
     releaseHold();
     setCloudCheck({ result: null, message: "", at: 0 });
@@ -1554,7 +1552,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   // ─── Actions ───────────────────────────────────────────────────────────────
   /** Makes a room the active plan and loads it into the editor. */
   const activateRoom = useCallback(
-    (payload: FullRoomPayload, roomId: string, role: RoomRole) => {
+    (payload: FullRoomPayload, roomId: string, role: RoomRole, engineLocked = false) => {
       // Persist (and push) the edits of the plan being left, as a plan switch does.
       commandBus.emit("FLUSH_SAVE", undefined);
       const now = new Date().toISOString();
@@ -1568,8 +1566,9 @@ export function useRoomSync(options: UseRoomSyncOptions) {
             ...existing,
             name: payload.meta?.title || existing.name,
             allowViewerForks: payload.meta?.allowViewerForks !== false,
-            // Signed out, the snapshot cannot tell editors apart: keep the known role until sign-in.
-            role: userProfileRef.current ? role : existing.role ?? role
+            // Signed out, the snapshot cannot tell editors apart: keep the known role and lock until sign-in.
+            role: userProfileRef.current ? role : existing.role ?? role,
+            engineLocked: userProfileRef.current ? engineLocked : existing.engineLocked
           }
         : {
             id,
@@ -1580,6 +1579,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
             source: "room",
             roomId,
             role,
+            engineLocked,
             revision: Number(payload.meta?.revision) || 0,
             etag: calculatePlanHash(payload.data),
             lastSyncedAt: now
@@ -1670,8 +1670,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         if (payload.meta.roomId && payload.meta.roomId !== roomId) {
           throw new Error("The room's data does not match its link.");
         }
-        const { role } = deriveAccess(payload, userProfileRef.current);
-        activateRoom(payload, roomId, role);
+        const { role, engineLocked } = deriveAccess(payload, userProfileRef.current);
+        activateRoom(payload, roomId, role, engineLocked);
         o.showToast(`Opened room "${payload.meta.title || roomId}" (${role === "collaborator" ? "can edit" : "view only"}).`);
         return true;
       } catch (err) {
@@ -2070,7 +2070,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     /** True when the signed-in user is the owner or on the active room's member list. */
     isActiveRoomMember,
     /** True when the owner or an editor views an engine-owned room (view only for everyone). */
-    isEngineLockedEditor: Boolean(activeRoomId) && isEngineLockedEditor,
+    isEngineLockedEditor: Boolean(activeRoomId && userProfile && activeProj?.engineLocked),
     activeSecretKey,
     onlineUsers,
     allowViewerForks: !activeRoomId || activeProj?.allowViewerForks !== false,

@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { calculatePlanHash, type JanttData } from "@jantt/core";
+import { calculatePlanHash, shouldHideCounts, type JanttData } from "@jantt/core";
 import type { SavedProject } from "../types";
 import type { FullRoomPayload, UserProfile } from "../firebase/types";
 
@@ -125,6 +125,8 @@ interface HarnessState {
 }
 
 let latest: HarnessState;
+/** Every render's active plan and the access the hook reported for it. */
+const renders: Array<{ activeId: string; role: string; engineLocked: boolean }> = [];
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 const toasts: string[] = [];
@@ -153,6 +155,7 @@ function Harness({ projects: initialProjects, activeId: initialActiveId, user }:
     userProfile: user
   });
   latest = { sync, projects, activeId, parsed, setActiveId, setParsed, setProjects };
+  renders.push({ activeId, role: sync.activeRoomRole, engineLocked: sync.isEngineLockedEditor });
   return null;
 }
 
@@ -191,6 +194,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
   toasts.length = 0;
   snapshots.length = 0;
+  renders.length = 0;
   mocks.listeners.clear();
   mocks.roomExists.value = true;
   for (const fn of [mocks.createRoom, mocks.joinRoomViaInvite, mocks.getRoom, mocks.saveRoomDataAtomic]) fn.mockReset();
@@ -239,6 +243,52 @@ describe("useRoomSync", () => {
     await act(async () => latest.setParsed(plan([{ label: "edited here" }])));
     await settle(120000);
     expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+  });
+
+  describe("an engine-locked owner of a plan that hides counts from viewers", () => {
+    // The app hides the counts, and the views send a requested Health view to the timeline, when
+    // the room is view only and not engine-locked (App's hideCountsForViewer). Each render counts:
+    // one such render flickers the counts and loses the person's Health view.
+    const data = { ...plan([{}]), meta: { title: "Plan", hideCounts: true } } as JanttData;
+    const lockedPayload = () => {
+      const payload = roomPayload(data, null);
+      payload.meta.ownerUid = alice.uid;
+      payload.meta.engineOwned = true;
+      return payload;
+    };
+    const hidesCounts = (render: (typeof renders)[number]) =>
+      shouldHideCounts(data.meta, render.role === "viewer" && !render.engineLocked);
+
+    it("keeps the counts and the Health view on every render when the room opens again", async () => {
+      const local: SavedProject = { id: "local-1", name: "Local", updatedAt: "", data: plan([{}]), source: "local" };
+      await mount([roomProject(data), local], PROJECT_ID, alice);
+      await emitRoom(lockedPayload());
+      expect(latest.sync.isEngineLockedEditor).toBe(true);
+      await act(async () => latest.setActiveId(local.id));
+
+      renders.length = 0;
+      // Back to the room: it is reset, and its first snapshot has not arrived yet.
+      await act(async () => latest.setActiveId(PROJECT_ID));
+      await settle();
+      await emitRoom(lockedPayload());
+      const inRoom = renders.filter((r) => r.activeId === PROJECT_ID);
+      expect(inRoom.length).toBeGreaterThan(1);
+      expect(inRoom.every((r) => r.role === "viewer")).toBe(true);
+      expect(inRoom.filter(hidesCounts)).toEqual([]);
+    });
+
+    it("keeps them from the first render when the room is opened by its id", async () => {
+      mocks.getRoom.mockResolvedValue(lockedPayload());
+      await mount([], "default", alice);
+      renders.length = 0;
+      await act(async () => void (await latest.sync.handleJoinRoom(ROOM_ID)));
+      await settle();
+      await emitRoom(lockedPayload());
+      const inRoom = renders.filter((r) => r.activeId === PROJECT_ID);
+      expect(inRoom.length).toBeGreaterThan(1);
+      expect(inRoom.filter(hidesCounts)).toEqual([]);
+      expect(latest.projects.find((p) => p.id === PROJECT_ID)?.role).toBe("viewer");
+    });
   });
 
   it("stops listening to the room in a long-hidden tab and listens again when it is shown", async () => {
