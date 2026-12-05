@@ -30,9 +30,15 @@ export interface RtdbClient {
 const CACHEABLE_PATH = /^rooms\/[^/]+\/data$/;
 export const DEFAULT_ROOM_DATA_CACHE_BYTES = 32 * 1024 * 1024;
 
+/** Memory a cached text takes: a JavaScript string can hold two bytes per UTF-16 unit. */
+function memoryBytes(text: string): number {
+  return text.length * 2;
+}
+
 /**
  * The last known value (as the database's JSON text) and ETag of room data paths, least recently used
- * first out, bounded by the total text length. Shared by every request of this isolate. A hit is never
+ * first out, bounded by the memory the texts take (two bytes per UTF-16 unit, whatever the alphabet).
+ * Shared by every request of this isolate. A hit is never
  * served as current on its own: reads revalidate it with If-None-Match (304, no body) and writes send
  * it as If-Match (412 carries the current value).
  */
@@ -53,13 +59,13 @@ export class EtagCache {
 
   set(key: string, etag: string, text: string): void {
     this.delete(key);
-    if (text.length > this.maxBytes) return;
+    if (memoryBytes(text) > this.maxBytes) return;
     this.entries.set(key, { etag, text });
-    this.bytes += text.length;
+    this.bytes += memoryBytes(text);
     for (const [oldest, entry] of this.entries) {
       if (this.bytes <= this.maxBytes) break;
       this.entries.delete(oldest);
-      this.bytes -= entry.text.length;
+      this.bytes -= memoryBytes(entry.text);
     }
   }
 
@@ -67,7 +73,7 @@ export class EtagCache {
     const hit = this.entries.get(key);
     if (hit) {
       this.entries.delete(key);
-      this.bytes -= hit.text.length;
+      this.bytes -= memoryBytes(hit.text);
     }
   }
 

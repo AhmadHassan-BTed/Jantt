@@ -347,4 +347,15 @@ describe("database traffic of the local server", () => {
     expect(batch.status).toBe(200);
     expect((db.read(`rooms/${plainId}/meta`) as Record<string, unknown>).engineOwned).toBe(true);
   });
+
+  it("the room cache counts the memory a text takes, two bytes per character in any alphabet", () => {
+    const cache = new EtagCache(1000);
+    cache.set("a", "e1", "x".repeat(400));
+    expect(cache.totalBytes).toBe(800);
+    cache.set("b", "e2", "ü".repeat(300)); // 600 bytes: the older entry goes
+    expect(cache.size).toBe(1);
+    expect(cache.get("a")).toBeUndefined();
+    cache.set("c", "e3", "€".repeat(600)); // larger than the whole cache: not kept
+    expect(cache.get("c")).toBeUndefined();
+  });
 });
