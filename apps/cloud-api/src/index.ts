@@ -42,7 +42,7 @@ import {
   updatePlanTask,
   validatePlanPayload
 } from "./plans";
-import { FirebaseRtdbClient, type RtdbClient } from "./rtdb";
+import { DEFAULT_ROOM_DATA_CACHE_BYTES, FirebaseRtdbClient, sharedEtagCache, type RtdbClient } from "./rtdb";
 import { HttpError, type Env, type ExecutionContextLike, type FetchLike } from "./types";
 
 const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
@@ -225,7 +225,8 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
     const accessToken = isLocalDatabaseUrl(dbUrl)
       ? () => Promise.resolve(EMULATOR_ADMIN_TOKEN)
       : () => getServiceAccountAccessToken(env, fetchFn, deps.nowMs?.() ?? Date.now());
-    return new FirebaseRtdbClient(dbUrl, accessToken, fetchFn);
+    const cacheBytes = env.ROOM_DATA_CACHE_BYTES === undefined ? DEFAULT_ROOM_DATA_CACHE_BYTES : Number(env.ROOM_DATA_CACHE_BYTES);
+    return new FirebaseRtdbClient(dbUrl, accessToken, fetchFn, sharedEtagCache(cacheBytes));
   };
 
   return async function handleRequest(

@@ -1,0 +1,235 @@
+/**
+ * Database traffic of the real request handler and the real FirebaseRtdbClient, over a fake RTDB that
+ * speaks the REST protocol the emulator speaks (ETag, If-Match with 412 carrying the current value,
+ * If-None-Match with 304, print=silent, an echo on a conditional PUT). It counts the bytes the server
+ * downloads from the database, per path.
+ */
+import { beforeEach, describe, expect, it } from "vitest";
+import { canonicalPlanHash } from "../src/canonical";
+import { sha256Hex } from "../src/crypto";
+import { createCloudApiHandler } from "../src/index";
+import { EtagCache, FirebaseRtdbClient } from "../src/rtdb";
+import type { Env, FetchLike } from "../src/types";
+
+const DB = "http://127.0.0.1:9400";
+const API_KEY = "jnt_live_traffictesttraffictest00";
+const UID = "uid-traffic";
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+class FakeRtdb {
+  root: { [key: string]: Json } = {};
+  downloads: { method: string; path: string; status: number; bytes: number }[] = [];
+
+  private segments(path: string): string[] {
+    return path.split("/").filter(Boolean).map(decodeURIComponent);
+  }
+
+  read(path: string): Json {
+    let node: Json = this.root;
+    for (const seg of this.segments(path)) {
+      if (!node || typeof node !== "object" || Array.isArray(node) || !(seg in node)) return null;
+      node = (node as { [key: string]: Json })[seg];
+    }
+    return node ?? null;
+  }
+
+  write(path: string, value: Json): void {
+    const segs = this.segments(path);
+    if (segs.length === 0) {
+      this.root = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as { [key: string]: Json };
+      return;
+    }
+    let node = this.root;
+    for (const seg of segs.slice(0, -1)) {
+      if (!node[seg] || typeof node[seg] !== "object" || Array.isArray(node[seg])) node[seg] = {};
+      node = node[seg] as { [key: string]: Json };
+    }
+    const leaf = segs[segs.length - 1];
+    if (value === null) delete node[leaf];
+    else node[leaf] = JSON.parse(JSON.stringify(value));
+  }
+
+  async etagOf(path: string): Promise<string> {
+    return (await sha256Hex(JSON.stringify(this.read(path)))).slice(0, 28);
+  }
+
+  bytes(filter: (d: { method: string; path: string }) => boolean = () => true): number {
+    return this.downloads.filter(filter).reduce((sum, d) => sum + d.bytes, 0);
+  }
+
+  fetch: FetchLike = async (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const path = url.pathname.replace(/\.json$/, "").replace(/^\/+/, "");
+    const method = init?.method || "GET";
+    const headers = new Headers(init?.headers);
+    const silent = url.searchParams.get("print") === "silent";
+    const ifMatch = headers.get("If-Match");
+    const ifNoneMatch = headers.get("If-None-Match");
+    const answer = (status: number, body: string | null, etag?: string) => {
+      this.downloads.push({ method, path, status, bytes: body ? body.length : 0 });
+      const h: Record<string, string> = {};
+      if (etag) h.ETag = etag;
+      return new Response(body, { status, headers: h });
+    };
+    if (silent && (ifMatch || ifNoneMatch)) return answer(400, '{"error":"mixing"}');
+    if (method === "GET") {
+      const etag = await this.etagOf(path);
+      if (ifNoneMatch && ifNoneMatch === etag) return answer(304, null, etag);
+      return answer(200, JSON.stringify(this.read(path)), headers.get("X-Firebase-ETag") ? etag : undefined);
+    }
+    const body = init?.body ? (JSON.parse(String(init.body)) as Json) : null;
+    if (method === "PUT") {
+      if (ifMatch && ifMatch !== (await this.etagOf(path))) {
+        return answer(412, JSON.stringify(this.read(path)), await this.etagOf(path));
+      }
+      this.write(path, body);
+      return silent ? answer(204, null) : answer(200, JSON.stringify(this.read(path)), await this.etagOf(path));
+    }
+    if (method === "PATCH") {
+      for (const [sub, value] of Object.entries((body || {}) as { [key: string]: Json })) {
+        this.write(path ? `${path}/${sub}` : sub, value);
+      }
+      return silent ? answer(204, null) : answer(200, JSON.stringify(body));
+    }
+    if (method === "DELETE") {
+      this.write(path, null);
+      return silent ? answer(204, null) : answer(200, "null");
+    }
+    return answer(405, null);
+  };
+}
+
+function plan(title: string, labels: string[]) {
+  return {
+    meta: { title, coldimailBoard: "k1" },
+    categories: { a: { label: "A", color: "#112233" } },
+    tasks: labels.map((label, i) => ({
+      id: `cm-${i}`,
+      label,
+      category: "a",
+      start: "2026-12-01",
+      end: "2026-12-20",
+      status: "in-progress",
+      progress: 0.5,
+      notes: "x".repeat(400)
+    }))
+  };
+}
+
+describe("database traffic of the local server", () => {
+  let db: FakeRtdb;
+  let handler: ReturnType<typeof createCloudApiHandler>;
+  let env: Env;
+
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await handler(
+      new Request(`http://127.0.0.1:8787${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      }),
+      env
+    );
+    return { status: res.status, json: (await res.json()) as Record<string, any> };
+  };
+  const dataDownloads = (roomId: string, method?: string) =>
+    db.downloads.filter((d) => d.path === `rooms/${roomId}/data` && (!method || d.method === method));
+
+  beforeEach(async () => {
+    db = new FakeRtdb();
+    db.write(`api_keys/hashes/${await sha256Hex(API_KEY)}`, { uid: UID, keyId: "key_t", prefix: "p", createdAt: "2026-12-05" });
+    db.write(`api_entitlements/${UID}`, { uid: UID, enabled: true, tier: "admin", grantedAt: "x", grantedBy: "x", updatedAt: "x" });
+    db.write(`users/${UID}`, { uid: UID, username: "traffic" });
+    // a fresh cache per test (the shared isolate cache would carry rooms between tests)
+    const cache = new EtagCache(8 * 1024 * 1024);
+    handler = createCloudApiHandler({
+      fetchFn: db.fetch,
+      createRtdb: (e) => {
+        // the real client, with this test's cache and the emulator token path
+        return new FirebaseRtdbClient(e.FIREBASE_DATABASE_URL as string, async () => "owner", db.fetch, cache);
+      }
+    });
+    env = { FIREBASE_DATABASE_URL: DB };
+  });
+
+  it("create downloads no room data and answers the canonical hash of what it saved", async () => {
+    const desired = plan("Board", ["York", "UIUC", "Duke"]);
+    const created = await call("POST", "/v1/plans", { title: "Board", plan: desired });
+    expect(created.status).toBe(201);
+    expect(created.json.savedHash).toBe(await canonicalPlanHash(desired));
+    expect(dataDownloads(created.json.roomId)).toEqual([]);
+    expect(db.downloads.filter((d) => d.method === "PATCH").every((d) => d.bytes === 0)).toBe(true);
+  });
+
+  it("a read the server already holds is revalidated with no body; a write after it reads nothing", async () => {
+    const { json: created } = await call("POST", "/v1/plans", { title: "Board", plan: plan("Board", ["York", "UIUC"]) });
+    const roomId: string = created.roomId;
+
+    const first = await call("GET", `/v1/plans/${roomId}`);
+    expect(first.status).toBe(200);
+    const firstRead = dataDownloads(roomId, "GET");
+    expect(firstRead).toHaveLength(1);
+    expect(firstRead[0].status).toBe(200);
+    expect(firstRead[0].bytes).toBeGreaterThan(800);
+
+    const again = await call("GET", `/v1/plans/${roomId}`);
+    expect(again.json.plan).toEqual(first.json.plan);
+    const second = dataDownloads(roomId, "GET")[1];
+    expect(second.status).toBe(304);
+    expect(second.bytes).toBe(0);
+
+    const before = db.downloads.length;
+    const desired = plan("Board", ["York", "UIUC changed"]);
+    const replaced = await call("PUT", `/v1/plans/${roomId}`, { plan: desired, expectedRevision: first.json.meta.revision });
+    expect(replaced.status).toBe(200);
+    expect(replaced.json.savedHash).toBe(await canonicalPlanHash(desired));
+    const duringWrite = db.downloads.slice(before);
+    expect(duringWrite.filter((d) => d.path === `rooms/${roomId}/data` && d.method === "GET")).toEqual([]);
+    // the one room-sized download of a write is RTDB's echo of a conditional PUT
+    expect(duringWrite.filter((d) => d.path === `rooms/${roomId}/data`).map((d) => d.method)).toEqual(["PUT"]);
+  });
+
+  it("a write against a room changed behind the server's back: one 412 with the current value, no read, nothing lost", async () => {
+    const { json: created } = await call("POST", "/v1/plans", { title: "Board", plan: plan("Board", ["York", "UIUC"]) });
+    const roomId: string = created.roomId;
+    const read = await call("GET", `/v1/plans/${roomId}`);
+    // an old browser tab writes straight into the database (not through the server)
+    const raw = db.read(`rooms/${roomId}/data`) as { tasks: { label: string }[] };
+    raw.tasks[1].label = "UIUC from a browser";
+    db.write(`rooms/${roomId}/data`, raw as unknown as Json);
+
+    const before = db.downloads.length;
+    const desired = plan("Board", ["York", "UIUC engine"]);
+    const replaced = await call("PUT", `/v1/plans/${roomId}`, { plan: desired, expectedRevision: read.json.meta.revision });
+    expect(replaced.status).toBe(200);
+    const writes = db.downloads.slice(before).filter((d) => d.path === `rooms/${roomId}/data`);
+    expect(writes.map((d) => `${d.method} ${d.status}`)).toEqual(["PUT 412", "PUT 200"]);
+    const stored = db.read(`rooms/${roomId}/data`) as { tasks: { label: string }[] };
+    expect(stored.tasks.map((t) => t.label)).toEqual(["York", "UIUC engine"]);
+  });
+
+  it("a stale cached room still guards removals: a task added behind the server's back is not dropped", async () => {
+    const { json: created } = await call("POST", "/v1/plans", { title: "Board", plan: plan("Board", ["York"]) });
+    const roomId: string = created.roomId;
+    await call("GET", `/v1/plans/${roomId}`);
+    const raw = db.read(`rooms/${roomId}/data`) as { tasks: Json[] };
+    raw.tasks.push({ id: "added-by-hand", label: "New", category: "a", start: "2026-12-01", end: "2026-12-02" });
+    db.write(`rooms/${roomId}/data`, raw as unknown as Json);
+
+    const replaced = await call("PUT", `/v1/plans/${roomId}`, { plan: plan("Board", ["York 2"]) });
+    expect(replaced.status).toBe(409);
+    expect(replaced.json.error.code).toBe("TASK_REMOVAL_BLOCKED");
+    expect(replaced.json.error.details.droppedTaskIds).toEqual(["added-by-hand"]);
+    const stored = db.read(`rooms/${roomId}/data`) as { tasks: { id: string }[] };
+    expect(stored.tasks.map((t) => t.id)).toEqual(["cm-0", "added-by-hand"]);
+  });
+
+  it("deleting a room forgets it: a later read finds nothing", async () => {
+    const { json: created } = await call("POST", "/v1/plans", { title: "Board", plan: plan("Board", ["York"]) });
+    const roomId: string = created.roomId;
+    await call("GET", `/v1/plans/${roomId}`);
+    expect((await call("DELETE", `/v1/plans/${roomId}`)).status).toBe(200);
+    expect((await call("GET", `/v1/plans/${roomId}`)).json.error.code).toBe("ROOM_NOT_FOUND");
+  });
+});

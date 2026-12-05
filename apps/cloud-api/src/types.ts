@@ -25,6 +25,11 @@ export interface Env {
   ALLOW_DEV_ORIGINS?: string;
   /** Maximum non-revoked API keys per user account (default: 10). */
   MAX_KEYS_PER_USER?: string;
+  /**
+   * Bytes of room data this isolate keeps with their ETags (default 32 MiB; "0" turns it off). Reads
+   * revalidate them with If-None-Match and writes send them as If-Match, so they are never served stale.
+   */
+  ROOM_DATA_CACHE_BYTES?: string;
   /** Optional Cloudflare Workers Rate Limiting binding. */
   RATE_LIMITER?: RateLimiterBinding;
 }

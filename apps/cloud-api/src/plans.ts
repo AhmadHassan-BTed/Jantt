@@ -21,7 +21,8 @@ import {
   type WorkingCalendar
 } from "@jantt/core";
 import { isSafeRtdbKey } from "./auth";
-import type { RtdbClient } from "./rtdb";
+import { canonicalPlanHash } from "./canonical";
+import type { RtdbClient, RtdbEtagResult } from "./rtdb";
 import {
   HttpError,
   type PublicProfile,
@@ -402,7 +403,8 @@ export async function getAccountPlan(
 ) {
   const roomId = assertRoomId(rawRoomId);
   const { meta, role } = await loadAuthorizedRoomMeta(uid, roomId, rtdb, false);
-  const rawData = await rtdb.get<JanttData>(`rooms/${roomId}/data`);
+  // Revalidated against the database (If-None-Match) when this process holds the room: no body if unchanged.
+  const { value: rawData } = await rtdb.getWithEtag<JanttData>(`rooms/${roomId}/data`);
   const decoded: JanttData = rawData ? sanitizePlanForJson(decodePlanFromRtdb(rawData)) : { tasks: [] };
   const plan = options.includeDeleted ? decoded : stripDeletedItems(decoded);
 
@@ -495,6 +497,7 @@ export async function createAccountPlan(
     noteCount: liveNotes.length
   };
 
+  const savedHash = await canonicalPlanHash(sanitized);
   await rtdb.patch("", {
     [`rooms/${roomId}/meta`]: meta,
     [`rooms/${roomId}/members/${uid}`]: ownerMember,
@@ -506,6 +509,7 @@ export async function createAccountPlan(
     roomId,
     role: "owner" as const,
     meta,
+    savedHash,
     plan: stripDeletedItems(sanitized)
   };
 }
@@ -683,7 +687,13 @@ async function mutatePlanWithCas<TResult>(
   }) => CasMutationOutcome<TResult>,
   nowMs: number = Date.now(),
   casOptions: { strict?: boolean; checkPlanSyntaxWarnings?: boolean } = {}
-): Promise<{ revision: number; meta: Omit<RoomMetadata, "secretKey">; plan: JanttData; result: TResult }> {
+): Promise<{
+  revision: number;
+  meta: Omit<RoomMetadata, "secretKey">;
+  plan: JanttData;
+  savedHash: string;
+  result: TResult;
+}> {
   const roomId = assertRoomId(rawRoomId);
   const [{ meta, role }, user] = await Promise.all([
     loadAuthorizedRoomMeta(uid, roomId, rtdb, true),
@@ -692,12 +702,19 @@ async function mutatePlanWithCas<TResult>(
   const mention = `@${user.username}`;
   const now = new Date(nowMs).toISOString();
 
+  const dataPath = `rooms/${roomId}/data`;
+  // The room as this process last saw it, with its ETag: written against with If-Match, so a stale
+  // copy costs a 412 (which carries the current value), never a lost update. No read before the write.
+  let basis: RtdbEtagResult<Record<string, unknown>> | null = rtdb.cached?.<Record<string, unknown>>(dataPath) ?? null;
+
   for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
     if (attempt > 0) {
       await sleepMs(15 + Math.floor(Math.random() * 45));
     }
+    const known = basis;
+    basis = null;
     const [{ value: rawRemote, etag }, latestMeta] = await Promise.all([
-      rtdb.getWithEtag<Record<string, unknown>>(`rooms/${roomId}/data`),
+      known ? Promise.resolve(known) : rtdb.getWithEtag<Record<string, unknown>>(dataPath),
       attempt === 0 ? Promise.resolve(meta) : rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`)
     ]);
     const currentMeta = latestMeta ? stripLegacySecret(latestMeta) : meta;
@@ -736,9 +753,12 @@ async function mutatePlanWithCas<TResult>(
     // Everything the meta needs is computed before the data write: a request killed on its CPU
     // limit then saves nothing, instead of leaving new data under the old revision and contentHash.
     const nextContentHash = calculatePlanHash(sanitizedNext);
+    const savedHash = await canonicalPlanHash(sanitizedNext);
     const liveNoteCount = liveNoteCountOf(sanitizedNext);
-    const putResult = await rtdb.put(`rooms/${roomId}/data`, encoded, etag);
+    const putResult = await rtdb.put(dataPath, encoded, etag);
     if (!putResult.ok && putResult.status === 412) {
+      // The refusal carries the current value and ETag: the next attempt starts from it, no read.
+      basis = (putResult.current as RtdbEtagResult<Record<string, unknown>> | undefined) ?? null;
       continue;
     }
 
@@ -803,6 +823,7 @@ async function mutatePlanWithCas<TResult>(
       revision: updatedMeta.revision,
       meta: updatedMeta,
       plan: stripDeletedItems(sanitizedNext),
+      savedHash,
       result: outcome.result
     };
   }
@@ -893,6 +914,7 @@ export async function replaceAccountPlan(
     roomId: assertRoomId(rawRoomId),
     revision: committed.revision,
     meta: committed.meta,
+    savedHash: committed.savedHash,
     plan: committed.plan
   };
 }
@@ -947,6 +969,7 @@ export async function patchAccountPlan(
     roomId: assertRoomId(rawRoomId),
     revision: committed.revision,
     meta: committed.meta,
+    savedHash: committed.savedHash,
     // The tasks were re-sent as stored, not copied through the sanitizer, so the response is.
     plan: sanitizePlanForJson(committed.plan)
   };
