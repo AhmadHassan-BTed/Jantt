@@ -61,8 +61,11 @@ class FakeRtdb {
   uploads: { method: string; path: string; bytes: number; body: string }[] = [];
   /** ETags unlike the emulator's (as a database whose ETags the server cannot compute). */
   etagSalt = "";
-  /** Called before each request is applied; a throw stands for a write killed on the way. */
-  beforeRequest: ((method: string, path: string, body: Json) => void) | null = null;
+  /**
+   * Called (and awaited) before each request is applied: a throw stands for a write killed on the way,
+   * a promise for a request held in the network.
+   */
+  beforeRequest: ((method: string, path: string, body: Json) => void | Promise<void>) | null = null;
 
   private segments(path: string): string[] {
     return path.split("/").filter(Boolean).map(decodeURIComponent);
@@ -91,8 +94,9 @@ class FakeRtdb {
     }
     const leaf = segs[segs.length - 1];
     if (value === null) {
-      if (Array.isArray(node) && Number(leaf) === node.length - 1) node.pop();
-      else delete node[leaf];
+      delete node[leaf];
+      // the database has no arrays, only index keys: a list whose last keys went is a shorter list
+      if (Array.isArray(node)) while (node.length > 0 && node[node.length - 1] === undefined) node.pop();
     } else node[leaf] = JSON.parse(JSON.stringify(value));
   }
 
@@ -120,14 +124,14 @@ class FakeRtdb {
     };
     if (silent && (ifMatch || ifNoneMatch)) return answer(400, '{"error":"mixing"}');
     if (method === "GET") {
-      this.beforeRequest?.(method, path, null);
+      await this.beforeRequest?.(method, path, null);
       const etag = await this.etagOf(path);
       if (ifNoneMatch && ifNoneMatch === etag) return answer(304, null, etag);
       return answer(200, JSON.stringify(this.read(path)), headers.get("X-Firebase-ETag") ? etag : undefined);
     }
     const body = init?.body ? (JSON.parse(String(init.body)) as Json) : null;
     if (method !== "GET") this.uploads.push({ method, path, bytes: init?.body ? String(init.body).length : 0, body: String(init?.body ?? "") });
-    this.beforeRequest?.(method, path, body);
+    await this.beforeRequest?.(method, path, body);
     if (method === "PUT") {
       if (ifMatch && ifMatch !== (await this.etagOf(path))) {
         return answer(412, JSON.stringify(this.read(path)), await this.etagOf(path));
@@ -136,6 +140,10 @@ class FakeRtdb {
       return silent ? answer(204, null) : answer(200, JSON.stringify(this.read(path)), await this.etagOf(path));
     }
     if (method === "PATCH") {
+      const keys = Object.keys((body || {}) as object).map((k) => k.replace(/^\/+|\/+$/g, ""));
+      if (keys.some((a) => keys.some((b) => a !== b && b.startsWith(`${a}/`)))) {
+        return answer(400, '{"error":"Invalid data; path is an ancestor of another path"}');
+      }
       for (const [sub, value] of Object.entries((body || {}) as { [key: string]: Json })) {
         this.write(path ? `${path}/${sub}` : sub, value);
       }
@@ -177,6 +185,7 @@ describe("database traffic of the local server", () => {
   let db: FakeRtdb;
   let handler: ReturnType<typeof createCloudApiHandler>;
   let env: Env;
+  let clockMs = 0;
 
   const call = async (method: string, path: string, body?: unknown, key: string = API_KEY) => {
     const res = await handler(
@@ -201,7 +210,9 @@ describe("database traffic of the local server", () => {
     db.write(`users/${UID}`, { uid: UID, username: "traffic" });
     // a fresh cache per test (the shared isolate cache would carry rooms between tests)
     const cache = new EtagCache(8 * 1024 * 1024);
+    clockMs = Date.parse("2026-12-05T15:00:00Z");
     handler = createCloudApiHandler({
+      nowMs: () => clockMs,
       fetchFn: db.fetch,
       createRtdb: (e) => {
         // the real client, with this test's cache and the emulator token path
@@ -452,6 +463,7 @@ describe("database traffic of the local server", () => {
       [
         `rooms/${roomId}/data/tasks/7`,
         `rooms/${roomId}/meta/contentHash`,
+        `rooms/${roomId}/meta/dataRevision`,
         `rooms/${roomId}/meta/noteCount`,
         `rooms/${roomId}/meta/taskCount`,
         `rooms/${roomId}/meta/updatedAt`,
@@ -463,6 +475,7 @@ describe("database traffic of the local server", () => {
     expect(writes[1].bytes).toBeLessThan(JSON.stringify(next.tasks[7]).length + 700);
     const meta = db.read(`rooms/${roomId}/meta`) as Record<string, unknown>;
     expect(meta.revision).toBe(revision + 1);
+    expect(meta.dataRevision).toBe(revision + 1);
     expect(meta.taskCount).toBe(count);
 
     // the next manifest check is a 304: the server kept the new data under the ETag it has
@@ -502,6 +515,7 @@ describe("database traffic of the local server", () => {
     const after = db.read(`rooms/${roomId}`) as { data: Json; meta: Record<string, Json> };
     expect(after.data).toEqual(before.data);
     expect(after.meta).toEqual({ ...before.meta, revision: revision + 1 });
+    expect(after.meta.dataRevision).toBe(revision); // the lock is ahead of the rows: visible in the meta
 
     // the next manifest check shows the rows as stored: the change is missing, not hidden
     const check = await call("GET", `/v1/plans/${roomId}/manifest`);
@@ -519,9 +533,118 @@ describe("database traffic of the local server", () => {
     });
     expect(repaired.status).toBe(200);
     expect(repaired.json.revision).toBe(revision + 2);
+    expect((db.read(`rooms/${roomId}/meta`) as Record<string, unknown>).dataRevision).toBe(revision + 2);
     expect(repaired.json.manifest).toEqual(await planManifest(next));
     expect(await storedHash(roomId)).toBe(await canonicalPlanHash(next));
     expect((await call("GET", `/v1/plans/${roomId}/manifest`)).json.manifest).toEqual(await planManifest(next));
+  });
+
+  // -- a row write still in flight: nobody writes on the rows it is about to replace -----------------
+  const held = () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    return { gate, release };
+  };
+  const secondServer = () => {
+    const cache = new EtagCache(8 * 1024 * 1024);
+    return createCloudApiHandler({
+      nowMs: () => clockMs,
+      fetchFn: db.fetch,
+      createRtdb: (e) => new FirebaseRtdbClient(e.FIREBASE_DATABASE_URL as string, async () => "owner", db.fetch, cache)
+    });
+  };
+  const callOn = async (h: ReturnType<typeof createCloudApiHandler>, method: string, path: string, body?: unknown) => {
+    const res = await h(
+      new Request(`http://127.0.0.1:8787${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      }),
+      env
+    );
+    return { status: res.status, json: (await res.json()) as Record<string, any> };
+  };
+
+  it("on one server, a write sent while another one's rows are in flight waits for them and keeps both", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(8));
+    const { gate, release } = held();
+    let holding = true;
+    db.beforeRequest = async (method, path) => {
+      if (holding && method === "PATCH" && path === "") {
+        holding = false;
+        await gate; // the first write's rows sit in the network
+      }
+    };
+    const a = withRow(desired, 5, { label: "first write" });
+    const first = call("POST", `/v1/plans/${roomId}/batch`, { upserts: [a.tasks[5]], expectedRevision: revision });
+    await new Promise((r) => setTimeout(r, 30));
+    // the engine, having seen no answer, sends a newer row (the retry of a timeout)
+    const b = withRow(a, 5, { label: "second write" });
+    const second = call("POST", `/v1/plans/${roomId}/batch`, { upserts: [b.tasks[5]] });
+    await new Promise((r) => setTimeout(r, 30));
+    release();
+    const [one, two] = await Promise.all([first, second]);
+    expect([one.status, two.status]).toEqual([200, 200]);
+    expect(two.json.revision).toBe(revision + 2);
+    expect(two.json.manifest).toEqual(await planManifest(b));
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(b));
+  });
+
+  it("on another server, a write that finds rows in flight looks again, then writes on them; both kept", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(8));
+    const { gate, release } = held();
+    let holding = true;
+    db.beforeRequest = async (method, path) => {
+      if (holding && method === "PATCH" && path === "") {
+        holding = false;
+        await gate;
+      }
+    };
+    const a = withRow(desired, 1, { label: "server A" });
+    const first = call("POST", `/v1/plans/${roomId}/batch`, { upserts: [a.tasks[1]], expectedRevision: revision });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(db.read(`rooms/${roomId}/meta/revision`)).toBe(revision + 1); // A holds the lock, rows not landed
+    const b = withRow(a, 6, { label: "server B" });
+    const second = callOn(secondServer(), "POST", `/v1/plans/${roomId}/batch`, { upserts: [b.tasks[6]] });
+    setTimeout(release, 250); // A's rows land while B is looking again
+    const [one, two] = await Promise.all([first, second]);
+    expect([one.status, two.status]).toEqual([200, 200]);
+    expect(two.json.revision).toBe(revision + 2);
+    expect(two.json.manifest).toEqual(await planManifest(b));
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(b));
+  });
+
+  it("a lock whose rows never came (a server killed between them): 503 until the lease ends, then taken over", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(8));
+    db.write(`rooms/${roomId}/meta/revision`, revision + 1); // another server locked, then died
+    const next = withRow(desired, 2, { status: "completed", progress: 1 });
+    const body = { upserts: [next.tasks[2]], expectedRevision: revision + 1 };
+    const early = await call("POST", `/v1/plans/${roomId}/batch`, body);
+    expect([early.status, early.json.error?.code]).toEqual([503, "ROOM_WRITE_PENDING"]);
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(desired));
+    clockMs += 10_000;
+    expect((await call("POST", `/v1/plans/${roomId}/batch`, body)).status).toBe(503);
+    clockMs += 25_000; // 35 s since this server first saw the lock without rows
+    const taken = await call("POST", `/v1/plans/${roomId}/batch`, body);
+    expect(taken.status).toBe(200);
+    expect(taken.json.revision).toBe(revision + 2);
+    expect((db.read(`rooms/${roomId}/meta`) as Record<string, unknown>).dataRevision).toBe(revision + 2);
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(next));
+  });
+
+  it("an engine room made before the commit marker takes the whole-room write once, then rows", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(6));
+    db.write(`rooms/${roomId}/meta/dataRevision`, null); // as boards-io's server left its rooms
+    const one = withRow(desired, 1, { status: "completed", progress: 1 });
+    const u0 = db.uploads.length;
+    expect((await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [one.tasks[1]], expectedRevision: revision })).status).toBe(200);
+    expect(writesSince(u0).map((u) => `${u.method} ${u.path}`)).toContain(`PUT rooms/${roomId}/data`);
+    expect((db.read(`rooms/${roomId}/meta`) as Record<string, unknown>).dataRevision).toBe(revision + 1);
+    const two = withRow(one, 2, { status: "completed", progress: 1 });
+    const u1 = db.uploads.length;
+    expect((await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [two.tasks[2]], expectedRevision: revision + 1 })).status).toBe(200);
+    expect(writesSince(u1).map((u) => `${u.method} ${u.path}`)).toEqual([`PUT rooms/${roomId}/meta/revision`, "PATCH "]);
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(two));
   });
 
   it("a write whose PATCH landed but whose answer was lost: the next check shows it saved", async () => {
@@ -562,9 +685,10 @@ describe("database traffic of the local server", () => {
     const next = withRow(desired, 7, { status: "completed", progress: 1 });
     db.beforeRequest = (method, path) => {
       if (method === "PUT" && path === `rooms/${roomId}/meta/revision`) {
-        db.beforeRequest = null; // another server instance locks and writes its row first
+        db.beforeRequest = null; // another server instance locks and commits its row first
         db.write(`rooms/${roomId}/meta/revision`, revision + 1);
         db.write(`rooms/${roomId}/data/tasks/2/label`, "the other writer's row");
+        db.write(`rooms/${roomId}/meta/dataRevision`, revision + 1);
       }
     };
     const done = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [next.tasks[7]] });
@@ -624,7 +748,7 @@ describe("database traffic of the local server", () => {
     const replaced = await call("PUT", `/v1/plans/${roomId}`, { plan: enginePlan(labels(3)), allowTaskRemoval: true });
     expect(replaced.status).toBe(200);
     const list = (db.read(`rooms/${roomId}/data`) as { tasks: unknown[] }).tasks;
-    expect(Array.isArray(list) && list.every((t) => t !== null && t !== undefined)).toBe(true);
+    expect(Array.isArray(list) && Object.keys(list).length === list.length && !list.includes(null)).toBe(true);
     expect((await call("GET", `/v1/plans/${roomId}`)).json.plan.tasks.map((t: { id: string }) => t.id)).toEqual(["cm-0", "cm-1", "cm-2"]);
     expect(await storedHash(roomId)).toBe(await canonicalPlanHash(enginePlan(labels(3))));
   });

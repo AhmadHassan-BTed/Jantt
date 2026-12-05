@@ -18,7 +18,7 @@ export interface RtdbClient {
   get<T>(path: string): Promise<T | null>;
   getWithEtag<T>(path: string): Promise<RtdbEtagResult<T>>;
   put<T>(path: string, value: T, ifMatchEtag?: string | null): Promise<RtdbPutResult>;
-  patch(path: string, updates: Record<string, unknown>): Promise<void>;
+  patch(path: string, updates: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<void>;
   delete(path: string): Promise<void>;
   /**
    * The value and ETag this process last read or wrote at `path`, without a request (null when it
@@ -37,7 +37,26 @@ export interface RtdbClient {
    * is on). For small values that may be a little old, such as a user's handle for edit stamps.
    */
   memo?<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T>;
+  /**
+   * Runs `fn` after every earlier `fn` of the same `key` in this isolate has finished (a queue per key);
+   * `fn` learns whether it had to wait. Writes of one engine-owned room go one at a time through it.
+   */
+  exclusive?<T>(key: string, fn: (waited: boolean) => Promise<T>): Promise<T>;
+  /** State this isolate keeps about engine-room locks (see plans.ts), one per database. */
+  lockState?(): EngineLockState;
 }
+
+/** What this isolate knows about revision locks of engine-owned rooms ("<room>@<revision>" keys). */
+export interface EngineLockState {
+  /** When this isolate first found the room's lock held at that revision with no rows committed. */
+  tornSince: Map<string, number>;
+  /** Locks whose row write failed here without a timeout: no row write of theirs can still land. */
+  failed: Set<string>;
+}
+
+const MAX_LOCK_STATE_ENTRIES = 10_000;
+const lockStates = new Map<string, EngineLockState>();
+const queues = new Map<string, Promise<void>>();
 
 const sharedMemos = new Map<string, { at: number; value: unknown }>();
 const MAX_MEMO_ENTRIES = 10_000;
@@ -60,6 +79,9 @@ function memoryBytes(text: string): number {
  */
 export class EtagCache {
   private readonly entries = new Map<string, { etag: string; text: string }>();
+  /** Write queues and lock knowledge of this isolate (kept with its cache: one per isolate). */
+  readonly queues = new Map<string, Promise<void>>();
+  readonly lockStates = new Map<string, EngineLockState>();
   private bytes = 0;
 
   constructor(readonly maxBytes: number) {}
@@ -91,6 +113,21 @@ export class EtagCache {
       this.entries.delete(key);
       this.bytes -= memoryBytes(hit.text);
     }
+  }
+
+  /**
+   * Drops every entry of `scope` at, under or above any of `paths`, in one pass: a path at or under a
+   * room's data drops that one key; a path that cannot hold room data drops nothing; only a path above
+   * room data (the root, "rooms", "rooms/<id>") scans the entries.
+   */
+  invalidateMany(scope: string, paths: string[]): void {
+    let scan = false;
+    for (const path of paths) {
+      const data = /^(rooms\/[^/]+\/data)(?:\/|$)/.exec(path);
+      if (data) this.delete(`${scope}|${data[1]}`);
+      else if (path === "" || /^rooms(?:\/[^/]+)?$/.test(path)) scan = true;
+    }
+    if (scan) for (const path of paths) this.invalidate(scope, path);
   }
 
   /** Drops every entry of `scope` at, under or above `path` ("" = the whole database). */
@@ -176,7 +213,13 @@ export class FirebaseRtdbClient implements RtdbClient {
   private async request(
     method: string,
     path: string,
-    options: { body?: unknown; headers?: Record<string, string>; allowStatus?: number[]; query?: string } = {}
+    options: {
+      body?: unknown;
+      headers?: Record<string, string>;
+      allowStatus?: number[];
+      query?: string;
+      timeoutMs?: number;
+    } = {}
   ): Promise<Response> {
     const token = await this.getAccessToken();
     const headers: Record<string, string> = {
@@ -190,11 +233,24 @@ export class FirebaseRtdbClient implements RtdbClient {
     }
 
     const doFetch = this.fetchFn;
-    const response = await doFetch(buildRtdbUrl(this.databaseUrl, path, options.query), {
-      method,
-      headers,
-      body: serialized
-    });
+    const controller = options.timeoutMs ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), options.timeoutMs) : null;
+    let response: Response;
+    try {
+      response = await doFetch(buildRtdbUrl(this.databaseUrl, path, options.query), {
+        method,
+        headers,
+        body: serialized,
+        ...(controller ? { signal: controller.signal } : {})
+      });
+    } catch (err) {
+      if (controller?.signal.aborted) {
+        throw new HttpError(504, "RTDB_TIMEOUT", `Firebase Realtime Database ${method} got no answer in ${options.timeoutMs} ms.`);
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
 
     if (options.allowStatus?.includes(response.status)) {
       return response;
@@ -307,17 +363,42 @@ export class FirebaseRtdbClient implements RtdbClient {
     return { ok: true, status: res.status, etag };
   }
 
-  async patch(path: string, updates: Record<string, unknown>): Promise<void> {
-    const res = await this.request("PATCH", path, { body: updates, query: "print=silent" });
+  async patch(path: string, updates: Record<string, unknown>, options: { timeoutMs?: number } = {}): Promise<void> {
+    const res = await this.request("PATCH", path, { body: updates, query: "print=silent", timeoutMs: options.timeoutMs });
     await res.body?.cancel?.();
     if (this.cache) {
       const base = normalizePath(path);
-      for (const sub of Object.keys(updates)) {
-        const full = normalizePath(base ? `${base}/${sub}` : sub);
-        this.cache.invalidate(this.databaseUrl, full);
-      }
-      if (Object.keys(updates).length === 0) this.cache.invalidate(this.databaseUrl, base);
+      const keys = Object.keys(updates);
+      const fulls = keys.map((sub) => normalizePath(base ? `${base}/${sub}` : sub));
+      this.cache.invalidateMany(this.databaseUrl, keys.length === 0 ? [base] : fulls);
     }
+  }
+
+  async exclusive<T>(key: string, fn: (waited: boolean) => Promise<T>): Promise<T> {
+    const queueKey = `${this.cache ? "" : "nocache:"}${this.databaseUrl}|${key}`;
+    const scoped = this.cache ? this.cache.queues : queues;
+    const before = scoped.get(queueKey);
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => (release = resolve));
+    const tail = (before ?? Promise.resolve()).then(() => mine);
+    scoped.set(queueKey, tail);
+    if (before) await before;
+    try {
+      return await fn(Boolean(before));
+    } finally {
+      release();
+      if (scoped.get(queueKey) === tail) scoped.delete(queueKey);
+    }
+  }
+
+  lockState(): EngineLockState {
+    const states = this.cache ? this.cache.lockStates : lockStates;
+    let state = states.get(this.databaseUrl);
+    if (!state || state.tornSince.size + state.failed.size > MAX_LOCK_STATE_ENTRIES) {
+      state = { tornSince: new Map(), failed: new Set() };
+      states.set(this.databaseUrl, state);
+    }
+    return state;
   }
 
   async delete(path: string): Promise<void> {

@@ -62,6 +62,8 @@ check "no output names key material" "! printf %s \"\$out\" | grep -q PRIVATE"
 chmod 600 "$work/closed/sa.json"
 out="$(env -u ENGINE_API_KEY_IDS JANTT_SA_FILE="$work/closed/sa.json" bash "$here/run-production.sh" 2>&1)"; code=$?
 check "engine key id missing: refused (78) before anything starts" "[ $code -eq 78 ] && printf %s \"\$out\" | grep -q ENGINE_API_KEY_IDS"
+out="$(ENGINE_API_KEY_IDS=" , " JANTT_SA_FILE="$work/closed/sa.json" bash "$here/run-production.sh" 2>&1)"; code=$?
+check "engine key ids empty after parsing: refused (78)" "[ $code -eq 78 ] && printf %s \"\$out\" | grep -q ENGINE_API_KEY_IDS"
 
 echo "$fails failed"
 exit $(( fails > 0 ))
