@@ -1186,6 +1186,10 @@ async function mutatePlanWithCas<TResult>(
   // write is not conditional on the data, so its basis is always revalidated by the database first
   // (If-None-Match: 304 and no body when this process holds the room as stored). Every other room keeps
   // the whole-room compare-and-set below.
+  // Known cut: engineRoom is decided once, from the first read. A request that read a plain room just
+  // before its first engine write marks it engineOwned stays on the whole-room path for all its
+  // attempts, and that path takes no queue or lock, so its PUT could land between another request's
+  // lock and rows. It needs two engine requests on one room during that room's one conversion.
   const engineRoom = meta.engineOwned === true;
   // The room as this process last saw it, with its ETag: written against with If-Match, so a stale
   // copy costs a 412 (which carries the current value), never a lost update. No read before the write.
