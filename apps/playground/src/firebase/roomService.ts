@@ -707,35 +707,80 @@ const liveRoomData = new Map<string, { listeners: number; raw: unknown; loaded: 
 /** More changed parts than this take the whole-plan save. */
 const MAX_PARTIAL_PARTS = 16;
 
+/**
+ * The `data.meta` keys every editor commit restamps (see `withCommitMeta`). They are written as
+ * their own leaves; an edit that changes any other meta key (tombstones, title, baselines, ...)
+ * takes the whole-plan save, so a stale list there is never written without the merge.
+ */
+const COMMIT_META_KEYS = new Set(["revision", "updatedAt", "contentHash", "sync"]);
+
+/** Task keys that are the edit's own bookkeeping, not values a stale copy could bring back. */
+const TASK_BOOKKEEPING_KEYS = new Set(["id", "fieldTimestamps", "updatedAt", "updatedBy"]);
+
 interface PlanPart {
   /** Path under `rooms/{id}/data`, in stored (encoded) form. */
   path: string;
-  /** The plan's top-level key ("tasks" for a task). */
-  key: string;
+  /** "task" for one task, "meta" for one commit meta leaf (`sub` names it). */
+  kind: "task" | "meta";
+  sub?: string;
   base: unknown;
   next: unknown;
 }
 
 /** A part sanitized exactly as the whole-plan save sanitizes it inside a plan. */
-function sanitizePart(key: string, value: unknown): unknown {
-  if (key === "tasks") return sanitizePlanForJson({ tasks: [value] } as unknown as JanttData).tasks[0];
-  return (sanitizePlanForJson({ tasks: [], [key]: value } as unknown as JanttData) as unknown as Record<string, unknown>)[key];
+function sanitizePart(part: Pick<PlanPart, "kind" | "sub">, value: unknown): unknown {
+  if (value === undefined) return undefined;
+  if (part.kind === "task") return sanitizePlanForJson({ tasks: [value] } as unknown as JanttData).tasks[0];
+  const plan = sanitizePlanForJson({ tasks: [], meta: { [part.sub as string]: value } } as unknown as JanttData);
+  return ((plan.meta ?? {}) as Record<string, unknown>)[part.sub as string];
 }
 
 /** A stored part, decoded and sanitized for comparison with the editor's plans. */
-function readPart(key: string, raw: unknown): unknown {
+function readPart(part: Pick<PlanPart, "kind" | "sub">, raw: unknown): unknown {
   if (raw === null || raw === undefined) return undefined;
-  const decoded = (decodePlanFromRtdb({ [key === "tasks" ? "item" : key]: raw }) as Record<string, unknown>)[
-    key === "tasks" ? "item" : key
-  ];
-  return sanitizePart(key, decoded);
+  const decoded = (decodePlanFromRtdb({ item: raw } as unknown as JanttData) as unknown as Record<string, unknown>).item;
+  return sanitizePart(part, decoded);
+}
+
+function stampTime(stamp: unknown): number {
+  if (typeof stamp !== "string") return Number.NaN;
+  return Date.parse(stamp.split("#")[0]);
 }
 
 /**
- * The parts of the plan an edit changed, when it changed only existing tasks in place and other
- * top-level values (meta, categories, notes, ...): each changed task (by its position, which the
- * edit did not move) and each changed top-level value. Null when the edit added, removed or
- * reordered tasks, removed a top-level value, or changed too much: those take the whole-plan save.
+ * Whether task `next` is task `base` changed only by an edit made on top of it in this editor:
+ * every value that differs carries a field stamp later than the base's stamp for that field
+ * (every edit in the app stamps the fields it changes, see `stampLocalChanges`), and a task
+ * deleted in the base does not come back. A copy from another tab, from before an API change or
+ * from before a deletion fails this (an older or equal stamp, or none), so it takes the
+ * whole-plan save and its checks.
+ */
+function isFreshTaskEdit(base: Record<string, unknown>, next: Record<string, unknown>): boolean {
+  if (base._deleted && !next._deleted) return false;
+  const nextStamps = (next.fieldTimestamps ?? {}) as Record<string, unknown>;
+  const baseStamps = (base.fieldTimestamps ?? {}) as Record<string, unknown>;
+  const baseUpdated = stampTime(base.updatedAt);
+  // No stamp goes back or goes away (a copy with older stamps would lose later edits in merges).
+  if (stampTime(next.updatedAt) < baseUpdated) return false;
+  for (const [key, stamp] of Object.entries(baseStamps)) {
+    if (!(stampTime(nextStamps[key]) >= stampTime(stamp))) return false;
+  }
+  for (const key of new Set([...Object.keys(base), ...Object.keys(next)])) {
+    if (TASK_BOOKKEEPING_KEYS.has(key) || isSamePlanData(base[key], next[key])) continue;
+    const mine = stampTime(nextStamps[key]);
+    if (!Number.isFinite(mine)) return false;
+    const theirs = stampTime(baseStamps[key]);
+    if (Number.isFinite(theirs) ? mine <= theirs : Number.isFinite(baseUpdated) && mine <= baseUpdated) return false;
+  }
+  return true;
+}
+
+/**
+ * The parts of the plan an edit changed, when it is an in-place edit of existing tasks plus the
+ * commit's meta stamps: each changed task (by its position, which the edit did not move) and
+ * each changed commit meta leaf. Null when the edit added, removed or reordered tasks, changed
+ * any other plan value (notes, categories, other meta keys), changed a task without a fresh
+ * stamp (`isFreshTaskEdit`), or changed too much: those take the whole-plan save.
  */
 function changedParts(base: JanttData, next: JanttData): PlanPart[] | null {
   const parts: PlanPart[] = [];
@@ -743,17 +788,28 @@ function changedParts(base: JanttData, next: JanttData): PlanPart[] | null {
   const right = next as unknown as Record<string, unknown>;
   for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
     if (isSamePlanData(left[key], right[key])) continue;
-    if (encodeRtdbKey(key) !== key || isEmptyValue(right[key])) return null;
-    if (key !== "tasks") {
-      parts.push({ path: key, key, base: left[key], next: right[key] });
+    if (key === "meta") {
+      const before = left.meta ?? {};
+      const after = right.meta ?? {};
+      if (typeof before !== "object" || typeof after !== "object") return null;
+      const b = before as Record<string, unknown>;
+      const a = after as Record<string, unknown>;
+      for (const sub of new Set([...Object.keys(b), ...Object.keys(a)])) {
+        if (isSamePlanData(b[sub], a[sub])) continue;
+        if (!COMMIT_META_KEYS.has(sub) || isEmptyValue(a[sub])) return null;
+        parts.push({ path: `meta/${sub}`, kind: "meta", sub, base: b[sub], next: a[sub] });
+      }
       continue;
     }
-    const before = Array.isArray(left.tasks) ? (left.tasks as Array<{ id?: unknown }>) : [];
-    const after = Array.isArray(right.tasks) ? (right.tasks as Array<{ id?: unknown }>) : [];
+    if (key !== "tasks") return null;
+    const before = Array.isArray(left.tasks) ? (left.tasks as Array<Record<string, unknown>>) : [];
+    const after = Array.isArray(right.tasks) ? (right.tasks as Array<Record<string, unknown>>) : [];
     if (before.length !== after.length) return null;
     for (let i = 0; i < after.length; i++) {
       if (!before[i] || !after[i] || typeof after[i].id !== "string" || before[i].id !== after[i].id) return null;
-      if (!isSamePlanData(before[i], after[i])) parts.push({ path: `tasks/${i}`, key, base: before[i], next: after[i] });
+      if (isSamePlanData(before[i], after[i])) continue;
+      if (!isFreshTaskEdit(before[i], after[i])) return null;
+      parts.push({ path: `tasks/${i}`, kind: "task", base: before[i], next: after[i] });
     }
   }
   return parts.length <= MAX_PARTIAL_PARTS ? parts : null;
@@ -763,62 +819,67 @@ function changedParts(base: JanttData, next: JanttData): PlanPart[] | null {
  * Saves an edit by writing only the parts it changed, each with its own compare-and-set
  * transaction: a part is written only while the room still holds the base's value there (a task
  * that moved, or that a teammate or the API changed, aborts it). Other clients then receive only
- * the changed parts, and this client is sent back only those, not the whole plan.
+ * the changed parts, and this client is sent back only those, not the whole plan. All parts are
+ * sent at once, so a tab closed right after the save does not keep half of it back.
  *
- * Returns the saved plan, or null when the edit needs the whole-plan save (a 3-way merge): no base,
- * the room not open in this client, a structural edit, or any part changed in the room since the
- * base. Parts already written by then are the edit's own values, which that merge keeps.
+ * Returns the saved plan (`unchanged` when the room already held every part, as on a retry), or
+ * null when the edit needs the whole-plan save (a 3-way merge with its stale-copy checks): no
+ * base, the room not open in this client, an edit `changedParts` does not take, or any part
+ * changed in the room since the base. Parts already written by then are the edit's own values,
+ * which that merge keeps.
  */
-async function savePartsAtomic(roomId: string, incoming: JanttData, base: JanttData | undefined): Promise<JanttData | null> {
+async function savePartsAtomic(
+  roomId: string,
+  incoming: JanttData,
+  base: JanttData | undefined
+): Promise<{ data: JanttData; unchanged: boolean } | null> {
   const live = liveRoomData.get(roomId);
-  if (!base || !live?.loaded || live.raw === null || live.raw === undefined) return null;
+  if (!base || !live?.loaded || !live.raw || typeof live.raw !== "object") return null;
   const parts = changedParts(base, incoming);
   if (!parts || parts.length === 0) return null;
 
-  const committed = new Map<string, unknown>();
-  for (const part of parts) {
-    // Set inside the transaction callback (TypeScript cannot see that, hence the widened type).
-    let state = "changed" as "write" | "same" | "changed";
-    const result = await runTransaction(
-      ref(rtdb, `rooms/${roomId}/data/${part.path}`),
-      (raw: unknown) => {
-        const current = readPart(part.key, raw);
-        if (isSamePlanData(current, part.next)) {
-          state = "same";
-          return undefined;
-        }
-        if (current === undefined || !isSamePlanData(current, part.base)) {
-          // Not loaded, moved, or changed in the room since the base: the whole-plan merge decides.
-          state = "changed";
-          return undefined;
-        }
-        state = "write";
-        return encodePlanForRtdb(part.next);
-      },
-      { applyLocally: false }
-    );
-    if (state === "write" && result.committed) {
-      committed.set(part.path, result.snapshot.val());
-    } else if (state === "same") {
-      committed.set(part.path, encodePlanForRtdb(part.next));
-    } else {
-      return null;
-    }
-  }
+  const results = await Promise.all(
+    parts.map(async (part) => {
+      // Set inside the transaction callback (TypeScript cannot see that, hence the widened type).
+      let state = "changed" as "write" | "same" | "changed";
+      const next = sanitizePart(part, part.next);
+      const base = sanitizePart(part, part.base);
+      const result = await runTransaction(
+        ref(rtdb, `rooms/${roomId}/data/${part.path}`),
+        (raw: unknown) => {
+          const current = readPart(part, raw);
+          if (isSamePlanData(current, next)) {
+            state = "same";
+            return undefined;
+          }
+          if (current === undefined ? base !== undefined : !isSamePlanData(current, base)) {
+            // Not loaded, moved, or changed in the room since the base: the whole-plan merge decides.
+            state = "changed";
+            return undefined;
+          }
+          state = "write";
+          return encodePlanForRtdb(part.next as JanttData);
+        },
+        { applyLocally: false }
+      );
+      return { part, state, committed: result.committed, value: result.snapshot.val() as unknown };
+    })
+  );
+  if (results.some((r) => r.state === "changed" || (r.state === "write" && !r.committed))) return null;
 
-  // The saved plan: the room as this client holds it, with the written parts.
-  const raw = structuredClone((liveRoomData.get(roomId)?.raw ?? live.raw) as Record<string, unknown>);
-  for (const [path, value] of committed) {
-    const [key, index] = path.split("/");
-    if (index === undefined) raw[key] = value;
-    else {
-      const list = raw[key];
-      if (Array.isArray(list)) list[Number(index)] = value;
-      else if (list && typeof list === "object") (list as Record<string, unknown>)[index] = value;
-      else return null;
-    }
+  // The saved plan: the room as this client holds it, with the parts as written.
+  const held = liveRoomData.get(roomId)?.raw ?? live.raw;
+  if (!held || typeof held !== "object") return null;
+  const raw = structuredClone(held) as Record<string, unknown>;
+  for (const { part, state, value } of results) {
+    const stored = state === "write" ? value : encodePlanForRtdb(part.next as JanttData);
+    const [key, index] = part.path.split("/");
+    const holder = raw[key];
+    if (holder && typeof holder === "object") (holder as Record<string, unknown>)[index] = stored;
+    else if (key === "meta") raw.meta = { [index]: stored };
+    else return null;
   }
-  return decodePlanFromRtdb(raw as unknown as JanttData);
+  return { data: decodePlanFromRtdb(raw as unknown as JanttData), unchanged: results.every((r) => r.state === "same") };
 }
 
 /**
@@ -878,8 +939,9 @@ export async function saveRoomDataAtomic(
 
   const commit = assertCanEdit(roomId, user.uid)
     .then(async () => {
-      const saved = await savePartsAtomic(roomId, incoming, base);
-      if (saved) return { saved };
+      const partial = await savePartsAtomic(roomId, incoming, base);
+      if (partial?.unchanged) unchanged = true;
+      if (partial) return { saved: partial.unchanged ? undefined : partial.data };
       return { whole: await runTransaction(ref(rtdb, `rooms/${roomId}/data`), mergeIntoRemote, { applyLocally: false }) };
     })
     .then(async ({ saved, whole }: { saved?: JanttData; whole?: Awaited<ReturnType<typeof runTransaction>> }) => {
