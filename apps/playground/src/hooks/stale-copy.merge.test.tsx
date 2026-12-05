@@ -261,14 +261,12 @@ async function asleepTabSavesOver(newer: JanttData, base: JanttData = B, copy: J
 /** The room after a teammate whose clock runs `min` minutes fast renamed t1 (now, in real time). */
 const fastEdit = (min: number) => teammate(B, "t1", { label: "Fast edit" }, min);
 /** Device D (this build, correct clock) renames t1 after the fast teammate: stamped just after the fast stamp. */
-const editOnTopOfFast = () => {
-  const fast = fastEdit(120);
-  return stampLocalChanges(fast, editTask(fast, "t1", { label: "D, today" }), {
+const editOnTopOfFast = (fast: JanttData = fastEdit(120)) =>
+  stampLocalChanges(fast, editTask(fast, "t1", { label: "D, today" }), {
     peerId: "peer-d",
     nowIso: new Date().toISOString(),
     syncStatusProgress: true
   });
-};
 
 describe("server-side merge: day-old pending edits against newer values", { timeout: 30000 }, () => {
   it("A1 teammate 2 h fast: the day-old edit is refused, the newer value stays, X is asked", async () => {
@@ -286,9 +284,11 @@ describe("server-side merge: day-old pending edits against newer values", { time
   });
 
   it("A2 an edit made in this app on top of a 2 h fast stamp (stamped prior+1 ms) stays", async () => {
-    const dEdit = editOnTopOfFast();
+    // One fast value for both: built twice, a clock tick between the two would move its stamp.
+    const fast = fastEdit(120);
+    const dEdit = editOnTopOfFast(fast);
     const dStamp = dEdit.tasks[0].fieldTimestamps?.label;
-    expect(instant(dStamp)).toBe(instant(fastEdit(120).tasks[0].fieldTimestamps?.label) + 1);
+    expect(instant(dStamp)).toBe(instant(fast.tasks[0].fieldTimestamps?.label) + 1);
     await asleepTabSavesOver(dEdit);
     expect(roomLabels().t1, state({ dStamp })).toBe("D, today");
     expect(tab.sync.staleCopyPrompt?.reason, state()).toBe("older-copy");
