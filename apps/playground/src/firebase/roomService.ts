@@ -942,26 +942,29 @@ function changedParts(base: JanttData, next: JanttData): PlanPart[] | null {
  * task at most, written first (so a failed save writes nothing of the edit), then the commit's
  * meta stamps together.
  *
- * Returns the saved plan (`unchanged` when the room already held every part, as on a retry), or
- * null when the edit needs the whole-plan save (a 3-way merge with its stale-copy checks): no
- * base, the room not open in this client, an edit `changedParts` does not take, or any part
- * changed in the room since the base. Parts already written by then are the edit's own values,
- * which that merge keeps.
+ * Returns the saved plan and whether any part was written (none when the room already held every
+ * part, as on a retry). The plan is null when the edit needs the whole-plan save (a 3-way merge
+ * with its stale-copy checks): no base, the room not open in this client, an edit `changedParts`
+ * does not take, any part changed in the room since the base, or the room as held here no longer
+ * holding the task at its index. Parts already written by then are the edit's own values, which
+ * that merge keeps; `wrote` tells the caller the room's data changed even when the merge then
+ * finds nothing left to write.
  */
 async function savePartsAtomic(
   roomId: string,
   incoming: JanttData,
   base: JanttData | undefined
-): Promise<{ data: JanttData; unchanged: boolean } | null> {
+): Promise<{ data: JanttData | null; wrote: boolean }> {
+  const notSaved = { data: null, wrote: false };
   const live = liveRoomData.get(roomId);
-  if (!base || !live?.loaded || !live.raw || typeof live.raw !== "object") return null;
+  if (!base || !live?.loaded || !live.raw || typeof live.raw !== "object") return notSaved;
   const parts = changedParts(base, incoming);
-  if (!parts || parts.length === 0) return null;
+  if (!parts || parts.length === 0) return notSaved;
   // A second line behind the fresh-stamp test of changedParts: a copy the stale-copy checks
   // question against its base never takes this path. The whole-plan save runs the same checks
   // against the room inside its transaction and refuses or merges it there. (The base stands in
   // for the room: changedParts already requires the base's tasks, so the room adds no drops.)
-  if (isOlderCopy(incoming, base, base)) return null;
+  if (isOlderCopy(incoming, base, base)) return notSaved;
 
   const writePart = async (part: PlanPart) => {
     // Set inside the transaction callback (TypeScript cannot see that, hence the widened type).
@@ -996,15 +999,16 @@ async function savePartsAtomic(
   const results: Array<Awaited<ReturnType<typeof writePart>>> = [];
   if (taskPart) {
     const written = await writePart(taskPart);
-    if (failed(written)) return null;
+    if (failed(written)) return notSaved;
     results.push(written);
   }
   results.push(...(await Promise.all(parts.filter((p) => p.kind === "meta").map(writePart))));
-  if (results.some(failed)) return null;
+  const wrote = results.some((r) => r.state === "write" && r.committed);
+  if (results.some(failed)) return { data: null, wrote };
 
   // The saved plan: the room as this client holds it, with the parts as written.
   const held = liveRoomData.get(roomId)?.raw ?? live.raw;
-  if (!held || typeof held !== "object") return null;
+  if (!held || typeof held !== "object") return { data: null, wrote };
   const raw = structuredClone(held) as Record<string, unknown>;
   for (const { part, state, value } of results) {
     const stored = state === "write" ? value : encodePlanForRtdb(part.next as JanttData);
@@ -1013,13 +1017,13 @@ async function savePartsAtomic(
     if (part.kind === "task") {
       // The task must still be at its index in the room as held here (a reorder may have landed).
       const atIndex = holder && typeof holder === "object" ? (holder as Record<string, unknown>)[index] : undefined;
-      if (!atIndex || typeof atIndex !== "object" || (atIndex as { id?: unknown }).id !== part.id) return null;
+      if (!atIndex || typeof atIndex !== "object" || (atIndex as { id?: unknown }).id !== part.id) return { data: null, wrote };
     }
     if (holder && typeof holder === "object") (holder as Record<string, unknown>)[index] = stored;
     else if (key === "meta") raw.meta = { [index]: stored };
-    else return null;
+    else return { data: null, wrote };
   }
-  return { data: decodePlanFromRtdb(raw as unknown as JanttData), unchanged: results.every((r) => r.state === "same") };
+  return { data: decodePlanFromRtdb(raw as unknown as JanttData), wrote };
 }
 
 /**
@@ -1069,6 +1073,8 @@ export async function saveRoomDataAtomic(
 
   let nextData: JanttData = incoming;
   let unchanged = false;
+  /** Set when the partial save wrote parts of the edit (see `savePartsAtomic`). */
+  let wroteParts = false;
   /** Set when the guard refused the write: the room's plan, and the tasks the copy would drop, revert or revive. */
   let refused: Refusal | null = null;
   /** Tasks the copy holds older values of than its base (the base does not change between retries). */
@@ -1151,8 +1157,9 @@ export async function saveRoomDataAtomic(
         }
       }
       const partial = await savePartsAtomic(roomId, incoming, base);
-      if (partial?.unchanged) unchanged = true;
-      if (partial) return { saved: partial.unchanged ? undefined : partial.data };
+      wroteParts = partial.wrote;
+      if (partial.data && !partial.wrote) unchanged = true;
+      if (partial.data) return { saved: partial.wrote ? partial.data : undefined };
       return { whole: await runTransaction(ref(rtdb, `rooms/${roomId}/data`), mergeIntoRemote, { applyLocally: false }) };
     })
     .then(async ({ saved, whole }: { saved?: JanttData; whole?: Awaited<ReturnType<typeof runTransaction>> }) => {
@@ -1174,14 +1181,16 @@ export async function saveRoomDataAtomic(
           revivedNoteIds: revivedNotes
         });
       }
-      if (!saved && unchanged) {
+      // Parts the partial save wrote before it left the edit to the merge changed the room's data,
+      // even when the merge then found the room already holding the whole copy: the meta is stamped.
+      if (!saved && unchanged && !wroteParts) {
         return { success: true, revision: await readRevisionSafely(roomId), data: nextData };
       }
-      if (!saved && !whole?.committed) {
+      if (!saved && !unchanged && !whole?.committed) {
         throw new Error("Failed to save room data atomically. The room may have been deleted or modified.");
       }
 
-      const committed = saved ? null : whole!.snapshot.val();
+      const committed = saved || unchanged ? null : whole!.snapshot.val();
       const data = saved ?? (committed ? decodePlanFromRtdb(committed as JanttData) : nextData);
       let revision = 1;
       try {

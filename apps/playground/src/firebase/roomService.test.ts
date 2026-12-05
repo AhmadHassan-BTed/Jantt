@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { JanttData } from "@jantt/core";
+import { calculatePlanHash, type JanttData } from "@jantt/core";
 import type { FullRoomPayload, RoomMember, UserProfile } from "./dtos";
 import { fake } from "../test/fake-rtdb";
 
@@ -353,6 +353,30 @@ describe("saveRoomDataAtomic: an open room saves only what the edit changed", ()
     await saveRoomDataAtomic(ROOM, next, alice, base);
     await saveRoomDataAtomic(ROOM, next, alice, base);
     expect(fake.getAt(`rooms/${ROOM}/meta/revision`)).toBe(4);
+    stop();
+  });
+
+  it("stamps the room meta when it wrote the edit and left the saved plan to the merge (the room as held here lags)", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    // This tab's reorder save reached the room, but its echo (and the parts' echoes) did not reach
+    // this tab's listener during the save: the room as held here still has the old order.
+    const listener = [...fake.state.listeners].find((l) => l.path === `rooms/${ROOM}/data`)!;
+    const receive = listener.cb;
+    listener.cb = () => {};
+    const reordered = { ...base, tasks: [base.tasks[1], base.tasks[0]] } as JanttData;
+    fake.setAt(`rooms/${ROOM}/data/tasks`, reordered.tasks);
+    const next = edited(reordered, "Design v2", T2);
+    const result = await saveRoomDataAtomic(ROOM, next, alice, reordered);
+    listener.cb = receive;
+    // The task and the commit's meta stamps were written; the merge then found the room holding the whole edit.
+    expect([...fake.state.transactions].sort()).toEqual([...PARTS, `rooms/${ROOM}/data`].sort());
+    expect(result.data.tasks.map((t) => t.label)).toEqual(["Build", "Design v2"]);
+    // The data changed, so the room meta says so: a new revision, the saved plan's hash and count.
+    expect(result.revision).toBe(4);
+    expect(fake.getAt(`rooms/${ROOM}/meta/revision`)).toBe(4);
+    expect(fake.getAt(`rooms/${ROOM}/meta/contentHash`)).toBe(calculatePlanHash(result.data));
+    expect(fake.getAt(`rooms/${ROOM}/meta/taskCount`)).toBe(2);
     stop();
   });
 
