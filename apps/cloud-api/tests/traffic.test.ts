@@ -890,6 +890,47 @@ describe("database traffic of the local server", () => {
     30_000
   );
 
+  it(
+    "a delete waits out rows in flight and takes the lock, so a write it overtook in the room queue puts nothing back",
+    async () => {
+      // review round 3, finding 3: after its 12 s in the queue the delete went on while a write was still live
+      db.honoursAbort = true;
+      const { roomId, desired } = await engineRoom(labels(8));
+      const rows = held();
+      let slowLock = true;
+      let holdRows = true;
+      db.beforeRequest = async (method, path, body) => {
+        const keys = method === "PATCH" && path === "" && body && typeof body === "object" ? Object.keys(body) : [];
+        if (slowLock && method === "PUT" && path === `rooms/${roomId}/meta/revision`) {
+          slowLock = false;
+          await new Promise((r) => setTimeout(r, 4_500)); // a slow database: under the lock's 5 s
+        } else if (holdRows && keys.some((k) => k.startsWith(`rooms/${roomId}/data/tasks/`))) {
+          holdRows = false;
+          await rows.gate; // the row write is slow too, inside its 10 s
+        } else if (keys.includes(`rooms/${roomId}`)) {
+          setTimeout(rows.release, 50); // the write's rows reach the database just after the delete
+        }
+      };
+      const changed = withRow(desired, 2, { label: "written", status: "completed", progress: 1 });
+      const write = call("POST", `/v1/plans/${roomId}/batch`, { upserts: [changed.tasks[2]], expectedKey: "k1" });
+      await new Promise((r) => setTimeout(r, 50));
+      let deleted = await call("DELETE", `/v1/plans/${roomId}`);
+      if (deleted.status !== 200) {
+        // it waited the queue out while the write's rows were in flight: told to send again
+        expect([deleted.status, deleted.json.error?.code]).toEqual([503, "ROOM_WRITE_PENDING"]);
+        rows.release();
+        expect((await write).status).toBe(200);
+        deleted = await call("DELETE", `/v1/plans/${roomId}`);
+      }
+      expect(deleted.status).toBe(200);
+      await write;
+      // a deleted room stays deleted: no rows, stamps or owner pointer come back
+      expect(db.read(`rooms/${roomId}`)).toBeNull();
+      expect(db.read(`user_rooms/${UID}/owned/${roomId}`)).toBeNull();
+    },
+    QUEUE_WAIT_MS + 15_000
+  );
+
   it("an engine room made before the commit marker takes the whole-room write once, then rows", async () => {
     const { roomId, revision, desired } = await engineRoom(labels(6));
     db.write(`rooms/${roomId}/meta/dataRevision`, null); // as boards-io's server left its rooms

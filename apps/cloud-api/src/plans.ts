@@ -1030,25 +1030,7 @@ async function commitEngineRoomWrite(
   // The commit marker: written with the rows, atomically, so the room shows whether they landed.
   updates[`rooms/${roomId}/meta/dataRevision`] = revision + 1;
 
-  let ifMatch = rtdbEtagOf(revision);
-  let locked = false;
-  for (let tries = 0; tries < 2 && !locked; tries++) {
-    const lock = await rtdb.put(`rooms/${roomId}/meta/revision`, revision + 1, ifMatch, { timeoutMs: LOCK_TIMEOUT_MS });
-    if (lock.ok) {
-      locked = true;
-    } else if (
-      lock.status === 412 &&
-      lock.current?.value === revision &&
-      typeof lock.current.etag === "string" &&
-      lock.current.etag !== ifMatch
-    ) {
-      ifMatch = lock.current.etag; // same number, the database names its ETag another way
-      noteEtagFormMiss();
-    } else {
-      return false;
-    }
-  }
-  if (!locked) return false;
+  if (!(await takeRevisionLock(rtdb, roomId, revision))) return false;
   try {
     // Shorter than the lease, so a write that stalls is given up before anyone may take its lock over.
     await rtdb.patch("", updates, { timeoutMs: ROW_WRITE_TIMEOUT_MS });
@@ -1060,6 +1042,30 @@ async function commitEngineRoomWrite(
   }
   rtdb.remember?.(`rooms/${roomId}/data`, input.after);
   return true;
+}
+
+/**
+ * Moves rooms/{id}/meta/revision from `revision` to revision + 1, conditionally (step 1 of
+ * commitEngineRoomWrite): false when another writer moved it first.
+ */
+async function takeRevisionLock(rtdb: RtdbClient, roomId: string, revision: number): Promise<boolean> {
+  let ifMatch = rtdbEtagOf(revision);
+  for (let tries = 0; tries < 2; tries++) {
+    const lock = await rtdb.put(`rooms/${roomId}/meta/revision`, revision + 1, ifMatch, { timeoutMs: LOCK_TIMEOUT_MS });
+    if (lock.ok) return true;
+    if (
+      lock.status === 412 &&
+      lock.current?.value === revision &&
+      typeof lock.current.etag === "string" &&
+      lock.current.etag !== ifMatch
+    ) {
+      ifMatch = lock.current.etag; // same number, the database names its ETag another way
+      noteEtagFormMiss();
+    } else {
+      return false;
+    }
+  }
+  return false;
 }
 
 /** A lock request that got no answer in this long is given up: its rows are never sent. */
@@ -1738,8 +1744,21 @@ export async function deleteAccountPlan(caller: Caller, rawRoomId: string, rtdb:
   }
 
   // An engine room is deleted in its write queue, so no write of this isolate puts parts of it back.
-  if (meta.engineOwned === true && rtdb.exclusive) await rtdb.exclusive(`room:${roomId}`, () => rtdb.patch("", updates));
-  else await rtdb.patch("", updates);
+  // The queue wait is bounded, so the delete also waits out rows in flight under the lock (as a write
+  // does) and then takes the lock itself: a write that has not locked yet then fails its lock.
+  if (meta.engineOwned === true && rtdb.exclusive) {
+    await rtdb.exclusive(`room:${roomId}`, async () => {
+      const latest = await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`, { timeoutMs: ENGINE_READ_TIMEOUT_MS });
+      if (!latest) throw new HttpError(404, "ROOM_NOT_FOUND", `Cloud plan '${roomId}' was not found.`);
+      if (typeof latest.dataRevision === "number" && typeof latest.revision === "number") {
+        const settled = await settledEngineMeta(rtdb, roomId, stripLegacySecret(latest));
+        if (!(await takeRevisionLock(rtdb, roomId, settled.revision))) {
+          throw new HttpError(409, "CONCURRENT_EDIT_CONFLICT", "Cloud plan was modified concurrently. Please retry.");
+        }
+      }
+      await rtdb.patch("", updates);
+    });
+  } else await rtdb.patch("", updates);
   return { deleted: true, roomId };
 }
 
