@@ -418,10 +418,10 @@ describe.skipIf(!EMU_PORT)("database download per case (emulator)", () => {
     const room = await seedRoom(big);
     const tab1 = await openTab("tab1", [cachedProject(room)], `room-${room.roomId}`);
     await waitFor(() => tab1.state().sync.syncStatus === "in-sync");
-    await measure("a idle 1 tab", room.roomId, () => sleep(IDLE_MS), `${IDLE_MS / 1000} s`);
+    await measure("a idle 1 tab", room.roomId, async () => void (await sleep(IDLE_MS)), `${IDLE_MS / 1000} s`);
     const tab2 = await openTab("tab2", [cachedProject(room)], `room-${room.roomId}`);
     await waitFor(() => tab2.state().sync.syncStatus === "in-sync");
-    await measure("b idle 2 tabs", room.roomId, () => sleep(IDLE_MS), `${IDLE_MS / 1000} s`);
+    await measure("b idle 2 tabs", room.roomId, async () => void (await sleep(IDLE_MS)), `${IDLE_MS / 1000} s`);
     await closeAll();
   }, 3 * IDLE_MS + 180_000);
 

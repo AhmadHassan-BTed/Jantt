@@ -777,7 +777,8 @@ async function savePartsAtomic(roomId: string, incoming: JanttData, base: JanttD
 
   const committed = new Map<string, unknown>();
   for (const part of parts) {
-    let state: "write" | "same" | "changed" = "changed";
+    // Set inside the transaction callback (TypeScript cannot see that, hence the widened type).
+    let state = "changed" as "write" | "same" | "changed";
     const result = await runTransaction(
       ref(rtdb, `rooms/${roomId}/data/${part.path}`),
       (raw: unknown) => {

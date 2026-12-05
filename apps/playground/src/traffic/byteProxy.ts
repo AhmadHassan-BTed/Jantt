@@ -150,12 +150,12 @@ export class ByteProxy {
       const upTracer = new FrameTracer(label, this.trace, () => this.tracing, "up");
       this.sockets.add(client);
       this.sockets.add(upstream);
-      client.on("data", (chunk) => {
+      client.on("data", (chunk: Buffer) => {
         count.up += chunk.length;
         upTracer.push(chunk);
         upstream.write(chunk);
       });
-      upstream.on("data", (chunk) => {
+      upstream.on("data", (chunk: Buffer) => {
         count.down += chunk.length;
         tracer.push(chunk);
         client.write(chunk);
