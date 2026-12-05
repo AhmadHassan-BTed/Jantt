@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { JanttData } from "@jantt/core";
 import { stampLocalChanges } from "./useEditorState";
+import { findOlderTaskValues, findRevivedTasks, findStaleDeletions } from "../firebase/stale-copy-guard";
 
 const basePlan = (tasks: JanttData["tasks"]): JanttData => ({
   categories: { eng: { label: "Engineering", color: "#0EA5E9" } },
@@ -238,5 +239,51 @@ describe("stampLocalChanges for a task brought back after a deletion", () => {
     expect(stampLocalChanges({ ...basePlan([]), meta: note }, basePlan([task()]), opts).tasks[0].fieldTimestamps?.label).toBe(
       "2026-11-29T12:00:00.000Z#peer-1"
     );
+  });
+});
+
+describe("stampLocalChanges on top of a teammate's clock more than an hour fast", () => {
+  // The merges set aside stamps more than an hour ahead of the local clock, so these are relative to it.
+  const nowIso = new Date().toISOString();
+  const opts = { peerId: "peer-1", nowIso, syncStatusProgress: false };
+  const fastIso = new Date(Date.parse(nowIso) + 90 * 60 * 1000).toISOString();
+  const fast = `${fastIso}#peer-fast`;
+  /** `ms` milliseconds after `stamp`, by this device. */
+  const after = (stamp: string, ms = 1) => `${new Date(Date.parse(stamp.split("#")[0]) + ms).toISOString()}#peer-1`;
+  const task = (extra: Record<string, unknown> = {}) =>
+    ({ id: "t1", label: "Plan", category: "eng", start: "2026-12-01", end: "2026-12-02", ...extra }) as JanttData["tasks"][number];
+  const withTombstone = (deletedAt: string): JanttData => ({ ...basePlan([]), meta: { tombstones: { t1: { deletedAt, entityType: "task" } } } });
+
+  it("stamps an edit just after the value it replaces, and never moves a fast stamp back", () => {
+    const prev = basePlan([task({ fieldTimestamps: { label: fast, start: fast } })]);
+    // The edited copy carries an older stamp of `start` (from another tab): the fast one stays.
+    const edited = basePlan([task({ label: "Renamed", fieldTimestamps: { label: fast, start: `${nowIso}#peer-2` } })]);
+    const next = stampLocalChanges(prev, edited, opts);
+    expect(next.tasks[0].fieldTimestamps).toEqual({ label: after(fast), start: fast });
+    expect(findOlderTaskValues(next, prev)).toEqual([]);
+  });
+
+  it("dates a deletion just after a task last stamped past the skew limit", () => {
+    const prev = basePlan([task({ fieldTimestamps: { label: fast } })]);
+    // A chart deletion (`deleteTasks` dates it with this device's clock) and a JSON removal.
+    const chart = stampLocalChanges(prev, withTombstone(`${nowIso}#peer-1`), opts);
+    expect(chart.meta?.tombstones?.t1).toEqual({ deletedAt: after(fast), entityType: "task" });
+    expect(stampLocalChanges(prev, basePlan([]), opts).meta?.tombstones?.t1?.deletedAt).toBe(after(fast));
+    expect(findStaleDeletions(chart, prev)).toEqual([]);
+    // Last changed through the API by a fast clock (`updatedAt` only).
+    const apiEdited = basePlan([task({ updatedAt: fastIso, updatedBy: "@api" })]);
+    expect(stampLocalChanges(apiEdited, basePlan([]), opts).meta?.tombstones?.t1?.deletedAt).toBe(after(fast));
+  });
+
+  it("stamps an undo of that deletion after its tombstone", () => {
+    const prev = basePlan([task({ fieldTimestamps: { label: fast } })]);
+    const deleted = stampLocalChanges(prev, withTombstone(`${nowIso}#peer-1`), opts);
+    expect(deleted.meta?.tombstones?.t1?.deletedAt).toBe(after(fast));
+    // Undo brings back the plan from before the deletion, without the tombstone.
+    const undone = stampLocalChanges(deleted, prev, opts);
+    for (const field of ["label", "category", "start", "end"]) {
+      expect(undone.tasks[0].fieldTimestamps?.[field]).toBe(after(fast, 2));
+    }
+    expect(findRevivedTasks(undone, deleted)).toEqual([]);
   });
 });

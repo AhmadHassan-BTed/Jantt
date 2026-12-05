@@ -1,8 +1,7 @@
 import {
   areTasksIdentical,
   canonicalFieldJson,
-  compareCompositeTimestamps,
-  getLatestTaskTimestamp,
+  compositeTimestampToMillis,
   readTimestamp,
   type JanttData,
   type Task
@@ -30,6 +29,9 @@ import {
  * Likewise a save may delete a task the room has live only with a deletion made after the room's
  * version of it: a copy whose tombstone of the task is not later than that version (an edit, an
  * undo, a restore) is a copy from before it (see `findStaleDeletions`).
+ *
+ * "Later" here is the guard's own stamp order (`compareGuardStamps`), not the merge order of
+ * `reconcilePlans`: a teammate whose clock runs more than an hour fast still makes newer values.
  *
  * Pure module (no Firebase imports) so the sync hook and tests can use it directly.
  */
@@ -120,6 +122,67 @@ function hasTaskTombstone(plan: JanttData, id: string): boolean {
   return taskTombstone(plan, id) !== undefined;
 }
 
+const EPOCH_TIMESTAMP = "1970-01-01T00:00:00.000Z";
+
+function splitStamp(ts: string): [string, string] {
+  const hash = ts.indexOf("#");
+  return hash === -1 ? [ts, ""] : [ts.slice(0, hash), ts.slice(hash + 1)];
+}
+
+function codePointCompare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * The guard's order of composite stamps ("<ISO>#<clientId>"): positive when `a` is later, negative
+ * when `b` is, 0 when they are the same. Stamps compare by instant, then client id, then raw text,
+ * as `compareCompositeTimestamps` does; a missing or unreadable stamp is the oldest.
+ *
+ * Unlike `compareCompositeTimestamps`, a stamp far ahead of this device's clock is not set aside.
+ * The merges count a stamp more than `MAX_TIMESTAMP_SKEW_MS` (1 h) ahead as older than any other,
+ * so a broken clock cannot win every merge. The guard must not: a teammate whose clock runs more
+ * than an hour fast still made a newer value, and taking it for an older one would let a copy from
+ * before it (stamped yesterday) overwrite it, or bring back a task it deleted. Every edit, deletion
+ * and undo made in the app is stamped after what it replaces in this order (see
+ * `stampLocalChanges`), so those still save.
+ *
+ * Known limit: a value another client stamped with its own clock on top of a fast stamp (not after
+ * it) counts as older than that stamp, as it already does inside the 1 h window.
+ */
+export function compareGuardStamps(a: unknown, b: unknown): number {
+  const tsA = readTimestamp(a);
+  const tsB = readTimestamp(b);
+  if (tsA === tsB) return 0;
+  if (!tsB) return 1;
+  if (!tsA) return -1;
+  const msA = compositeTimestampToMillis(tsA);
+  const msB = compositeTimestampToMillis(tsB);
+  const readableA = Number.isFinite(msA);
+  const readableB = Number.isFinite(msB);
+  if (readableA !== readableB) return readableA ? 1 : -1;
+  if (readableA && msA !== msB) return msA > msB ? 1 : -1;
+  const [isoA, clientA] = splitStamp(tsA);
+  const [isoB, clientB] = splitStamp(tsB);
+  return codePointCompare(clientA, clientB) || codePointCompare(isoA, isoB);
+}
+
+/**
+ * Latest stamp of a task in the guard's order (`compareGuardStamps`): its `updatedAt` (with
+ * `updatedBy`) or any field stamp, whichever is later; the epoch when it has none. Core's
+ * `getLatestTaskTimestamp`, without setting aside a stamp far ahead of this device's clock.
+ */
+export function latestTaskStamp(task: Task): string {
+  const updatedAt = readTimestamp(task?.updatedAt);
+  let latest = updatedAt ? `${updatedAt}#${typeof task.updatedBy === "string" ? task.updatedBy : ""}` : EPOCH_TIMESTAMP;
+  const stamps = task?.fieldTimestamps as Record<string, unknown> | undefined;
+  if (stamps && typeof stamps === "object") {
+    for (const ts of Object.values(stamps)) {
+      if (compareGuardStamps(ts, latest) > 0) latest = ts as string;
+    }
+  }
+  return latest;
+}
+
 /**
  * Live tasks of `remote` that `copy` would drop without marking them deleted.
  *
@@ -167,14 +230,15 @@ function hasOlderValue(task: Task, ref: Task): boolean {
     const mine = fieldStamp(task, key);
     if (!mine) return true;
     const theirs = fieldStamp(ref, key);
-    if (theirs && compareCompositeTimestamps(mine, theirs) <= 0) return true;
+    if (theirs && compareGuardStamps(mine, theirs) <= 0) return true;
   }
   return false;
 }
 
 /**
  * Tasks of `copy` that hold older values than `reference` (the room, or the room state the copy
- * was edited from): a field differs and the copy did not stamp it after the reference did.
+ * was edited from): a field differs and the copy did not stamp it after the reference did (in the
+ * guard's order, `compareGuardStamps`, so a value a fast-clock teammate stamped stays the newer).
  *
  * Every edit made in the app stamps the fields it changes later than the value it replaces
  * (`fieldTimestamps`, see `stampLocalChanges`; restores, undo and "Keep my changes" go through it
@@ -200,8 +264,6 @@ export function findOlderTaskValues(copy: JanttData, reference: JanttData): stri
   return older;
 }
 
-const EPOCH_TIMESTAMP = "1970-01-01T00:00:00.000Z";
-
 /** The plan's last save time (`meta.sync.updatedAt`, else `meta.updatedAt`), as `reconcilePlans` reads it. */
 function planClock(plan: JanttData): string | undefined {
   const meta = plan.meta as Record<string, unknown> | undefined;
@@ -211,11 +273,11 @@ function planClock(plan: JanttData): string | undefined {
 }
 
 /**
- * When `reference` deleted the task `id` (`refTask` is its copy of the task, if any): the later of
- * its tombstone's `deletedAt` and its soft-deleted copy's `deletedAt` (else `updatedAt`). A deletion
- * without a readable date happened no later than the plan's last save (the epoch when unknown, so
- * only an unstamped copy counts as older). Undefined when the reference has the task live, or holds
- * no deletion of it.
+ * When `reference` deleted the task `id` (`refTask` is its copy of the task, if any): the later
+ * (`compareGuardStamps`) of its tombstone's `deletedAt` and its soft-deleted copy's `deletedAt`
+ * (else `updatedAt`). A deletion without a readable date happened no later than the plan's last
+ * save (the epoch when unknown, so only an unstamped copy counts as older). Undefined when the
+ * reference has the task live, or holds no deletion of it.
  */
 function deletionInReference(reference: JanttData, id: string, refTask: Task | undefined): string | undefined {
   if (refTask && !refTask._deleted) return undefined;
@@ -223,16 +285,17 @@ function deletionInReference(reference: JanttData, id: string, refTask: Task | u
   if (!refTask && !tombstone) return undefined;
   const stone = readTimestamp(tombstone?.deletedAt);
   const soft = refTask ? readTimestamp(refTask.deletedAt) ?? readTimestamp(refTask.updatedAt) : undefined;
-  const dated = compareCompositeTimestamps(soft, stone) >= 0 ? soft : stone;
+  const dated = compareGuardStamps(soft, stone) >= 0 ? soft : stone;
   return dated ?? planClock(reference) ?? EPOCH_TIMESTAMP;
 }
 
 /**
  * Tasks live in `copy` that `reference` (the room, or the room state the copy was edited from)
  * deleted, by a tombstone in `meta.tombstones` or a soft-deleted copy (`_deleted`), and that the
- * copy did not edit after the deletion: its latest stamp (`getLatestTaskTimestamp`) is not later
- * than the deletion's time. The rule `reconcilePlans` uses ("only edits made after the deletion
- * revive it"). Such a copy is from before the deletion: saving it would bring the task back for
+ * copy did not edit after the deletion: its latest stamp (`latestTaskStamp`) is not later than the
+ * deletion's time (`compareGuardStamps`). The rule `reconcilePlans` uses ("only edits made after the
+ * deletion revive it"), without setting aside a deletion a fast-clock teammate stamped more than an
+ * hour ahead. Such a copy is from before the deletion: saving it would bring the task back for
  * everyone and drop its tombstone. Undo of a deletion, a Version History restore and "Keep my
  * changes" stamp the task anew (after the deletion, see `stampLocalChanges`), so they still save.
  */
@@ -248,7 +311,7 @@ export function findRevivedTasks(copy: JanttData, reference: JanttData): string[
     if (ref === task) continue;
     const deletedAt = deletionInReference(reference, task.id, ref);
     if (deletedAt === undefined) continue;
-    if (compareCompositeTimestamps(getLatestTaskTimestamp(task), deletedAt) > 0) continue; // edited after the deletion
+    if (compareGuardStamps(latestTaskStamp(task), deletedAt) > 0) continue; // edited after the deletion
     revived.push(task.id);
   }
   return revived;
@@ -257,7 +320,8 @@ export function findRevivedTasks(copy: JanttData, reference: JanttData): string[
 /**
  * Tasks live in `reference` (the room, or the room state the copy was edited from) that `copy`
  * removed with a tombstone (`meta.tombstones`) not later than the reference's version of the task
- * (its latest stamp, `getLatestTaskTimestamp`). The reference edited or brought back the task after
+ * (its latest stamp, `latestTaskStamp`, in the order `compareGuardStamps`, so a fast-clock
+ * teammate's edit or undo stays the later). The reference edited or brought back the task after
  * that deletion (an edit, an undo, a Version History restore, "Keep my changes"), so the copy is
  * from before that: saving it would delete the task again for everyone. The mirror of
  * `findRevivedTasks`, and the rule `reconcilePlans` uses without a base. Every deletion made in the
@@ -271,7 +335,7 @@ export function findStaleDeletions(copy: JanttData, reference: JanttData): strin
     if (task._deleted || typeof task.id !== "string" || copyIds.has(task.id)) continue;
     const deletedAt = readTimestamp(taskTombstone(copy, task.id)?.deletedAt);
     if (deletedAt === undefined) continue; // no tombstone (see findUntombstonedDrops), or an undated one
-    if (compareCompositeTimestamps(deletedAt, getLatestTaskTimestamp(task)) <= 0) stale.push(task.id);
+    if (compareGuardStamps(deletedAt, latestTaskStamp(task)) <= 0) stale.push(task.id);
   }
   return stale;
 }

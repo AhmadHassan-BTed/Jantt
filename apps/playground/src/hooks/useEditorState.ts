@@ -10,11 +10,10 @@ import {
   syncTaskProgressAndStatus,
   reconcileTaskStatusAndProgress,
   calculatePlanHash,
-  compareCompositeTimestamps,
   compositeTimestampToMillis,
-  getLatestTaskTimestamp,
   readTimestamp
 } from "@jantt/core";
+import { compareGuardStamps, latestTaskStamp } from "../firebase/stale-copy-guard";
 import { commandBus } from "../services/bus";
 import { getPeerId } from "../utils";
 
@@ -41,6 +40,13 @@ function hasOwn(obj: object | undefined, key: string): boolean {
   return Boolean(obj) && Object.prototype.hasOwnProperty.call(obj, key);
 }
 
+/*
+ * The helpers below order stamps as the room's stale-copy guard does (`compareGuardStamps`), not
+ * as the merges do: a stamp more than an hour ahead of this device's clock (a teammate whose clock
+ * runs fast) is the latest, not set aside. Every edit, deletion and revival made here is then
+ * stamped after what it replaces in the guard's order, so the guard never refuses it as older.
+ */
+
 /** Field-wise newest of two timestamp maps, so stale copies can never move a stamp backwards. */
 function mergeFieldTimestamps(
   older: Record<string, string> | undefined,
@@ -49,7 +55,7 @@ function mergeFieldTimestamps(
   const merged: Record<string, string> = { ...(newer || {}) };
   if (older) {
     for (const [field, ts] of Object.entries(older)) {
-      if (compareCompositeTimestamps(ts, merged[field]) > 0) merged[field] = ts;
+      if (compareGuardStamps(ts, merged[field]) > 0) merged[field] = ts;
     }
   }
   return merged;
@@ -57,19 +63,20 @@ function mergeFieldTimestamps(
 
 /**
  * The stamp of an edit that replaces a value stamped `prior`: `compositeTs`, or just after `prior`
- * when that is not earlier (another device's clock ahead of this one). An edit then always stamps
- * after the value it replaces, so it wins over that value and the room's stale-copy guard never
- * takes it for an older copy (see `findOlderTaskValues`).
+ * when that is not earlier (another device's clock ahead of this one, even by more than the hour
+ * the merges allow). An edit then always stamps after the value it replaces, so the room's
+ * stale-copy guard never takes it for an older copy (see `findOlderTaskValues`), and it wins over
+ * that value in every merge while within that hour.
  */
 function stampAfter(compositeTs: string, prior: string | undefined, peerId: string): string {
-  if (!prior || compareCompositeTimestamps(compositeTs, prior) > 0) return compositeTs;
-  const ms = compositeTimestampToMillis(prior);
-  return Number.isFinite(ms) ? `${new Date(ms + 1).toISOString()}#${peerId}` : compositeTs;
+  if (!prior || compareGuardStamps(compositeTs, prior) > 0) return compositeTs;
+  const after = new Date(compositeTimestampToMillis(prior) + 1);
+  return Number.isFinite(after.getTime()) ? `${after.toISOString()}#${peerId}` : compositeTs;
 }
 
 /** The later of two stamps (either may be missing). */
 function laterStamp(a: string | undefined, b: string | undefined): string | undefined {
-  return compareCompositeTimestamps(a, b) >= 0 ? a : b;
+  return compareGuardStamps(a, b) >= 0 ? a : b;
 }
 
 /**
@@ -77,7 +84,7 @@ function laterStamp(a: string | undefined, b: string | undefined): string | unde
  * any): the later of its task tombstone's `deletedAt` and its soft-deleted copy's time. An edit that
  * brings the task back is stamped after it, so it revives the task in every merge and the room's
  * stale-copy guard never takes it for a copy from before the deletion (see `findRevivedTasks`),
- * even on a device whose clock is behind the one that deleted it.
+ * even on a device whose clock is behind the one that deleted it (by more than an hour too).
  */
 function deletionStamp(prev: JanttData | null, id: string, before: Task | undefined): string | undefined {
   if (before && !before._deleted) return undefined;
@@ -101,11 +108,12 @@ export interface StampOptions {
  * editing the JSON is then a deletion like one made in the chart (`deleteTasks`): it reaches
  * collaborators, and the room's stale-copy guard tells it apart from an older copy of the plan.
  *
- * Every such deletion is dated after the version of the task it removes (its latest stamp, see
- * `stampAfter`): a tombstone `next` already holds that is not later (made on a device whose clock
- * is behind the one that last edited the task, or an older one a copy carried in, applied through
- * "Keep my changes") is dated anew. The deletion then wins over that version in every merge, and
- * the room's stale-copy guard never takes it for one from before it (see `findStaleDeletions`).
+ * Every such deletion is dated after the version of the task it removes (its latest stamp,
+ * `latestTaskStamp`, see `stampAfter`): a tombstone `next` already holds that is not later (made
+ * on a device whose clock is behind the one that last edited the task, or an older one a copy
+ * carried in, applied through "Keep my changes") is dated anew. The deletion then wins over that
+ * version in every merge (within the hour of clock skew the merges allow), and the room's
+ * stale-copy guard never takes it for one from before it (see `findStaleDeletions`).
  */
 function withDeletionTombstones(prev: JanttData | null, next: JanttData, compositeTs: string, peerId: string): JanttData {
   const prevTasks = prev?.tasks;
@@ -117,8 +125,8 @@ function withDeletionTombstones(prev: JanttData | null, next: JanttData, composi
     if (!task || typeof task.id !== "string" || task._deleted || nextIds.has(task.id)) continue;
     const record = hasOwn(existing, task.id) ? existing![task.id] : undefined;
     if (record && record.entityType !== undefined && record.entityType !== "task") continue;
-    const latest = getLatestTaskTimestamp(task);
-    if (record && compareCompositeTimestamps(readTimestamp(record.deletedAt), latest) > 0) continue;
+    const latest = latestTaskStamp(task);
+    if (record && compareGuardStamps(readTimestamp(record.deletedAt), latest) > 0) continue;
     tombstones ??= { ...(existing || {}) } as Record<string, { deletedAt: string; entityType?: string }>;
     tombstones[task.id] = { ...(record || {}), deletedAt: stampAfter(compositeTs, latest, peerId), entityType: "task" };
   }
