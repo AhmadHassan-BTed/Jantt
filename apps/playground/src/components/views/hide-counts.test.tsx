@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { describe, it, expect, beforeEach, afterEach, vi, onTestFinished } from "vitest";
-import { buildAutoColorPlanContext, type JanttData, type Task } from "@jantt/core";
+import { buildAutoColorPlanContext, normalizeTaskExclusions, type JanttData, type Task } from "@jantt/core";
 import { ViewRouter, type ViewRouterProps } from "./ViewRouter";
 import { KanbanView } from "./KanbanView";
 import { TasksView } from "./TasksView";
@@ -62,9 +62,20 @@ interface Scenario {
   hideCounts?: boolean;
   /** The sheet's category color key is on and the worksheet category filter is wired in. */
   categoryLens?: boolean;
+  /** The critical path is on and every non-critical task is hidden (Gantt). */
+  criticalOnly?: boolean;
+  /** The worksheet excludes Ana's two tasks (hidden). */
+  excludeAna?: boolean;
+  /** Ana belongs to the team "Core". */
+  team?: boolean;
+  /** The task search box text. */
+  searchQuery?: string;
 }
 
-const routerProps = ({ data, isViewer, activeView = "kanban", isMobile = false, memberFilters = false, setActiveView = vi.fn(), hideCounts, categoryLens = false }: Scenario): ViewRouterProps => {
+const routerProps = ({
+  data, isViewer, activeView = "kanban", isMobile = false, memberFilters = false, setActiveView = vi.fn(), hideCounts,
+  categoryLens = false, criticalOnly = false, excludeAna = false, team = false, searchQuery = ""
+}: Scenario): ViewRouterProps => {
   const liveTasks = data.tasks.filter((t) => !t._deleted);
   const dateFilter = {
     dateFilterMode: memberFilters ? "week" : "all",
@@ -72,7 +83,7 @@ const routerProps = ({ data, isViewer, activeView = "kanban", isMobile = false, 
     completedFilterMode: "show",
     dateFilterActiveSummary: memberFilters ? { label: "This Week • Ana", countText: "2 of 3 tasks active" } : null,
     matchingTasksCount: memberFilters ? 2 : liveTasks.length,
-    excludedTasksCount: 0,
+    excludedTasksCount: excludeAna ? 2 : 0,
     dateFilterRangeStart: "",
     dateFilterRangeEnd: "",
     dateFilterValue: "",
@@ -94,7 +105,8 @@ const routerProps = ({ data, isViewer, activeView = "kanban", isMobile = false, 
     linkRouting: "orthogonal",
     rowHeight: 40,
     rowHeightMode: "custom",
-    showCriticalPath: false,
+    showCriticalPath: criticalOnly,
+    hideNonCriticalTasks: criticalOnly,
     showBaselines: false,
     autoCascade: true,
     setCurrentScale: vi.fn(),
@@ -104,6 +116,7 @@ const routerProps = ({ data, isViewer, activeView = "kanban", isMobile = false, 
     setRowHeight: vi.fn(),
     setRowHeightMode: vi.fn(),
     setShowCriticalPath: vi.fn(),
+    setHideNonCriticalTasks: vi.fn(),
     setShowBaselines: vi.fn(),
     setAutoCascade: vi.fn(),
     ...(categoryLens ? { autoColor: { strategy: "category", muteCompleted: true }, setAutoColorStrategy: vi.fn() } : {})
@@ -121,15 +134,27 @@ const routerProps = ({ data, isViewer, activeView = "kanban", isMobile = false, 
     activeCategoryMeta: null,
     activeCategoriesMeta: []
   };
+  const exclusions = {
+    exclusions: normalizeTaskExclusions({ assignees: ["p1"] }),
+    exclusionBehavior: "hide",
+    setExclusionBehavior: vi.fn(),
+    isExclusionActive: true,
+    activeExclusionCount: 1,
+    setExclusions: vi.fn(),
+    toggleExcludedCategory: vi.fn(),
+    toggleExcludedAssignee: vi.fn(),
+    clearExclusions: vi.fn(),
+    clearExcludedDateScope: vi.fn()
+  };
   const people = {
-    effectivePeople: [{ id: "p1", name: "Ana", initials: "A" }],
-    teams: [],
+    effectivePeople: [{ id: "p1", name: "Ana", initials: "A", ...(team ? { teamId: "t1" } : {}) }],
+    teams: team ? [{ id: "t1", name: "Core" }] : [],
     selectedPersonFilter: memberFilters ? "p1" : "all",
     setSelectedPersonFilter: vi.fn()
   };
   const tasks = {
     handleAddNewTask: vi.fn(),
-    tasksSearchQuery: "",
+    tasksSearchQuery: searchQuery,
     setTasksSearchQuery: vi.fn(),
     tasksViewMode: "todo",
     setTasksViewMode: vi.fn(),
@@ -152,6 +177,7 @@ const routerProps = ({ data, isViewer, activeView = "kanban", isMobile = false, 
     viewport: viewport as unknown as ViewRouterProps["viewport"],
     dateFilter: dateFilter as unknown as ViewRouterProps["dateFilter"],
     categoryFilter: categoryLens ? (categoryFilter as unknown as ViewRouterProps["categoryFilter"]) : undefined,
+    exclusions: excludeAna ? (exclusions as unknown as ViewRouterProps["exclusions"]) : undefined,
     tasks: tasks as unknown as ViewRouterProps["tasks"],
     people: people as unknown as ViewRouterProps["people"],
     taskDetail: { openTaskDetailSidebar: vi.fn() } as unknown as ViewRouterProps["taskDetail"],
@@ -517,6 +543,90 @@ describe("hideCounts: color key and filter pickers", () => {
     act(() => root.render(picker(false)));
     expect(texts(".toolbar-category-row-count")).toEqual(["4", "3", "1"]);
     expect(texts(".toolbar-category-pill-count")).toEqual(["3"]);
+  });
+});
+
+describe("hideCounts: critical path, exclusions, teams and the empty board", () => {
+  /** The cases that keep every count: an editor, an engine-locked owner or editor, a plan with the switch off. */
+  const keepsCounts: Array<[string, Pick<Scenario, "data" | "isViewer" | "hideCounts">]> = [
+    ["an editor", { data: plan(), isViewer: false }],
+    ["an owner or editor of an engine-owned room (view only)", { data: plan(), isViewer: true, hideCounts: false }],
+    ["a viewer of a plan with hideCounts: false", { data: plan({ hideCounts: false }), isViewer: true }]
+  ];
+  const click = (selector: string) => {
+    const button = container.querySelector<HTMLButtonElement>(selector);
+    expect(button).toBeTruthy();
+    act(() => button!.click());
+  };
+  const criticalButton = () => container.querySelector<HTMLButtonElement>(".toolbar-critical-btn");
+  const openCriticalOptions = () => {
+    click('button[aria-label="Critical Path options"]');
+    expect(container.querySelector(".toolbar-critical-popover")).not.toBeNull();
+  };
+  const criticalCaption = () => container.querySelector(".toolbar-critical-popover .toolbar-autocolor-caption")?.textContent;
+  const exclusionSummary = () => container.querySelector(".toolbar-exclusion-summary-bar")?.textContent;
+
+  it("critical path: a viewer of a plan that hides counts sees no count on the button, in its options or caption", async () => {
+    await renderRouter({ data: plan(), isViewer: true, activeView: "gantt", criticalOnly: true }, ".toolbar-critical-btn");
+    expect(texts(".toolbar-critical-count")).toEqual([]);
+    expect(criticalButton()!.title).not.toMatch(/\d+ tasks?\)/);
+    openCriticalOptions();
+    expect(texts(".toolbar-critical-count")).toEqual([]);
+    expect(criticalCaption()).toBe("Showing only the critical tasks determining project finish date.");
+  });
+
+  it.each(keepsCounts)("critical path: %s sees the count on the button, in its options and caption", async (_who, scenario) => {
+    await renderRouter({ ...scenario, activeView: "gantt", criticalOnly: true }, ".toolbar-critical-btn");
+    const [count] = texts(".toolbar-critical-btn .toolbar-critical-count");
+    expect(Number(count)).toBeGreaterThan(0);
+    expect(criticalButton()!.title).toContain(`(${count} task`);
+    openCriticalOptions();
+    expect(texts(".toolbar-critical-popover .toolbar-critical-count")).toEqual([count]);
+    expect(criticalCaption()).toMatch(new RegExp(`^Showing only the ${count} critical tasks? `));
+  });
+
+  it("exclusions: a viewer of a plan that hides counts reads 'Hiding excluded tasks' with no per-person count", async () => {
+    await renderRouter({ data: plan(), isViewer: true, activeView: "gantt", excludeAna: true }, ".toolbar-exclusions-btn");
+    click(".toolbar-exclusions-btn");
+    expect(exclusionSummary()).toBe("Hiding excluded tasks");
+    expect(texts(".toolbar-exclusions-card .toolbar-category-pill")).toEqual(["Ana"]);
+    expect(texts(".toolbar-exclusions-card .toolbar-category-pill-count")).toEqual([]);
+  });
+
+  it.each(keepsCounts)("exclusions: %s reads 'Hiding N of M tasks' and the per-person count", async (_who, scenario) => {
+    await renderRouter({ ...scenario, activeView: "gantt", excludeAna: true }, ".toolbar-exclusions-btn");
+    click(".toolbar-exclusions-btn");
+    expect(exclusionSummary()).toBe("Hiding 2 of 3 tasks");
+    expect(texts(".toolbar-exclusions-card .toolbar-category-pill-count")).toEqual(["2"]);
+  });
+
+  it("teams: a viewer of a plan that hides counts sees team options without counts", async () => {
+    await renderRouter({ data: plan(), isViewer: true, team: true }, ".kanban-column");
+    openFilters();
+    showPeopleRule();
+    expect(assigneeOptions()).toContain("Team: Core");
+    for (const option of assigneeOptions()) expect(option).not.toMatch(/\d/);
+  });
+
+  it.each(keepsCounts)("teams: %s sees each team's task count", async (_who, scenario) => {
+    await renderRouter({ ...scenario, team: true }, ".kanban-column");
+    openFilters();
+    showPeopleRule();
+    expect(assigneeOptions()).toContain("Team: Core (2 tasks)");
+  });
+
+  it("empty board: a viewer of a plan that hides counts is told no task matches, without the total", async () => {
+    await renderRouter({ data: plan(), isViewer: true, searchQuery: "zzz-no-match" }, ".chart-empty-filter-overlay");
+    const overlay = container.querySelector(".chart-empty-filter-overlay")!.textContent;
+    expect(overlay).toContain("No task matches the active filters, exclusions, or search.");
+    expect(overlay).not.toMatch(/\d/);
+  });
+
+  it.each(keepsCounts)("empty board: %s is told how many tasks none of match", async (_who, scenario) => {
+    await renderRouter({ ...scenario, searchQuery: "zzz-no-match" }, ".chart-empty-filter-overlay");
+    expect(container.querySelector(".chart-empty-filter-overlay")!.textContent).toContain(
+      "None of the 3 tasks match the active filters, exclusions, or search."
+    );
   });
 });
 
