@@ -568,12 +568,12 @@ describe("database traffic of the local server", () => {
     const gate = new Promise<void>((resolve) => (release = resolve));
     return { gate, release };
   };
-  const secondServer = (fetchFn: FetchLike = db.fetch) => {
+  const secondServer = (fetchFn: FetchLike = db.fetch, accessToken: () => Promise<string> = async () => "owner") => {
     const cache = new EtagCache(8 * 1024 * 1024);
     return createCloudApiHandler({
       nowMs: () => clockMs,
       fetchFn,
-      createRtdb: (e) => new FirebaseRtdbClient(e.FIREBASE_DATABASE_URL as string, async () => "owner", fetchFn, cache)
+      createRtdb: (e) => new FirebaseRtdbClient(e.FIREBASE_DATABASE_URL as string, accessToken, fetchFn, cache)
     });
   };
   const isRowWrite = (input: Parameters<FetchLike>[0], init?: Parameters<FetchLike>[1]) =>
@@ -789,6 +789,61 @@ describe("database traffic of the local server", () => {
     expect((db.read(`rooms/${roomId}/meta`) as Record<string, unknown>).dataRevision).toBe(revision + 2);
     expect(await storedHash(roomId)).toBe(await canonicalPlanHash(next));
   });
+
+  // -- review round 3: rows of a lock that come late, and a delete that overtakes a live write -------
+  const labelOf = (roomId: string, i: number) => (db.read(`rooms/${roomId}/data/tasks/${i}`) as { label: string }).label;
+
+  it(
+    "a row write whose access token comes late is never sent, so it cannot land on a lock taken over meanwhile",
+    async () => {
+      // review round 3, finding 1: the access token step had no timeout, and the row write's 10 s began after it
+      db.honoursAbort = true;
+      const token = held();
+      let holdToken = false;
+      const server = secondServer(db.fetch, async () => {
+        if (holdToken) {
+          holdToken = false;
+          await token.gate; // the cached token just expired, and the refresh is slow
+        }
+        return "owner";
+      });
+      const p = enginePlan(labels(8));
+      const roomId = (await callOn(server, "POST", "/v1/plans", { title: "Board", plan: p })).json.roomId as string;
+      const revision = (await callOn(server, "GET", `/v1/plans/${roomId}/manifest`)).json.revision as number;
+      let armed = true;
+      db.beforeRequest = (method, path) => {
+        if (armed && method === "PUT" && path === `rooms/${roomId}/meta/revision`) {
+          armed = false;
+          holdToken = true; // the next token asked for is the row write's, right after this lock
+        }
+      };
+      const oldPass = withRow(p, 1, { label: "old pass", status: "completed", progress: 1 });
+      const first = callOn(server, "POST", `/v1/plans/${roomId}/batch`, { upserts: [oldPass.tasks[1]], expectedRevision: revision, expectedKey: "k1" });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(db.read(`rooms/${roomId}/meta/revision`)).toBe(revision + 1); // locked, its rows wait for the token
+
+      // the engine's next pass (its own call timed out) waits in the room's queue, then sees the lock
+      const newPass = withRow(p, 1, { label: "new pass" });
+      const body = { upserts: [newPass.tasks[1]], expectedRevision: revision + 1, expectedKey: "k1" };
+      let taken = await callOn(server, "POST", `/v1/plans/${roomId}/batch`, body);
+      if (taken.status !== 200) {
+        expect([taken.status, taken.json.error?.code]).toEqual([503, "ROOM_WRITE_PENDING"]);
+        clockMs += 31_000;
+        taken = await callOn(server, "POST", `/v1/plans/${roomId}/batch`, body);
+      }
+      expect(taken.status).toBe(200);
+      expect(labelOf(roomId, 1)).toBe("new pass");
+
+      // the token comes: the old pass's rows must not leave now, nor be reported saved
+      token.release();
+      const old = await first;
+      expect(labelOf(roomId, 1)).toBe("new pass");
+      expect([old.status, old.json.error?.code]).toEqual([504, "RTDB_TIMEOUT"]);
+      const meta = db.read(`rooms/${roomId}/meta`) as Record<string, unknown>;
+      expect(meta.dataRevision).toBe(meta.revision);
+    },
+    30_000
+  );
 
   it("an engine room made before the commit marker takes the whole-room write once, then rows", async () => {
     const { roomId, revision, desired } = await engineRoom(labels(6));

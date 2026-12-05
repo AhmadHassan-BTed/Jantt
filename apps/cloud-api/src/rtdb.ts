@@ -246,12 +246,29 @@ export class FirebaseRtdbClient implements RtdbClient {
       timeoutMs?: number;
     } = {}
   ): Promise<Response> {
+    // The timeout covers the access token too: a request whose token comes too late is never sent (a
+    // token refresh between an engine room's lock and its rows must not send the rows late).
+    const startedAt = Date.now();
     let token: string;
+    let tokenTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      token = await this.getAccessToken();
+      token = options.timeoutMs
+        ? await Promise.race([
+            this.getAccessToken(),
+            new Promise<never>((_, reject) => {
+              tokenTimer = setTimeout(
+                () => reject(new HttpError(504, "RTDB_TIMEOUT", `Firebase Realtime Database ${method} got no access token in ${options.timeoutMs} ms; not sent.`)),
+                options.timeoutMs
+              );
+            })
+          ])
+        : await this.getAccessToken();
     } catch (err) {
       throw refused(err);
+    } finally {
+      if (tokenTimer !== undefined) clearTimeout(tokenTimer);
     }
+    const timeoutMs = options.timeoutMs ? Math.max(1, options.timeoutMs - (Date.now() - startedAt)) : undefined;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       ...(options.headers || {})
@@ -263,8 +280,8 @@ export class FirebaseRtdbClient implements RtdbClient {
     }
 
     const doFetch = this.fetchFn;
-    const controller = options.timeoutMs ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), options.timeoutMs) : null;
+    const controller = timeoutMs ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     let response: Response;
     try {
       response = await doFetch(buildRtdbUrl(this.databaseUrl, path, options.query), {
