@@ -1005,12 +1005,19 @@ async function commitEngineRoomWrite(
     before: Record<string, unknown>;
     after: Record<string, unknown>;
     stamps: Record<string, unknown>;
+    /**
+     * A takeover of a lock whose rows never came: those rows may land at any time, also between the
+     * read of the data and this write, so the whole data is written (what is answered is then stored).
+     */
+    whole?: boolean;
   }
 ): Promise<boolean> {
   const { roomId, revision } = input;
   const pointerExists = isSafeRtdbKey(input.ownerUid) && (await ownerPointerExists(rtdb, roomId, input.ownerUid));
   // Everything the PATCH carries is ready before the lock, so it leaves as soon as the lock is held.
-  const updates = storedDataUpdates(`rooms/${roomId}/data`, input.before, input.after);
+  const updates = input.whole
+    ? { [`rooms/${roomId}/data`]: input.after }
+    : storedDataUpdates(`rooms/${roomId}/data`, input.before, input.after);
   for (const [key, value] of Object.entries(input.stamps)) updates[`rooms/${roomId}/meta/${key}`] = value;
   if (pointerExists) {
     const pointer = `user_rooms/${input.ownerUid}/owned/${roomId}`;
@@ -1275,7 +1282,8 @@ async function mutatePlanWithCas<TResult>(
           ownerUid: currentMeta.ownerUid,
           before: stored.raw,
           after: encoded,
-          stamps
+          stamps,
+          whole: !rowsCommitted(currentMeta)
         });
         if (!written) continue; // another writer took the revision: start again from a fresh read
         const updatedMeta: Omit<RoomMetadata, "secretKey"> = {

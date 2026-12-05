@@ -845,6 +845,51 @@ describe("database traffic of the local server", () => {
     30_000
   );
 
+  it(
+    "a takeover writes the whole data: rows of the lock it took over that land meanwhile are replaced, and its answer is what is stored",
+    async () => {
+      // review round 3, finding 2: the takeover wrote a row diff, so rows landing between its read and its
+      // write stayed under a commit marker that said everything was written
+      db.honoursAbort = true;
+      const { roomId, revision, desired } = await engineRoom(labels(8));
+      const late = held();
+      let holdRows = true;
+      let landBeforeLock = false;
+      db.beforeRequest = async (method, path) => {
+        if (holdRows && method === "PATCH" && path === "") {
+          holdRows = false;
+          await late.gate; // the database got the rows but applies them late
+        } else if (landBeforeLock && method === "PUT" && path === `rooms/${roomId}/meta/revision`) {
+          landBeforeLock = false;
+          late.release();
+          await new Promise((r) => setTimeout(r, 0)); // applied now: after the takeover read the data, before its lock
+        }
+      };
+      const oldPass = withRow(desired, 1, { label: "old pass", status: "completed", progress: 1 });
+      const first = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [oldPass.tasks[1]], expectedRevision: revision, expectedKey: "k1" });
+      expect([first.status, first.json.error?.code]).toEqual([504, "RTDB_TIMEOUT"]);
+
+      // the engine's next pass: row 1 as stored (the change is undone in its plan), row 5 changed
+      const check = await call("GET", `/v1/plans/${roomId}/manifest`);
+      expect(check.json.revision).toBe(revision + 1);
+      const newPass = withRow(desired, 5, { label: "new pass" });
+      const body = { upserts: [newPass.tasks[5]], expectedRevision: revision + 1, expectedKey: "k1" };
+      expect((await call("POST", `/v1/plans/${roomId}/batch`, body)).status).toBe(503);
+      clockMs += 31_000;
+      landBeforeLock = true;
+      const taken = await call("POST", `/v1/plans/${roomId}/batch`, body);
+      expect(taken.status).toBe(200);
+      expect(taken.json.revision).toBe(revision + 2);
+      expect(taken.json.manifest).toEqual(await planManifest(newPass));
+
+      // what it answered is what is stored: the late row is replaced, not hidden under the commit marker
+      expect((await call("GET", `/v1/plans/${roomId}/manifest`)).json.manifest).toEqual(taken.json.manifest);
+      expect(labelOf(roomId, 1)).toBe(desired.tasks[1].label);
+      expect(labelOf(roomId, 5)).toBe("new pass");
+    },
+    30_000
+  );
+
   it("an engine room made before the commit marker takes the whole-room write once, then rows", async () => {
     const { roomId, revision, desired } = await engineRoom(labels(6));
     db.write(`rooms/${roomId}/meta/dataRevision`, null); // as boards-io's server left its rooms
