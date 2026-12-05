@@ -133,11 +133,29 @@ export function removeRoomSecret(roomId: string): void {
 
 const ROOM_BASE_KEY_PREFIX = "jantt_room_base_";
 
+/**
+ * `format` of a merge base stored with `own`. Earlier builds stored bases without it: such a base
+ * does not show which other parts of the copy are edits of this device, so it counts as missing.
+ */
+export const ROOM_BASE_FORMAT = 2;
+
 export interface StoredRoomBase {
   /** `calculatePlanHash` of `data`; equals the room project's `etag` while it is current. */
   hash: string;
   revision: number;
   data: JanttData;
+  /** ROOM_BASE_FORMAT; missing on a base stored by an earlier build. */
+  format?: number;
+  /**
+   * The plan's other parts (not tasks) this device set since `data`, as their content hashes
+   * (part key, e.g. "categories" or "meta.title", -> hash).
+   */
+  own?: Record<string, string>;
+}
+
+function readOwnParts(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
 function roomBaseKey(projectId: string): string | null {
@@ -152,7 +170,12 @@ export function loadRoomBase(projectId: string): StoredRoomBase | null {
   if (!stored || typeof stored !== "object" || typeof stored.hash !== "string" || !stored.hash) return null;
   const data = stored.data;
   if (!data || typeof data !== "object" || !Array.isArray(data.tasks)) return null;
-  return { hash: stored.hash, revision: Number(stored.revision) || 0, data };
+  const base: StoredRoomBase = { hash: stored.hash, revision: Number(stored.revision) || 0, data };
+  if (stored.format === ROOM_BASE_FORMAT) {
+    base.format = ROOM_BASE_FORMAT;
+    base.own = readOwnParts(stored.own);
+  }
+  return base;
 }
 
 /** Stores the merge base of a room project. Returns false when it could not be written durably. */

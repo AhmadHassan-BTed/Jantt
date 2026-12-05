@@ -364,7 +364,8 @@ export function useEditorState({
       rawDraftRef.current = null;
 
       // Stamp edited fields so JSON edits survive merges with collaborators
-      const data = stampLocalChanges(parsedDataRef.current, parsed, {
+      const before = parsedDataRef.current;
+      const data = stampLocalChanges(before, parsed, {
         peerId: getPeerId(),
         nowIso: new Date().toISOString(),
         syncStatusProgress: true
@@ -372,6 +373,7 @@ export function useEditorState({
       parsedDataRef.current = data;
       setParsedDataState(data);
       notifyRegistries(data);
+      if (before) commandBus.emit("LOCAL_EDIT", { before, after: data });
       return true;
     },
     [notifyRegistries]

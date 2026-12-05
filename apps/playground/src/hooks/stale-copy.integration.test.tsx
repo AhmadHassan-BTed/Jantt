@@ -30,7 +30,6 @@ import { useDynamicSync } from "./useDynamicSync";
 import { useUndoRedo } from "./useUndoRedo";
 import { deleteTasks, prepareVersionRestore } from "../utils";
 import { isStaleCopyError, saveRoomDataAtomic, type StaleCopyError } from "../firebase/roomService";
-import { saveRoomBase } from "../room-storage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -681,14 +680,24 @@ describe("other parts of the plan in a stale copy", { timeout: 20000 }, () => {
     categories: { dev: { label: "Dev", color: "#22c55e" }, cm: { label: "Coldimail", color: "#000000" } }
   } as JanttData;
 
+  /** A Version History reason and toast of a copy whose other parts the cloud's replaced. */
+  const KEPT_SNAPSHOT = "Your copy before the cloud's plan settings, categories, people and notes were kept";
+  const KEPT_TOAST =
+    "This device's copy had other plan settings, categories, people or notes than the cloud. The cloud's were kept; your copy is in Version History.";
+
   it("'Keep my changes' on an older copy applies its task changes only: settings and categories stay the cloud's", async () => {
     seedRoom(CLOUD);
     await openTab(roomProject(CLOUD));
     await wait(1400);
-    // An older full plan (older label, title and categories) reaches the editor.
+    // An older full plan (older label, title and categories) reaches the editor. Its title and
+    // categories were set by no edit of this device: the cloud's are kept before the save (the copy
+    // goes to Version History), which the room refuses for the older label.
     await act(async () => tab.editor.setParsedData(OLD_ALL));
     await wait(1400);
     expect(tab.sync.staleCopyPrompt?.reason).toBe("older-copy");
+    expect(tab.editor.parsedData?.meta?.title).toBe("Board v2");
+    expect(snapshots).toEqual([KEPT_SNAPSHOT]);
+    expect(toasts).toContain(KEPT_TOAST);
 
     await act(async () => tab.sync.resolveStaleCopy("mine"));
     await wait(300);
@@ -697,8 +706,6 @@ describe("other parts of the plan in a stale copy", { timeout: 20000 }, () => {
     expect(Object.keys(roomData().categories || {})).toEqual(["dev", "cm"]);
     expect(roomData().meta?.title).toBe("Board v2");
     expect(tab.editor.parsedData?.meta?.title).toBe("Board v2");
-    expect(snapshots).toContain("Your copy before Keep my changes (only its task changes were applied)");
-    expect(toasts.some((t) => t.startsWith("Saving your task changes. Other changes in your copy"))).toBe(true);
   });
 
   it("'Keep my changes' on a stored copy of unknown origin keeps a category only the cloud has", async () => {
@@ -715,12 +722,9 @@ describe("other parts of the plan in a stale copy", { timeout: 20000 }, () => {
     expect(Object.keys(roomData().categories || {})).toEqual(["dev", "cm"]);
     expect(roomData().meta?.title).toBe("Board v2");
     expect(roomLabels()).toEqual({ t1: "Old label", t2: "Task t2", t3: "Task t3" });
+    expect(snapshots).toContain("Your copy before Keep my changes (only its task changes were applied)");
+    expect(toasts.some((t) => t.startsWith("Saving your task changes. Other changes in your copy"))).toBe(true);
   });
-
-  /** A Version History reason and toast of a stored copy whose other parts the cloud's replaced. */
-  const KEPT_SNAPSHOT = "Your copy before the cloud's plan settings, categories, people and notes were kept";
-  const KEPT_TOAST =
-    "This device's copy had other plan settings, categories, people or notes than the cloud. The cloud's were kept; your copy is in Version History.";
 
   it("a stored copy that names the cloud's state uploads its task edits, never its older categories or settings", async () => {
     // Review finding 5: a pair stored by an older version of the app (or with another tab's room
@@ -780,9 +784,23 @@ describe("other parts of the plan in a stale copy", { timeout: 20000 }, () => {
 
     it("a category added before a reload, with the room state stored with it", async () => {
       // What a page that went away with unsaved edits leaves (see persistBase): the copy, the room
-      // state it was made on, and that state as its merge base.
-      saveRoomBase(PROJECT_ID, { hash: calculatePlanHash(CURRENT), revision: 7, data: CURRENT });
-      await openTab(roomProject(withOps(CURRENT), CURRENT));
+      // state it was made on, and that state as its merge base, listing the category as this
+      // device's edit. Offline, so the edit cannot reach the room before the tab is closed.
+      await openTab();
+      await wait(1400);
+      await act(async () => fake.sdk.set({ path: ".info/connected" }, false));
+      await act(async () => {
+        tab.editor.handleChartCommit(withOps(tab.editor.parsedData!));
+      });
+      await wait(1400);
+      const copy = tab.editor.parsedData!;
+      await act(async () => window.dispatchEvent(new Event("pagehide")));
+      await act(async () => root?.unmount());
+      root = null;
+      expect(Object.keys(roomData().categories || {})).toEqual(["dev"]);
+
+      fake.seed(".info/connected", true);
+      await openTab(roomProject(copy, CURRENT));
       await wait(1400);
 
       expect(tab.sync.staleCopyPrompt).toBeNull();

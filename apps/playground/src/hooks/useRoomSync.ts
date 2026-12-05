@@ -5,9 +5,9 @@ import {
   type Person,
   type Team,
   type ValidationResult,
+  META_SYNC_KEYS,
   calculatePlanHash,
   canonicalFieldJson,
-  compareCompositeTimestamps,
   reconcilePlans,
   validate
 } from "@jantt/core";
@@ -26,12 +26,13 @@ import {
   loadRoomBase,
   saveRoomBase,
   removeRoomBase,
+  ROOM_BASE_FORMAT,
   type RoomDeepLink
 } from "../room-storage";
 import { rtdb, isPermissionDeniedError } from "../firebase/firebaseConfig";
 import type { UserProfile, RoomPresence, FullRoomPayload } from "../firebase/types";
 import { createRoom, joinRoomViaInvite, getRoom, saveRoomDataAtomic, listenToRoom } from "../firebase/roomService";
-import { isOlderCopy, isStaleCopyError } from "../firebase/stale-copy-guard";
+import { compareGuardStamps, isOlderCopy, isStaleCopyError } from "../firebase/stale-copy-guard";
 import { trackRoomPresence, listenToRoomPresence } from "../firebase/presenceService";
 import { ENABLE_GITHUB_VERIFICATION_GATE } from "../firebase/githubVerificationService";
 import { computeTaskChanges } from "../services/ai/plan-differ";
@@ -128,6 +129,13 @@ interface RoomSyncContext {
    */
   baseHash: string | null;
   revision: number;
+  /**
+   * The other parts of the plan (not tasks: plan settings, categories, people, notes...) that this
+   * device set by its own edits since `base`, with the value it set. Those parts carry no field
+   * stamps, so a value that differs from `base` and is not listed here is not an edit of this
+   * device (it came from an older copy of the plan): it is never pushed or merged.
+   */
+  own: OwnParts;
 }
 
 /**
@@ -168,14 +176,15 @@ type TombstoneMap = NonNullable<NonNullable<JanttData["meta"]>["tombstones"]>;
 /**
  * `tasksFrom`'s tasks and task deletions on top of every other part of `rest` (plan settings,
  * categories, people, teams, notes...), which stays `rest`'s. Of two tombstones of a task, the
- * later deletion is kept.
+ * later deletion is kept, ordered as the stale-copy guard orders stamps (a fast clock's stamp is
+ * not capped, so an older deletion never replaces it).
  */
 function withTasksOf(rest: JanttData, tasksFrom: JanttData): JanttData {
   const tombstones: TombstoneMap = { ...(rest.meta?.tombstones || {}) };
   for (const [id, record] of Object.entries(tasksFrom.meta?.tombstones || {})) {
     if (!record || (record.entityType !== undefined && record.entityType !== "task")) continue;
     const existing = tombstones[id];
-    if (!existing || compareCompositeTimestamps(record.deletedAt, existing.deletedAt) > 0) tombstones[id] = record;
+    if (!existing || compareGuardStamps(record.deletedAt, existing.deletedAt) > 0) tombstones[id] = record;
   }
   const meta: NonNullable<JanttData["meta"]> = { ...(rest.meta || {}) };
   if (Object.keys(tombstones).length > 0) meta.tombstones = tombstones;
@@ -186,6 +195,83 @@ function withTasksOf(rest: JanttData, tasksFrom: JanttData): JanttData {
 /** Whether two plans differ in anything but their tasks (compared as content, without sync bookkeeping). */
 function otherPartsDiffer(a: JanttData, b: JanttData): boolean {
   return calculatePlanHash({ ...a, tasks: [] }) !== calculatePlanHash({ ...b, tasks: [] });
+}
+
+/** Other parts of a plan set by this device's own edits: part key -> `partHash` of the value it set. */
+type OwnParts = Map<string, string>;
+
+/** Part keys of plan settings: this prefix and the `meta` field ("meta.title"). */
+const META_PART_PREFIX = "meta.";
+
+/**
+ * The other parts (not tasks) of plans, each compared and taken as a whole: every top-level key
+ * but `tasks` and `meta` ("categories", "notes", "people"...), and every `meta` field but the
+ * plan's sync bookkeeping ("meta.title"...).
+ */
+function otherPartKeys(...plans: JanttData[]): Set<string> {
+  const keys = new Set<string>();
+  for (const plan of plans) {
+    for (const key of Object.keys(plan)) if (key !== "tasks" && key !== "meta") keys.add(key);
+    for (const key of Object.keys(plan.meta || {})) if (!META_SYNC_KEYS.has(key)) keys.add(`${META_PART_PREFIX}${key}`);
+  }
+  return keys;
+}
+
+/** The record holding a part of `plan` (the plan, or its `meta`) and the part's key in it. */
+function partSlot(plan: JanttData, key: string): [Record<string, unknown>, string] {
+  return key.startsWith(META_PART_PREFIX)
+    ? [(plan.meta || {}) as Record<string, unknown>, key.slice(META_PART_PREFIX.length)]
+    : [plan as unknown as Record<string, unknown>, key];
+}
+
+/** Content hash of one other part of `plan`, compared as `otherPartsDiffer` does (no sync bookkeeping). */
+function partHash(plan: JanttData, key: string): string {
+  const [record, field] = partSlot(plan, key);
+  const part = key.startsWith(META_PART_PREFIX) ? { tasks: [], meta: { [field]: record[field] } } : { tasks: [], [field]: record[field] };
+  return calculatePlanHash(part as JanttData);
+}
+
+/** Records the other parts that an edit of this device changed, with the value it set. */
+function recordOwnParts(own: OwnParts, before: JanttData, after: JanttData): void {
+  if (!otherPartsDiffer(before, after)) return;
+  for (const key of otherPartKeys(before, after)) {
+    const value = partHash(after, key);
+    if (value !== partHash(before, key)) own.set(key, value);
+  }
+}
+
+/** After a merge, this device's own parts hold the merged values (acknowledge drops those the room has). */
+function carryOwnParts(own: OwnParts, merged: JanttData): void {
+  for (const key of own.keys()) own.set(key, partHash(merged, key));
+}
+
+/**
+ * `local` with every other part (not tasks) that differs from `base` and is not the value this
+ * device set (`own`) put back to `base`'s value. Plan settings, categories, people and notes carry
+ * no field stamps, so content alone cannot tell an edit from an older copy's value: provenance does.
+ * Returns `local` itself when nothing was put back.
+ */
+function withOwnPartsOnly(local: JanttData, base: JanttData, own: OwnParts): JanttData {
+  if (!otherPartsDiffer(local, base)) return local;
+  let root: Record<string, unknown> | null = null;
+  let meta: Record<string, unknown> | null = null;
+  for (const key of otherPartKeys(local, base)) {
+    const value = partHash(local, key);
+    if (value === partHash(base, key) || own.get(key) === value) continue;
+    const [source, field] = partSlot(base, key);
+    let target: Record<string, unknown>;
+    if (key.startsWith(META_PART_PREFIX)) target = meta ??= { ...(local.meta || {}) };
+    else target = root ??= { ...(local as unknown as Record<string, unknown>) };
+    if (Object.prototype.hasOwnProperty.call(source, field)) {
+      Object.defineProperty(target, field, { value: cloneData(source[field]), enumerable: true, writable: true, configurable: true });
+    } else {
+      delete target[field];
+    }
+  }
+  if (!root && !meta) return local;
+  const next = { ...(root ?? local) } as JanttData;
+  if (meta) next.meta = meta as JanttData["meta"];
+  return next;
 }
 
 /** Version History reason for a stored copy whose other parts (not tasks) the cloud's replaced. */
@@ -397,8 +483,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const skipPushRef = useRef<JanttData | null>(null);
   /** The context of the save in flight, if any. */
   const inFlightCtxRef = useRef<RoomSyncContext | null>(null);
-  /** Project id -> hash of the merge base currently stored for it (see room-storage). */
-  const storedBaseRef = useRef(new Map<string, string>());
+  /** Project id -> hash of the merge base currently stored for it (see room-storage), and its `own` as stored. */
+  const storedBaseRef = useRef(new Map<string, { hash: string; own: string }>());
   /** `syncConflicts` and the room context they belong to. */
   const conflictsRef = useRef<{ ctx: RoomSyncContext | null; list: ConflictRecord[] }>({ ctx: null, list: [] });
   /** A copy held back from the cloud until the person chooses (see StaleHold). */
@@ -407,6 +493,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const inFlightPromiseRef = useRef<Promise<void> | null>(null);
   /** Project id -> the room state (`etag`, `revision`) this tab's copy of the plan descends from. */
   const ackStateRef = useRef(new Map<string, { etag: string | null; revision: number }>());
+  /** True while this hook records an undo step of its own (see emitUndoStep): no part is set by it. */
+  const selfCommitRef = useRef(false);
 
   // The room link this page was opened with, read before any effect rewrites the URL.
   const deepLinkRef = useRef<RoomDeepLink | null | undefined>(undefined);
@@ -477,6 +565,11 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       ctx.base = ackData;
       ctx.baseHash = hash;
       ctx.revision = Math.max(ctx.revision, revision);
+      // A value of this device's that the room now holds, or that this copy no longer holds, must
+      // never vouch for that value again: it would be an older one by then.
+      for (const [key, value] of ctx.own) {
+        if (partHash(ackData, key) === value || partHash(projectData, key) !== value) ctx.own.delete(key);
+      }
       ackStateRef.current.set(ctx.projectId, { etag: hash, revision: ctx.revision });
       const now = new Date().toISOString();
       patchRoomProject(
@@ -484,9 +577,10 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         { data: projectData, updatedAt: now, revision: ctx.revision, etag: hash, lastSyncedAt: now, syncError: undefined },
         true
       );
-      // A stored base of an older state no longer matches `etag`: drop it.
-      const storedHash = storedBaseRef.current.get(ctx.projectId);
-      if (storedHash !== undefined && storedHash !== hash) {
+      // A stored base of an older state no longer matches `etag`, nor one listing values this
+      // device no longer vouches for: drop it.
+      const stored = storedBaseRef.current.get(ctx.projectId);
+      if (stored !== undefined && (stored.hash !== hash || stored.own !== JSON.stringify(Object.fromEntries(ctx.own)))) {
         storedBaseRef.current.delete(ctx.projectId);
         removeRoomBase(ctx.projectId);
       }
@@ -496,14 +590,18 @@ export function useRoomSync(options: UseRoomSyncOptions) {
 
   /**
    * Stores the merge base of edits that may outlive this page (tab hidden or closed, save failed
-   * after leaving the room), so a reload merges them 3-way. Best effort: without it the reload
-   * falls back to a 2-way merge after a safety snapshot.
+   * after leaving the room), with the other parts this device set since (`own`), so a reload
+   * merges them 3-way. Best effort: without it a reload keeps only the copy's task edits, or asks
+   * (see reconcileIncoming).
    */
   const persistBase = useCallback((ctx: RoomSyncContext) => {
     if (ctx.base === null || ctx.baseHash === null) return;
-    if (storedBaseRef.current.get(ctx.projectId) === ctx.baseHash) return;
-    if (saveRoomBase(ctx.projectId, { hash: ctx.baseHash, revision: ctx.revision, data: ctx.base })) {
-      storedBaseRef.current.set(ctx.projectId, ctx.baseHash);
+    const own = Object.fromEntries(ctx.own);
+    const ownJson = JSON.stringify(own);
+    const stored = storedBaseRef.current.get(ctx.projectId);
+    if (stored?.hash === ctx.baseHash && stored.own === ownJson) return;
+    if (saveRoomBase(ctx.projectId, { hash: ctx.baseHash, revision: ctx.revision, data: ctx.base, format: ROOM_BASE_FORMAT, own })) {
+      storedBaseRef.current.set(ctx.projectId, { hash: ctx.baseHash, own: ownJson });
     }
   }, []);
 
@@ -537,6 +635,31 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const clientId = useCallback(() => {
     const username = userProfileRef.current?.username;
     return username ? `@${username}` : getPeerId();
+  }, []);
+
+  /**
+   * `local` without the other parts this device did not set (see withOwnPartsOnly), measured from
+   * `base`, the room state it descends from. A copy that had any goes to Version History and the
+   * person is told; the caller puts the result in the editor.
+   */
+  const keepOwnParts = useCallback((ctx: RoomSyncContext, local: JanttData, base: JanttData): JanttData => {
+    const kept = withOwnPartsOnly(local, base, ctx.own);
+    if (kept !== local) {
+      const o = optionsRef.current;
+      o.captureSnapshot(ctx.projectId, local, OTHER_PARTS_KEPT_SNAPSHOT);
+      o.showToast(OTHER_PARTS_KEPT_TOAST);
+    }
+    return kept;
+  }, []);
+
+  /** Records an undo step of this hook's own (a reset, Keep my changes): it sets no part of the plan. */
+  const emitUndoStep = useCallback((commit: { before: JanttData; after: JanttData; standalone?: boolean }) => {
+    selfCommitRef.current = true;
+    try {
+      commandBus.emit("LOCAL_COMMIT", commit);
+    } finally {
+      selfCommitRef.current = false;
+    }
   }, []);
 
   const clearRetry = useCallback(() => {
@@ -699,7 +822,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   }, [clearRetry, retryCloudSave]);
 
   // ─── Outbound: push local edits ────────────────────────────────────────────
-  runSaveRef.current = async (ctx: RoomSyncContext, data: JanttData) => {
+  runSaveRef.current = async (ctx: RoomSyncContext, requested: JanttData) => {
     const user = userProfileRef.current;
     if (!user || !isValidRoomId(ctx.roomId)) return;
     const active = isActiveCtx(ctx);
@@ -716,6 +839,9 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     // Unknown base: the next room snapshot establishes it and pushes or merges these edits.
     const sentBase = ctx.base;
     if (sentBase === null) return;
+    // Other parts of the plan that this device did not set are an older copy's: never pushed.
+    const data = keepOwnParts(ctx, requested, sentBase);
+    if (data !== requested && active && parsedDataRef.current === requested) applyToEditor(data, true);
     if (connectedRef.current === false) {
       if (active) report("offline", "Offline – your edits will sync when you reconnect.");
       return;
@@ -773,9 +899,13 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (local === data || calculatePlanHash(local) === sentHash) {
         applyToEditor(cloneData(committed), true);
       } else {
-        const merge = reconcilePlans(data, local, committed, { clientId: clientId() });
+        // Edits made while saving: other parts this device did not set since are not merged.
+        const mine = keepOwnParts(ctx, local, data);
+        const merge = reconcilePlans(data, mine, committed, { clientId: clientId() });
         lost.push(...lostLocalEdits(merge.conflicts));
-        applyToEditor(merge.mergedData === committed ? cloneData(committed) : merge.mergedData, false);
+        const merged = merge.mergedData === committed ? cloneData(committed) : merge.mergedData;
+        carryOwnParts(ctx.own, merged);
+        applyToEditor(merged, false);
       }
       acknowledge(ctx, committed, committedHash, result.revision, parsedDataRef.current ?? committed);
       if (lost.length > 0) {
@@ -1001,9 +1131,13 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         holdStaleCopy(ctx, incoming, revision, "older-copy");
         return;
       }
-      const result = reconcilePlans(base, local, incoming, { clientId: clientId() });
+      // Other parts this device did not set are an older copy's, not edits: never merged (the
+      // merge keeps the room's, newer changes included).
+      const mine = keepOwnParts(ctx, local, base);
+      const result = reconcilePlans(base, mine, incoming, { clientId: clientId() });
       const lost = lostLocalEdits(result.conflicts);
       const merged = result.mergedData === incoming ? cloneData(incoming) : result.mergedData;
+      carryOwnParts(ctx.own, merged);
       applyToEditor(merged, false);
       acknowledge(ctx, incoming, incomingHash, revision, merged);
       schedulePush(ctx, merged);
@@ -1020,6 +1154,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       clientId,
       getActiveProject,
       holdStaleCopy,
+      keepOwnParts,
       openStalePrompt,
       releaseHold,
       report,
@@ -1067,7 +1202,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     // acknowledged state is unknown: the copy is never taken as the merge base.
     const ackHash = proj?.etag || null;
     const revision = proj?.revision ?? 0;
-    const ctx: RoomSyncContext = { roomId: activeRoomId, projectId, base: null, baseHash: ackHash, revision };
+    const ctx: RoomSyncContext = { roomId: activeRoomId, projectId, base: null, baseHash: ackHash, revision, own: new Map() };
     if (data && ackHash) {
       if (calculatePlanHash(data) === ackHash) {
         ctx.base = cloneData(data);
@@ -1075,12 +1210,19 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         storedBaseRef.current.delete(projectId);
         removeRoomBase(projectId);
       } else {
-        // Edits that never reached the room: merge them against the base stored with them.
+        // Edits that never reached the room: merge them against the base stored with them. A base
+        // stored by an earlier build does not list the other parts this device set (they may be
+        // another tab's older values): it counts as missing, and the copy is checked against the
+        // room without one (see reconcileIncoming).
         const stored = loadRoomBase(projectId);
-        if (stored && stored.hash === ackHash) {
+        if (stored && stored.format !== ROOM_BASE_FORMAT) {
+          removeRoomBase(projectId);
+        } else if (stored && stored.hash === ackHash) {
+          const own = stored.own ?? {};
           ctx.base = stored.data;
           ctx.revision = Math.max(revision, stored.revision);
-          storedBaseRef.current.set(projectId, stored.hash);
+          ctx.own = new Map(Object.entries(own));
+          storedBaseRef.current.set(projectId, { hash: stored.hash, own: JSON.stringify(own) });
         }
       }
     }
@@ -1112,6 +1254,22 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     if (skipPushRef.current === parsedData) return; // Data that just came from the room.
     schedulePush(ctx, parsedData);
   }, [parsedData, activeRoomId, activeRoomRole, schedulePush]);
+
+  // Other parts of the plan set by this device's edits of the open room (see RoomSyncContext.own):
+  // commits and other edits made in this tab, never loads, merges or this hook's undo steps.
+  useEffect(() => {
+    const record = ({ before, after }: { before: JanttData; after: JanttData }) => {
+      const ctx = ctxRef.current;
+      if (selfCommitRef.current || !ctx || !isActiveCtx(ctx)) return;
+      recordOwnParts(ctx.own, before, after);
+    };
+    const offCommit = commandBus.on("LOCAL_COMMIT", record);
+    const offEdit = commandBus.on("LOCAL_EDIT", record);
+    return () => {
+      offCommit();
+      offEdit();
+    };
+  }, [isActiveCtx]);
 
   // Live room stream.
   useEffect(() => {
@@ -1401,6 +1559,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const startedFrom = ctx.base;
       const startedBaseHash = ctx.baseHash;
       const wasHeld = holdRef.current?.ctx === ctx;
+      const ownBefore = new Map(ctx.own);
       const hash = calculatePlanHash(payload.data);
       const server = cloneData(payload.data);
       applyToEditor(server, true);
@@ -1416,15 +1575,21 @@ export function useRoomSync(options: UseRoomSyncOptions) {
           // recoverable in Version History.
           o.captureSnapshot(ctx.projectId, before, "Your copy before Reset loaded the cloud copy");
           o.showToast("Reset to the room's saved version. Your copy from this device is in Version History.");
-        } else if (calculatePlanHash(before) === startedBaseHash) {
-          // No changes of this device were discarded, only teammates' changes came in: nothing to undo.
-          o.showToast("Reset to the room's saved version.");
         } else {
-          // Recorded like any local edit, so Ctrl+Z brings the discarded changes back: only those,
-          // measured from the room state they were made on, so undo never reverts teammates'
-          // changes that the reset brought in.
-          commandBus.emit("LOCAL_COMMIT", { before, after: startedFrom ?? server, standalone: true });
-          o.showToast("Reset to the room's saved version. Press Ctrl+Z to undo.");
+          // This device's changes among the discarded ones: other parts it did not set are an older
+          // copy's, never brought back by Ctrl+Z (that copy stays in Version History).
+          const mine = withOwnPartsOnly(before, startedFrom ?? server, ownBefore);
+          if (mine !== before) o.captureSnapshot(ctx.projectId, before, "Your copy before Reset loaded the cloud copy");
+          if (calculatePlanHash(mine) === startedBaseHash) {
+            // No changes of this device were discarded, only teammates' changes came in: nothing to undo.
+            o.showToast("Reset to the room's saved version.");
+          } else {
+            // Recorded like any local edit, so Ctrl+Z brings the discarded changes back: only those,
+            // measured from the room state they were made on, so undo never reverts teammates'
+            // changes that the reset brought in.
+            emitUndoStep({ before: mine, after: startedFrom ?? server, standalone: true });
+            o.showToast("Reset to the room's saved version. Press Ctrl+Z to undo.");
+          }
         }
       } else {
         o.showToast("This plan already matches the room's saved version.");
@@ -1434,7 +1599,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (isActiveCtx(ctx)) o.showToast(`Couldn't reload the room: ${errorMessage(err)}`, true);
       return false;
     }
-  }, [acknowledge, applyToEditor, clearLostEdits, isActiveCtx, releaseHold, report]);
+  }, [acknowledge, applyToEditor, clearLostEdits, emitUndoStep, isActiveCtx, releaseHold, report]);
 
   /** Puts back this user's edits that merges replaced (`syncConflicts`). Undoable; returns the count. */
   const restoreSyncConflicts = useCallback((): number => {
@@ -1620,30 +1785,32 @@ export function useRoomSync(options: UseRoomSyncOptions) {
 
       // Keep my changes: stamp them as new edits against the state they were made from (the
       // cloud copy when unknown), then merge them onto the latest cloud copy.
-      const startedFrom = ctx.base ?? hold.cloud;
-      const mine = stampLocalChanges(startedFrom, local, {
-        peerId: getPeerId(),
-        nowIso: new Date().toISOString(),
-        syncStatusProgress: false
-      });
       // The prompt lists task changes only. A copy held as older than the cloud, or of unknown
       // origin, may hold older plan settings, categories, people or notes, and nothing tells those
       // from edits (they carry no field stamps): they stay the cloud's, as the prompt says
       // ("Everything else in the cloud stays as it is"), and the copy goes to Version History.
-      // Changes made on top of a known room state ("both-changed") merge like any edit.
+      // Changes made on top of a known room state ("both-changed") merge like any edit, their
+      // other parts only where this device set them (see withOwnPartsOnly).
       const tasksOnly = hold.reason !== "both-changed";
+      const startedFrom = ctx.base ?? hold.cloud;
+      const mine = stampLocalChanges(startedFrom, tasksOnly || !ctx.base ? local : keepOwnParts(ctx, local, ctx.base), {
+        peerId: getPeerId(),
+        nowIso: new Date().toISOString(),
+        syncStatusProgress: false
+      });
       const merged = reconcilePlans(ctx.base, tasksOnly ? withTasksOf(hold.cloud, mine) : mine, hold.cloud, {
         clientId: clientId()
       }).mergedData;
       const otherPartsLeft = tasksOnly && otherPartsDiffer(local, hold.cloud);
       if (otherPartsLeft) o.captureSnapshot(ctx.projectId, local, "Your copy before Keep my changes (only its task changes were applied)");
       releaseHold();
+      carryOwnParts(ctx.own, merged);
       acknowledge(ctx, hold.cloud, hold.cloudHash, hold.cloudRevision, merged);
       applyToEditor(merged, true);
       // One undo step that takes back this device's changes only: recorded from the cloud copy they
       // were applied to, never from the held copy (that step would hold the teammates' changes the
       // merge brought in, and undoing it would revert their work for everyone).
-      commandBus.emit("LOCAL_COMMIT", { before: hold.cloud, after: merged, standalone: true });
+      emitUndoStep({ before: hold.cloud, after: merged, standalone: true });
       report("syncing", "Saving your changes to the cloud…");
       if (otherPartsLeft) {
         o.showToast(
@@ -1652,7 +1819,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       }
       void runSaveRef.current(ctx, merged);
     },
-    [acknowledge, applyToEditor, clearLostEdits, clientId, isActiveCtx, releaseHold, report]
+    [acknowledge, applyToEditor, clearLostEdits, clientId, emitUndoStep, isActiveCtx, keepOwnParts, releaseHold, report]
   );
 
   /** The room state (`etag`, `revision`) this tab's copy of a room plan descends from, if known. */

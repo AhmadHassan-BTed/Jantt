@@ -14,6 +14,11 @@ export interface PlaygroundEventMap {
    * "Keep my changes") is its own undo step: never merged with a neighbouring edit's.
    */
   LOCAL_COMMIT: { before: JanttData; after: JanttData; standalone?: boolean };
+  /**
+   * A local edit of the active plan made outside the commit pipeline, so not an undo step (text
+   * typed in the JSON editor, a rename of the plan). Same `before` / `after` as LOCAL_COMMIT.
+   */
+  LOCAL_EDIT: { before: JanttData; after: JanttData };
 }
 
 export type EventKey = keyof PlaygroundEventMap;

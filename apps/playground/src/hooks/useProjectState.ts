@@ -361,6 +361,7 @@ export function useProjectState({
         };
         setParsedData(updatedActiveData);
         setJsonText(JSON.stringify(updatedActiveData, null, 2));
+        commandBus.emit("LOCAL_EDIT", { before: current, after: updatedActiveData });
       }
       showToast(`Renamed plan to "${trimmed}"`);
     },

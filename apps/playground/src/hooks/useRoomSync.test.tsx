@@ -170,6 +170,14 @@ async function settle(ms = 0) {
   });
 }
 
+/** An edit made in the editor: committed (LOCAL_COMMIT, as every view's commit reports it) and shown. */
+async function commitEdit(next: JanttData) {
+  await act(async () => {
+    commandBus.emit("LOCAL_COMMIT", { before: latest.parsed!, after: next });
+    latest.setParsed(next);
+  });
+}
+
 async function emitRoom(room: FullRoomPayload | null) {
   await act(async () => {
     mocks.listeners.get(ROOM_ID)?.(room);
@@ -206,7 +214,7 @@ describe("useRoomSync", () => {
     const value = field === "task_ids" ? ["t2"] : field === "timestamp" ? "2026-01-06T14:30:00.000Z" : "Edited content";
     const edited: JanttData = { ...data, notes: [{ ...data.notes![0], [field]: value,
       updatedAt: "2026-01-06T15:00:00.000Z" }] };
-    await act(async () => latest.setParsed(edited));
+    await commitEdit(edited);
     await settle(1500);
     expect(mocks.saveRoomDataAtomic).toHaveBeenCalledTimes(1);
     const [roomId, sent, user, base] = mocks.saveRoomDataAtomic.mock.calls[0];
@@ -758,7 +766,7 @@ describe("useRoomSync Sync button and stale-copy prompt", () => {
     await mount([roomProject(data)], PROJECT_ID, alice);
     await emitRoom(roomPayload(data));
     mocks.saveRoomDataAtomic.mockRejectedValueOnce(new Error("Network down."));
-    await act(async () => latest.setParsed(edited(data, mine)));
+    await commitEdit(edited(data, mine));
     await settle(1300);
     mocks.getRoom.mockResolvedValue(roomPayload(cloud, "editor", 5));
     expect(await sync()).toBe("local-changes");
