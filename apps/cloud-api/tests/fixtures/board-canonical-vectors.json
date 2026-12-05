@@ -1,0 +1,742 @@
+[
+ {
+  "name": "empty",
+  "plan": {},
+  "text": "{}",
+  "hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+  "manifest": {
+   "savedHash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [],
+   "rows": {}
+  }
+ },
+ {
+  "name": "not an object",
+  "plan": [],
+  "text": "{}",
+  "hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+  "manifest": {
+   "savedHash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [],
+   "rows": {}
+  }
+ },
+ {
+  "name": "minimal",
+  "plan": {
+   "meta": {
+    "title": "Board"
+   },
+   "tasks": []
+  },
+  "text": "{\"meta\":{\"title\":\"Board\"}}",
+  "hash": "567ad6469a056e17c6cab3f5c696171e1f3353f8b4a5df0e2148787f837721bc",
+  "manifest": {
+   "savedHash": "567ad6469a056e17c6cab3f5c696171e1f3353f8b4a5df0e2148787f837721bc",
+   "meta": {
+    "title": "Board"
+   },
+   "metaHash": "0b82d7127d6e861d",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [],
+   "rows": {}
+  }
+ },
+ {
+  "name": "one task",
+  "plan": {
+   "meta": {
+    "title": "B",
+    "coldimailBoard": "abc123"
+   },
+   "categories": {
+    "emailing": {
+     "label": "Emailing",
+     "color": "#3B82F6"
+    }
+   },
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec"
+    }
+   ]
+  },
+  "text": "{\"categories\":{\"emailing\":{\"color\":\"#3B82F6\",\"label\":\"Emailing\"}},\"meta\":{\"coldimailBoard\":\"abc123\",\"title\":\"B\"},\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "f963aa11a099e788d0c11ccb8e1d85f5a1271148f28ee2112fbcf82c0f82bf3c",
+  "manifest": {
+   "savedHash": "f963aa11a099e788d0c11ccb8e1d85f5a1271148f28ee2112fbcf82c0f82bf3c",
+   "meta": {
+    "coldimailBoard": "abc123",
+    "title": "B"
+   },
+   "metaHash": "6bd66ddeae54b24d",
+   "categoriesHash": "81e16697edf9ce24",
+   "categoryIds": [
+    "emailing"
+   ],
+   "order": [
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "aa6122be35dd3a78"
+   }
+  }
+ },
+ {
+  "name": "stamps ignored",
+  "plan": {
+   "meta": {
+    "title": "B",
+    "revision": 9,
+    "contentHash": "x",
+    "updatedAt": "2026",
+    "sync": {
+     "a": 1
+    },
+    "tombstones": {
+     "t": "x"
+    }
+   },
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec",
+     "updatedAt": "2026-12-05T00:00:00Z",
+     "updatedBy": "@me",
+     "clientId": "c",
+     "fieldTimestamps": {
+      "a": "b"
+     }
+    }
+   ],
+   "people": [
+    {
+     "id": "p"
+    }
+   ],
+   "$schema": "x"
+  },
+  "text": "{\"meta\":{\"title\":\"B\"},\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "35673bf767ccf75d9b9550eb4b46218e74f4fd1c2b4a6cf62e4f233524402b6f",
+  "manifest": {
+   "savedHash": "35673bf767ccf75d9b9550eb4b46218e74f4fd1c2b4a6cf62e4f233524402b6f",
+   "meta": {
+    "title": "B"
+   },
+   "metaHash": "a1a06dd13348c8b0",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "aa6122be35dd3a78"
+   }
+  }
+ },
+ {
+  "name": "tombstones left out",
+  "plan": {
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec"
+    },
+    {
+     "id": "cm-gone",
+     "label": "g",
+     "category": "emailing",
+     "start": "2026-01-01",
+     "end": "2026-01-02",
+     "_deleted": true
+    }
+   ]
+  },
+  "text": "{\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "05807f24339e3fbc1b6b2c999f62a5ced9fc63c7af335723784214dc6753403e",
+  "manifest": {
+   "savedHash": "05807f24339e3fbc1b6b2c999f62a5ced9fc63c7af335723784214dc6753403e",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "aa6122be35dd3a78"
+   }
+  }
+ },
+ {
+  "name": "empties dropped",
+  "plan": {
+   "meta": {
+    "title": "B",
+    "description": "",
+    "scale": null
+   },
+   "categories": {},
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "a": "",
+      "b": null,
+      "c": [],
+      "d": {}
+     },
+     "notes": ""
+    }
+   ]
+  },
+  "text": "{\"meta\":{\"title\":\"B\"},\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "b34a4c2bf6f3590b682bc1c26839b6d42f8c70853a193e4a3cf7a2ca5992c939",
+  "manifest": {
+   "savedHash": "b34a4c2bf6f3590b682bc1c26839b6d42f8c70853a193e4a3cf7a2ca5992c939",
+   "meta": {
+    "title": "B"
+   },
+   "metaHash": "a1a06dd13348c8b0",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "1030adf86db5a8a6"
+   }
+  }
+ },
+ {
+  "name": "whole floats are ints",
+  "plan": {
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 1.0,
+     "wbs": "1",
+     "fields": {
+      "n": 3.0,
+      "m": -0.0,
+      "big": 1e+20
+     },
+     "notes": "Prof A: replied 2 Dec"
+    }
+   ]
+  },
+  "text": "{\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"big\":100000000000000000000,\"m\":0,\"n\":3},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":1,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "8abd536400cb37ceaf97f9030923497dd3c09a33eca6ae34503a452296a312a9",
+  "manifest": {
+   "savedHash": "8abd536400cb37ceaf97f9030923497dd3c09a33eca6ae34503a452296a312a9",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "8cfb7c87eae05545"
+   }
+  }
+ },
+ {
+  "name": "rounding",
+  "plan": {
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.123449,
+     "wbs": "1",
+     "fields": {
+      "a": 0.12345,
+      "b": 0.03125,
+      "c": -0.03125,
+      "d": 2.00005,
+      "e": 0.99999,
+      "f": 1e-05,
+      "g": -1e-05,
+      "h": 1234567.123456,
+      "i": 0.30000000000000004
+     },
+     "notes": "Prof A: replied 2 Dec"
+    }
+   ]
+  },
+  "text": "{\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"a\":0.1235,\"b\":0.0313,\"c\":-0.0313,\"d\":2,\"e\":1,\"f\":0,\"g\":0,\"h\":1234567.1235,\"i\":0.3},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.1234,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "187dcb25967772ddf3909fe758d57df71a206456fa07286b1f8c9c6a484af0ea",
+  "manifest": {
+   "savedHash": "187dcb25967772ddf3909fe758d57df71a206456fa07286b1f8c9c6a484af0ea",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "45832e0107f55856"
+   }
+  }
+ },
+ {
+  "name": "booleans kept",
+  "plan": {
+   "meta": {
+    "autoCascade": false,
+    "hideCounts": true
+   },
+   "tasks": []
+  },
+  "text": "{\"meta\":{\"autoCascade\":false,\"hideCounts\":true}}",
+  "hash": "e7afd3445827b322ba13e03711b252b2726218bddec6fcb1dfe58d6f4ef57079",
+  "manifest": {
+   "savedHash": "e7afd3445827b322ba13e03711b252b2726218bddec6fcb1dfe58d6f4ef57079",
+   "meta": {
+    "autoCascade": false,
+    "hideCounts": true
+   },
+   "metaHash": "333d11b27ff60686",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [],
+   "rows": {}
+  }
+ },
+ {
+  "name": "key order utf16",
+  "plan": {
+   "categories": {
+    "！": {
+     "label": "a"
+    },
+    "😀": {
+     "label": "b"
+    },
+    "b": {
+     "label": "c"
+    },
+    "B": {
+     "label": "d"
+    }
+   },
+   "tasks": []
+  },
+  "text": "{\"categories\":{\"B\":{\"label\":\"d\"},\"b\":{\"label\":\"c\"},\"😀\":{\"label\":\"b\"},\"！\":{\"label\":\"a\"}}}",
+  "hash": "ad1cb449521aa4bc14180a1c1fa4d423cf8f76b50211537ef3bd4393619fb94c",
+  "manifest": {
+   "savedHash": "ad1cb449521aa4bc14180a1c1fa4d423cf8f76b50211537ef3bd4393619fb94c",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "43dc5c2b6ca67534",
+   "categoryIds": [
+    "B",
+    "b",
+    "😀",
+    "！"
+   ],
+   "order": [],
+   "rows": {}
+  }
+ },
+ {
+  "name": "string escapes",
+  "plan": {
+   "meta": {
+    "title": "Quote \" back \\ nl \n tab \t ctl \u0001 \u001f del  uni é中 😀  "
+   },
+   "tasks": []
+  },
+  "text": "{\"meta\":{\"title\":\"Quote \\\" back \\\\ nl \\n tab \\t ctl \\u0001 \\u001f del  uni é中 😀  \"}}",
+  "hash": "516d63489b398bc6b8bf6ae2fbf583f8aedccc99eb4c67efe217c042e6c70467",
+  "manifest": {
+   "savedHash": "516d63489b398bc6b8bf6ae2fbf583f8aedccc99eb4c67efe217c042e6c70467",
+   "meta": {
+    "title": "Quote \" back \\ nl \n tab \t ctl \u0001 \u001f del  uni é中 😀  "
+   },
+   "metaHash": "efa52d61ee6207c9",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [],
+   "rows": {}
+  }
+ },
+ {
+  "name": "sparse task object",
+  "plan": {
+   "tasks": {
+    "1": {
+     "id": "cm-2",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec"
+    },
+    "0": {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec"
+    }
+   }
+  },
+  "text": "{\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"},{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-2\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "031ce07c73b89e91f35de97afecd78dabe7407c3013515ad54853f4199c08388",
+  "manifest": {
+   "savedHash": "031ce07c73b89e91f35de97afecd78dabe7407c3013515ad54853f4199c08388",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1",
+    "cm-2"
+   ],
+   "rows": {
+    "cm-c1": "aa6122be35dd3a78",
+    "cm-2": "1b62fddc6ce511ee"
+   }
+  }
+ },
+ {
+  "name": "order of tasks counts",
+  "plan": {
+   "tasks": [
+    {
+     "id": "cm-2",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec"
+    },
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec"
+    }
+   ]
+  },
+  "text": "{\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-2\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"},{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "5f9b8d78a64d05e07f761b84502c386ea1b5b64103abf161cace2f0787fcfa86",
+  "manifest": {
+   "savedHash": "5f9b8d78a64d05e07f761b84502c386ea1b5b64103abf161cace2f0787fcfa86",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-2",
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-2": "1b62fddc6ce511ee",
+    "cm-c1": "aa6122be35dd3a78"
+   }
+  }
+ },
+ {
+  "name": "nested lists",
+  "plan": {
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "list": [
+       1,
+       null,
+       "",
+       2.5,
+       [],
+       {
+        "x": null
+       },
+       {
+        "y": 1.0
+       }
+      ]
+     },
+     "notes": "Prof A: replied 2 Dec"
+    }
+   ]
+  },
+  "text": "{\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"list\":[1,2.5,{\"y\":1}]},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "647ad6934c25f546b8429f912731fce1272c4a1002724b2d150198720bb7c81f",
+  "manifest": {
+   "savedHash": "647ad6934c25f546b8429f912731fce1272c4a1002724b2d150198720bb7c81f",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "b4ddc0ddb14ddb12"
+   }
+  }
+ },
+ {
+  "name": "unknown task keys ignored",
+  "plan": {
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec",
+     "assignee": "x",
+     "phase": "y",
+     "dependsOn": "z"
+    }
+   ]
+  },
+  "text": "{\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "05807f24339e3fbc1b6b2c999f62a5ced9fc63c7af335723784214dc6753403e",
+  "manifest": {
+   "savedHash": "05807f24339e3fbc1b6b2c999f62a5ced9fc63c7af335723784214dc6753403e",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "aa6122be35dd3a78"
+   }
+  }
+ },
+ {
+  "name": "engine owned",
+  "plan": {
+   "meta": {
+    "title": "B",
+    "coldimailBoard": "k1",
+    "engineOwned": true
+   },
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec"
+    }
+   ]
+  },
+  "text": "{\"meta\":{\"coldimailBoard\":\"k1\",\"engineOwned\":true,\"title\":\"B\"},\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "f8faad0f0d7fcf9c55ce2c89c0f82ba3b3b058dfbf38593d705a39779377f4f2",
+  "manifest": {
+   "savedHash": "f8faad0f0d7fcf9c55ce2c89c0f82ba3b3b058dfbf38593d705a39779377f4f2",
+   "meta": {
+    "coldimailBoard": "k1",
+    "engineOwned": true,
+    "title": "B"
+   },
+   "metaHash": "99c209aa4529bfb1",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "aa6122be35dd3a78"
+   }
+  }
+ },
+ {
+  "name": "duplicate ids first wins",
+  "plan": {
+   "tasks": [
+    {
+     "id": "cm-c1",
+     "label": "York University: emailing",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec"
+    },
+    {
+     "id": "cm-c1",
+     "label": "second",
+     "category": "emailing",
+     "start": "2026-12-01",
+     "end": "2026-12-20",
+     "status": "in-progress",
+     "progress": 0.25,
+     "wbs": "1",
+     "fields": {
+      "Awaiting": 3,
+      "Replied": 1,
+      "Rejected": 0,
+      "Deadline": "15 Jan 2027"
+     },
+     "notes": "Prof A: replied 2 Dec"
+    }
+   ]
+  },
+  "text": "{\"tasks\":[{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-c1\",\"label\":\"York University: emailing\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"},{\"category\":\"emailing\",\"end\":\"2026-12-20\",\"fields\":{\"Awaiting\":3,\"Deadline\":\"15 Jan 2027\",\"Rejected\":0,\"Replied\":1},\"id\":\"cm-c1\",\"label\":\"second\",\"notes\":\"Prof A: replied 2 Dec\",\"progress\":0.25,\"start\":\"2026-12-01\",\"status\":\"in-progress\",\"wbs\":\"1\"}]}",
+  "hash": "859d27fa453f74aed7ea7b3f262b727cfdb3b6cbb2a29b89789e82d9c362bb23",
+  "manifest": {
+   "savedHash": "859d27fa453f74aed7ea7b3f262b727cfdb3b6cbb2a29b89789e82d9c362bb23",
+   "meta": {},
+   "metaHash": "44136fa355b3678a",
+   "categoriesHash": "44136fa355b3678a",
+   "categoryIds": [],
+   "order": [
+    "cm-c1",
+    "cm-c1"
+   ],
+   "rows": {
+    "cm-c1": "aa6122be35dd3a78"
+   }
+  }
+ }
+]

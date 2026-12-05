@@ -1,3 +1,4 @@
+import { rtdbEtagOf } from "./etag";
 import { HttpError, type FetchLike } from "./types";
 
 export interface RtdbEtagResult<T> {
@@ -9,6 +10,8 @@ export interface RtdbPutResult {
   ok: boolean;
   status: number;
   etag: string | null;
+  /** On 412: the location's current value and ETag, as the database sent them with the refusal. */
+  current?: RtdbEtagResult<unknown>;
 }
 
 export interface RtdbClient {
@@ -17,15 +20,125 @@ export interface RtdbClient {
   put<T>(path: string, value: T, ifMatchEtag?: string | null): Promise<RtdbPutResult>;
   patch(path: string, updates: Record<string, unknown>): Promise<void>;
   delete(path: string): Promise<void>;
+  /**
+   * The value and ETag this process last read or wrote at `path`, without a request (null when it
+   * keeps none). Only a basis for a conditional write: the If-Match makes a stale one fail with 412.
+   */
+  cached?<T>(path: string): RtdbEtagResult<T> | null;
+  /**
+   * Keeps `value` as what this process knows at `path`, under the ETag the database gives that value
+   * (computed here, not asked for). Only for a value this process just wrote with print=silent: the
+   * next read revalidates it with If-None-Match, so the database still decides (304 when the guess is
+   * right, the full current value when it is not, as after any write this process did not make).
+   */
+  remember?(path: string, value: unknown): void;
+  /**
+   * `load()`'s answer, kept for `ttlMs` per database and `key` in this isolate (only when the room cache
+   * is on). For small values that may be a little old, such as a user's handle for edit stamps.
+   */
+  memo?<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T>;
+}
+
+const sharedMemos = new Map<string, { at: number; value: unknown }>();
+const MAX_MEMO_ENTRIES = 10_000;
+
+/** Room data paths are the only ones kept in memory (they are the large values). */
+const CACHEABLE_PATH = /^rooms\/[^/]+\/data$/;
+export const DEFAULT_ROOM_DATA_CACHE_BYTES = 32 * 1024 * 1024;
+
+/** Memory a cached text takes: a JavaScript string can hold two bytes per UTF-16 unit. */
+function memoryBytes(text: string): number {
+  return text.length * 2;
+}
+
+/**
+ * The last known value (as the database's JSON text) and ETag of room data paths, least recently used
+ * first out, bounded by the memory the texts take (two bytes per UTF-16 unit, whatever the alphabet).
+ * Shared by every request of this isolate. A hit is never
+ * served as current on its own: reads revalidate it with If-None-Match (304, no body) and writes send
+ * it as If-Match (412 carries the current value).
+ */
+export class EtagCache {
+  private readonly entries = new Map<string, { etag: string; text: string }>();
+  private bytes = 0;
+
+  constructor(readonly maxBytes: number) {}
+
+  get(key: string): { etag: string; text: string } | undefined {
+    const hit = this.entries.get(key);
+    if (hit) {
+      this.entries.delete(key);
+      this.entries.set(key, hit);
+    }
+    return hit;
+  }
+
+  set(key: string, etag: string, text: string): void {
+    this.delete(key);
+    if (memoryBytes(text) > this.maxBytes) return;
+    this.entries.set(key, { etag, text });
+    this.bytes += memoryBytes(text);
+    for (const [oldest, entry] of this.entries) {
+      if (this.bytes <= this.maxBytes) break;
+      this.entries.delete(oldest);
+      this.bytes -= memoryBytes(entry.text);
+    }
+  }
+
+  delete(key: string): void {
+    const hit = this.entries.get(key);
+    if (hit) {
+      this.entries.delete(key);
+      this.bytes -= memoryBytes(hit.text);
+    }
+  }
+
+  /** Drops every entry of `scope` at, under or above `path` ("" = the whole database). */
+  invalidate(scope: string, path: string): void {
+    const prefix = `${scope}|`;
+    for (const key of [...this.entries.keys()]) {
+      if (!key.startsWith(prefix)) continue;
+      const cachedPath = key.slice(prefix.length);
+      if (!path || cachedPath === path || cachedPath.startsWith(`${path}/`) || path.startsWith(`${cachedPath}/`)) {
+        this.delete(key);
+      }
+    }
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get totalBytes(): number {
+    return this.bytes;
+  }
+}
+
+const sharedCaches = new Map<number, EtagCache>();
+
+/** The isolate's room data cache for `maxBytes` (null when 0 or less: caching off). */
+export function sharedEtagCache(maxBytes: number): EtagCache | null {
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) return null;
+  let cache = sharedCaches.get(maxBytes);
+  if (!cache) {
+    cache = new EtagCache(maxBytes);
+    sharedCaches.set(maxBytes, cache);
+  }
+  return cache;
+}
+
+function normalizePath(path: string): string {
+  return path.replace(/^\/+|\/+$/g, "");
 }
 
 const FORBIDDEN_SEGMENT_PATTERN = /^(?:\.|\.\.)$|[?#]/;
 
-export function buildRtdbUrl(databaseUrl: string, path: string): string {
+export function buildRtdbUrl(databaseUrl: string, path: string, query = ""): string {
   const base = databaseUrl.replace(/\/+$/, "");
   const trimmed = path.replace(/^\/+|\/+$/g, "");
+  const suffix = query ? `?${query}` : "";
   if (!trimmed) {
-    return `${base}/.json`;
+    return `${base}/.json${suffix}`;
   }
   const segments = trimmed.split("/");
   for (const segment of segments) {
@@ -34,28 +147,36 @@ export function buildRtdbUrl(databaseUrl: string, path: string): string {
     }
   }
   const encoded = segments.map((s) => encodeURIComponent(s)).join("/");
-  return `${base}/${encoded}.json`;
+  return `${base}/${encoded}.json${suffix}`;
 }
 
 export class FirebaseRtdbClient implements RtdbClient {
   private readonly databaseUrl: string;
   private readonly getAccessToken: () => Promise<string>;
   private readonly fetchFn: FetchLike;
+  private readonly cache: EtagCache | null;
 
   constructor(
     databaseUrl: string,
     getAccessToken: () => Promise<string>,
-    fetchFn: FetchLike = (input, init) => fetch(input, init)
+    fetchFn: FetchLike = (input, init) => fetch(input, init),
+    cache: EtagCache | null = null
   ) {
     this.databaseUrl = databaseUrl.replace(/\/+$/, "");
     this.getAccessToken = getAccessToken;
     this.fetchFn = fetchFn;
+    this.cache = cache;
+  }
+
+  private cacheKey(path: string): string | null {
+    const normalized = normalizePath(path);
+    return this.cache && CACHEABLE_PATH.test(normalized) ? `${this.databaseUrl}|${normalized}` : null;
   }
 
   private async request(
     method: string,
     path: string,
-    options: { body?: unknown; headers?: Record<string, string>; allowPreconditionFail?: boolean } = {}
+    options: { body?: unknown; headers?: Record<string, string>; allowStatus?: number[]; query?: string } = {}
   ): Promise<Response> {
     const token = await this.getAccessToken();
     const headers: Record<string, string> = {
@@ -69,13 +190,13 @@ export class FirebaseRtdbClient implements RtdbClient {
     }
 
     const doFetch = this.fetchFn;
-    const response = await doFetch(buildRtdbUrl(this.databaseUrl, path), {
+    const response = await doFetch(buildRtdbUrl(this.databaseUrl, path, options.query), {
       method,
       headers,
       body: serialized
     });
 
-    if (options.allowPreconditionFail && response.status === 412) {
+    if (options.allowStatus?.includes(response.status)) {
       return response;
     }
 
@@ -97,42 +218,111 @@ export class FirebaseRtdbClient implements RtdbClient {
     return data ?? null;
   }
 
+  /**
+   * A room data path this process holds is revalidated with If-None-Match: an unchanged room answers
+   * 304 with no body and is served from memory; a changed one answers its new value, which is kept.
+   */
   async getWithEtag<T>(path: string): Promise<RtdbEtagResult<T>> {
-    const res = await this.request("GET", path, {
-      headers: { "X-Firebase-ETag": "true" }
-    });
+    const key = this.cacheKey(path);
+    const hit = key ? this.cache?.get(key) : undefined;
+    const headers: Record<string, string> = { "X-Firebase-ETag": "true" };
+    if (hit) headers["If-None-Match"] = hit.etag;
+    const res = await this.request("GET", path, { headers, allowStatus: hit ? [304] : [] });
+    if (hit && res.status === 304) {
+      await res.body?.cancel?.();
+      return { value: (JSON.parse(hit.text) as T | null) ?? null, etag: hit.etag };
+    }
     const etag = res.headers.get("ETag") || res.headers.get("etag");
-    const data = (await res.json()) as T | null;
-    return { value: data ?? null, etag };
+    const text = await res.text();
+    if (key) {
+      if (etag) this.cache?.set(key, etag, text);
+      else this.cache?.delete(key);
+    }
+    return { value: (text ? (JSON.parse(text) as T | null) : null) ?? null, etag };
   }
 
+  cached<T>(path: string): RtdbEtagResult<T> | null {
+    const key = this.cacheKey(path);
+    const hit = key ? this.cache?.get(key) : undefined;
+    return hit ? { value: (JSON.parse(hit.text) as T | null) ?? null, etag: hit.etag } : null;
+  }
+
+  async memo<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+    if (!this.cache) return load();
+    const memoKey = `${this.databaseUrl}|${key}`;
+    const hit = sharedMemos.get(memoKey);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
+    const value = await load();
+    if (sharedMemos.size >= MAX_MEMO_ENTRIES) sharedMemos.clear();
+    sharedMemos.set(memoKey, { at: Date.now(), value });
+    return value;
+  }
+
+  remember(path: string, value: unknown): void {
+    const key = this.cacheKey(path);
+    if (!key || !this.cache) return;
+    const text = JSON.stringify(value ?? null);
+    const etag = rtdbEtagOf(JSON.parse(text));
+    if (etag) this.cache.set(key, etag, text);
+    else this.cache.delete(key);
+  }
+
+  /**
+   * A conditional PUT (If-Match) cannot be silent in RTDB, so it answers the saved value, which is
+   * kept as the new known value; its 412 carries the current value, so a retry needs no read. An
+   * unconditional PUT is sent with print=silent (no body comes back).
+   */
   async put<T>(path: string, value: T, ifMatchEtag?: string | null): Promise<RtdbPutResult> {
-    const headers: Record<string, string> = {};
-    if (ifMatchEtag) {
-      headers["If-Match"] = ifMatchEtag;
+    const key = this.cacheKey(path);
+    if (!ifMatchEtag) {
+      const res = await this.request("PUT", path, { body: value, query: "print=silent" });
+      await res.body?.cancel?.();
+      if (key) this.cache?.delete(key);
+      return { ok: true, status: res.status, etag: null };
     }
     const res = await this.request("PUT", path, {
       body: value,
-      headers,
-      allowPreconditionFail: Boolean(ifMatchEtag)
+      headers: { "If-Match": ifMatchEtag, "X-Firebase-ETag": "true" },
+      allowStatus: [412]
     });
     const etag = res.headers.get("ETag") || res.headers.get("etag");
-    if (res.status === 412) {
-      await res.body?.cancel?.();
-      return { ok: false, status: 412, etag };
+    const text = await res.text().catch(() => "");
+    if (key) {
+      if (etag && text) this.cache?.set(key, etag, text);
+      else this.cache?.delete(key);
     }
-    await res.body?.cancel?.();
+    if (res.status === 412) {
+      let current: unknown = null;
+      let readable = Boolean(etag && text);
+      try {
+        current = text ? JSON.parse(text) : null;
+      } catch {
+        readable = false;
+        if (key) this.cache?.delete(key);
+      }
+      return readable
+        ? { ok: false, status: 412, etag, current: { value: current ?? null, etag } }
+        : { ok: false, status: 412, etag };
+    }
     return { ok: true, status: res.status, etag };
   }
 
   async patch(path: string, updates: Record<string, unknown>): Promise<void> {
-    const res = await this.request("PATCH", path, { body: updates });
+    const res = await this.request("PATCH", path, { body: updates, query: "print=silent" });
     await res.body?.cancel?.();
+    if (this.cache) {
+      const base = normalizePath(path);
+      for (const sub of Object.keys(updates)) {
+        const full = normalizePath(base ? `${base}/${sub}` : sub);
+        this.cache.invalidate(this.databaseUrl, full);
+      }
+      if (Object.keys(updates).length === 0) this.cache.invalidate(this.databaseUrl, base);
+    }
   }
 
   async delete(path: string): Promise<void> {
-    const res = await this.request("DELETE", path);
+    const res = await this.request("DELETE", path, { query: "print=silent" });
     await res.body?.cancel?.();
+    this.cache?.invalidate(this.databaseUrl, normalizePath(path));
   }
 }
-

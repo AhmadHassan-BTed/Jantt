@@ -134,6 +134,8 @@ export function buildOpenApiSpec(serverOrigin: string): Record<string, unknown> 
         put: {
           operationId: "replacePlan",
           summary: "Replace the entire plan JSON in a cloud room (owner/editor)",
+          description:
+            "Refused with 409 TASK_REMOVAL_BLOCKED when the new plan drops live tasks without marking them deleted (a task with the same id and _deleted, or a meta.tombstones entry), unless allowTaskRemoval is true.",
           requestBody: {
             required: true,
             content: {
@@ -144,13 +146,20 @@ export function buildOpenApiSpec(serverOrigin: string): Record<string, unknown> 
                   properties: {
                     plan: { type: "object" },
                     title: { type: "string" },
-                    expectedRevision: { type: "integer" }
+                    expectedRevision: { type: "integer" },
+                    allowTaskRemoval: {
+                      type: "boolean",
+                      description: "Allow dropping live tasks the new plan does not contain (default false)"
+                    }
                   }
                 }
               }
             }
           },
-          responses: { "200": { description: "Saved plan and incremented revision" } }
+          responses: {
+            "200": { description: "Saved plan and incremented revision" },
+            "409": { description: "REVISION_MISMATCH, TASK_REMOVAL_BLOCKED or CONCURRENT_EDIT_CONFLICT" }
+          }
         },
         patch: {
           operationId: "patchPlan",

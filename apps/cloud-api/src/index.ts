@@ -23,6 +23,7 @@ import {
   getStarterTemplate,
   type PromptMode
 } from "./guides";
+import { EMULATOR_ADMIN_TOKEN, isLocalDatabaseUrl } from "./local";
 import { handleMcpPayload } from "./mcp";
 import { buildOpenApiSpec } from "./openapi";
 import {
@@ -38,10 +39,12 @@ import {
   listPlanTasks,
   patchAccountPlan,
   replaceAccountPlan,
+  batchUpdateAccountPlan,
+  getPlanManifest,
   updatePlanTask,
   validatePlanPayload
 } from "./plans";
-import { FirebaseRtdbClient, type RtdbClient } from "./rtdb";
+import { DEFAULT_ROOM_DATA_CACHE_BYTES, FirebaseRtdbClient, sharedEtagCache, type RtdbClient } from "./rtdb";
 import { HttpError, type Env, type ExecutionContextLike, type FetchLike } from "./types";
 
 const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
@@ -220,11 +223,12 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
     if (deps.createRtdb) return deps.createRtdb(env);
     const dbUrl = env.FIREBASE_DATABASE_URL || "https://jantt-cloud-default-rtdb.firebaseio.com";
     const fetchFn: FetchLike = deps.fetchFn ?? ((input, init) => fetch(input, init));
-    return new FirebaseRtdbClient(
-      dbUrl,
-      () => getServiceAccountAccessToken(env, fetchFn, deps.nowMs?.() ?? Date.now()),
-      fetchFn
-    );
+    // Only a database on this machine (the emulator) gets the emulator's admin token.
+    const accessToken = isLocalDatabaseUrl(dbUrl)
+      ? () => Promise.resolve(EMULATOR_ADMIN_TOKEN)
+      : () => getServiceAccountAccessToken(env, fetchFn, deps.nowMs?.() ?? Date.now());
+    const cacheBytes = env.ROOM_DATA_CACHE_BYTES === undefined ? DEFAULT_ROOM_DATA_CACHE_BYTES : Number(env.ROOM_DATA_CACHE_BYTES);
+    return new FirebaseRtdbClient(dbUrl, accessToken, fetchFn, sharedEtagCache(cacheBytes));
   };
 
   return async function handleRequest(
@@ -459,7 +463,7 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         if (request.method === "POST") {
           const body = asObjectBody(await readCappedJson(request));
           const strict = url.searchParams.get("strict") === "true" || body.strict === true;
-          const created = await createAccountPlan(account.uid, { ...body, strict }, rtdb, nowMs);
+          const created = await createAccountPlan(account, { ...body, strict }, rtdb, nowMs);
           return jsonResponse(201, created, cors);
         }
         throw new HttpError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} not allowed.`);
@@ -476,15 +480,35 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         if (request.method === "PUT") {
           const body = asObjectBody(await readCappedJson(request));
           const strict = url.searchParams.get("strict") === "true" || body.strict === true;
-          return jsonResponse(200, await replaceAccountPlan(account.uid, roomId, { ...body, strict }, rtdb, nowMs), cors);
+          const allowTaskRemoval = url.searchParams.get("allowTaskRemoval") === "true" || body.allowTaskRemoval === true;
+          return jsonResponse(
+            200,
+            await replaceAccountPlan(account, roomId, { ...body, strict, allowTaskRemoval }, rtdb, nowMs),
+            cors
+          );
         }
         if (request.method === "PATCH") {
           const body = asObjectBody(await readCappedJson(request));
           const strict = url.searchParams.get("strict") === "true" || body.strict === true;
-          return jsonResponse(200, await patchAccountPlan(account.uid, roomId, { ...body, strict }, rtdb, nowMs), cors);
+          return jsonResponse(200, await patchAccountPlan(account, roomId, { ...body, strict }, rtdb, nowMs), cors);
         }
         if (request.method === "DELETE") {
-          return jsonResponse(200, await deleteAccountPlan(account.uid, roomId, rtdb), cors);
+          return jsonResponse(200, await deleteAccountPlan(account, roomId, rtdb), cors);
+        }
+        throw new HttpError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} not allowed.`);
+      }
+
+      const batchMatch = pathname.match(/^\/v1\/plans\/([^/]+)\/(batch|manifest)$/);
+      if (batchMatch) {
+        const account = await authenticateApiKey(request, env, rtdb, ctx, nowMs);
+        const roomId = decodePathSegment(batchMatch[1]);
+        if (batchMatch[2] === "manifest" && request.method === "GET") {
+          return jsonResponse(200, await getPlanManifest(account.uid, roomId, rtdb), cors);
+        }
+        if (batchMatch[2] === "batch" && request.method === "POST") {
+          const body = asObjectBody(await readCappedJson(request));
+          const strict = url.searchParams.get("strict") === "true" || body.strict === true;
+          return jsonResponse(200, await batchUpdateAccountPlan(account, roomId, { ...body, strict }, rtdb, nowMs), cors);
         }
         throw new HttpError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} not allowed.`);
       }
@@ -512,10 +536,10 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         if (request.method === "POST") {
           const body = asObjectBody(await readCappedJson(request));
           const taskPayload = "task" in body && body.task && typeof body.task === "object" ? body.task : body;
-          const resolveCascade = body.resolveCascade !== false;
+          const resolveCascade = typeof body.resolveCascade === "boolean" ? body.resolveCascade : undefined;
           return jsonResponse(
             201,
-            await addPlanTask(account.uid, roomId, taskPayload, rtdb, { resolveCascade }, nowMs),
+            await addPlanTask(account, roomId, taskPayload, rtdb, { resolveCascade }, nowMs),
             cors
           );
         }
@@ -529,10 +553,10 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         const taskId = decodePathSegment(taskItemMatch[2]);
         if (request.method === "PATCH") {
           const body = asObjectBody(await readCappedJson(request));
-          const resolveCascade = body.resolveCascade !== false;
+          const resolveCascade = typeof body.resolveCascade === "boolean" ? body.resolveCascade : undefined;
           return jsonResponse(
             200,
-            await updatePlanTask(account.uid, roomId, taskId, body, rtdb, { resolveCascade }, nowMs),
+            await updatePlanTask(account, roomId, taskId, body, rtdb, { resolveCascade }, nowMs),
             cors
           );
         }
@@ -540,7 +564,7 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
           const cleanupDependencies = url.searchParams.get("cleanupDependencies") !== "false";
           return jsonResponse(
             200,
-            await deletePlanTask(account.uid, roomId, taskId, rtdb, { cleanupDependencies }, nowMs),
+            await deletePlanTask(account, roomId, taskId, rtdb, { cleanupDependencies }, nowMs),
             cors
           );
         }
