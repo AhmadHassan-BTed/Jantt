@@ -1907,9 +1907,15 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         nowIso: new Date().toISOString(),
         syncStatusProgress: false
       });
-      const merged = reconcilePlans(ctx.base, tasksOnly ? withTasksOf(hold.cloud, mine) : mine, hold.cloud, {
+      const merge = reconcilePlans(ctx.base, tasksOnly ? withTasksOf(hold.cloud, mine) : mine, hold.cloud, {
         clientId: clientId()
-      }).mergedData;
+      });
+      // The person chose their changes: a task value both sides changed is theirs, whatever order
+      // the merge gives the two stamps (a teammate's clock may run fast). They are applied as new
+      // edits of the cloud copy, stamped after the cloud's values they replace, so the room does
+      // not refuse them as older and ask again.
+      const kept = restoreLocalValues(merge.mergedData, merge.conflicts.filter((c) => c.type === "task_field")).data;
+      const merged = stampLocalChanges(hold.cloud, kept, { peerId: getPeerId(), nowIso: new Date().toISOString(), syncStatusProgress: false });
       const otherPartsLeft = tasksOnly && otherPartsDiffer(local, hold.cloud);
       if (otherPartsLeft) o.captureSnapshot(ctx.projectId, local, "Your copy before Keep my changes (only its task changes were applied)");
       releaseHold();
