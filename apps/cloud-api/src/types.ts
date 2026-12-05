@@ -94,6 +94,11 @@ export interface RoomMetadata {
   noteCount?: number;
   theme?: string;
   allowViewerForks?: boolean;
+  /**
+   * Set (never cleared) by the API when a plan it saves carries meta.engineOwned: true (a board the
+   * Coldimail engine owns). The database rules then let only the server write the room's data.
+   */
+  engineOwned?: boolean;
   secretKey?: unknown;
 }
 

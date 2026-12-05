@@ -473,7 +473,8 @@ export async function createAccountPlan(
     contentHash: calculatePlanHash(sanitized),
     taskCount: liveTasks.length,
     noteCount: liveNotes.length,
-    theme: "noir"
+    theme: "noir",
+    ...(isEngineOwnedPlan(sanitized) ? { engineOwned: true } : {})
   };
 
   const ownerMember: RoomMember = {
@@ -639,6 +640,11 @@ function sanitizeChanges(stored: StoredPlan, next: JanttData): JanttData {
 }
 
 /** The RTDB form of the next plan: unchanged tasks and top-level values are re-sent as read. */
+/** A plan the Coldimail engine owns (meta.engineOwned: true); its room's meta.engineOwned is set from it. */
+function isEngineOwnedPlan(plan: JanttData): boolean {
+  return (plan.meta as Record<string, unknown> | undefined)?.engineOwned === true;
+}
+
 function encodeForSave(stored: StoredPlan, next: JanttData): Record<string, unknown> {
   const storedRecord = stored.plan as unknown as Record<string, unknown>;
   const body: Record<string, unknown> = {};
@@ -767,6 +773,7 @@ async function mutatePlanWithCas<TResult>(
       continue;
     }
 
+    const engineOwned = isEngineOwnedPlan(sanitizedNext);
     let committedMeta: Omit<RoomMetadata, "secretKey"> | null = null;
     for (let metaAttempt = 0; metaAttempt < MAX_META_CAS_RETRIES; metaAttempt++) {
       // A retry only re-reads the meta: the hash and counts describe the data this request just
@@ -783,7 +790,8 @@ async function mutatePlanWithCas<TResult>(
         contentHash: nextContentHash,
         updatedAt: now,
         taskCount: liveCount,
-        noteCount: liveNoteCount
+        noteCount: liveNoteCount,
+        ...(engineOwned ? { engineOwned: true } : {})
       };
 
       const metaPut = await rtdb.put(`rooms/${roomId}/meta`, candidateMeta, metaEtag);
@@ -801,7 +809,8 @@ async function mutatePlanWithCas<TResult>(
       contentHash: nextContentHash,
       updatedAt: now,
       taskCount: liveCount,
-      noteCount: liveNoteCount
+      noteCount: liveNoteCount,
+      ...(engineOwned ? { engineOwned: true } : {})
     };
     if (!committedMeta) {
       await rtdb.patch(`rooms/${roomId}/meta`, {
@@ -810,7 +819,8 @@ async function mutatePlanWithCas<TResult>(
         updatedAt: updatedMeta.updatedAt,
         taskCount: updatedMeta.taskCount,
         noteCount: updatedMeta.noteCount,
-        ...(updatedMeta.title !== currentMeta.title ? { title: updatedMeta.title } : {})
+        ...(updatedMeta.title !== currentMeta.title ? { title: updatedMeta.title } : {}),
+        ...(engineOwned && currentMeta.engineOwned !== true ? { engineOwned: true } : {})
       });
     }
 

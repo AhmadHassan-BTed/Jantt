@@ -325,4 +325,26 @@ describe("database traffic of the local server", () => {
     const replaced = await call("PUT", `/v1/plans/${created.json.roomId}`, { plan: plan("Board", ["York 2"]), manifest: true });
     expect(replaced.json.manifest.rows["cm-0"]).toBe((await planManifest(plan("Board", ["York 2"]))).rows["cm-0"]);
   });
+
+  it("a plan that carries meta.engineOwned marks its room engine-owned, and nothing clears it", async () => {
+    const owned = { ...plan("Board", ["York"]), meta: { title: "Board", coldimailBoard: "k1", engineOwned: true } };
+    const created = await call("POST", "/v1/plans", { title: "Board", plan: owned });
+    const roomId = created.json.roomId as string;
+    expect((db.read(`rooms/${roomId}/meta`) as Record<string, unknown>).engineOwned).toBe(true);
+    // a replace whose plan lacks the flag leaves the room's flag set (the rules lock the room on it)
+    const replaced = await call("PUT", `/v1/plans/${roomId}`, { plan: plan("Board", ["York"]) });
+    expect(replaced.status).toBe(200);
+    expect((db.read(`rooms/${roomId}/meta`) as Record<string, unknown>).engineOwned).toBe(true);
+
+    // a room made before the engine owned it is marked by the first batch carrying the flag
+    const plain = await call("POST", "/v1/plans", { title: "Plain", plan: plan("Plain", ["Duke"]) });
+    const plainId = plain.json.roomId as string;
+    expect((db.read(`rooms/${plainId}/meta`) as Record<string, unknown>).engineOwned).toBeUndefined();
+    const batch = await call("POST", `/v1/plans/${plainId}/batch`, {
+      meta: { title: "Plain", coldimailBoard: "k1", engineOwned: true },
+      expectedRevision: 1
+    });
+    expect(batch.status).toBe(200);
+    expect((db.read(`rooms/${plainId}/meta`) as Record<string, unknown>).engineOwned).toBe(true);
+  });
 });
