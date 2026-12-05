@@ -25,7 +25,6 @@ import {
   normalizeUsername,
   encodePlanForRtdb,
   decodePlanFromRtdb,
-  encodeRtdbKey,
   type UserProfile,
   type RoomMember,
   type RoomMemberRole,

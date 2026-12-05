@@ -500,7 +500,7 @@ describe("saveRoomDataAtomic: an open room saves only what the edit changed", ()
     const base = roomPlan();
     const stop = await openRoom(base);
     const next = edited(base, "Build v2", T2);
-    await saveRoomDataAtomic(ROOM, { ...next, meta: { ...next.meta, tombstones: [{ id: "t9", deletedAt: T2 }] } } as JanttData, alice, base);
+    await saveRoomDataAtomic(ROOM, { ...next, meta: { ...next.meta, tombstones: { t9: { deletedAt: T2 } } } } as JanttData, alice, base);
     expect(fake.state.transactions).toEqual([`rooms/${ROOM}/data`]);
     stop();
   });
