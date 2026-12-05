@@ -23,6 +23,7 @@ import {
   getStarterTemplate,
   type PromptMode
 } from "./guides";
+import { EMULATOR_ADMIN_TOKEN, isLocalDatabaseUrl } from "./local";
 import { handleMcpPayload } from "./mcp";
 import { buildOpenApiSpec } from "./openapi";
 import {
@@ -220,11 +221,11 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
     if (deps.createRtdb) return deps.createRtdb(env);
     const dbUrl = env.FIREBASE_DATABASE_URL || "https://jantt-cloud-default-rtdb.firebaseio.com";
     const fetchFn: FetchLike = deps.fetchFn ?? ((input, init) => fetch(input, init));
-    return new FirebaseRtdbClient(
-      dbUrl,
-      () => getServiceAccountAccessToken(env, fetchFn, deps.nowMs?.() ?? Date.now()),
-      fetchFn
-    );
+    // Only a database on this machine (the emulator) gets the emulator's admin token.
+    const accessToken = isLocalDatabaseUrl(dbUrl)
+      ? () => Promise.resolve(EMULATOR_ADMIN_TOKEN)
+      : () => getServiceAccountAccessToken(env, fetchFn, deps.nowMs?.() ?? Date.now());
+    return new FirebaseRtdbClient(dbUrl, accessToken, fetchFn);
   };
 
   return async function handleRequest(
