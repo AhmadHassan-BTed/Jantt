@@ -3,6 +3,8 @@ import {
   auditScheduleIntegrity,
   calculateCriticalPath,
   calculatePlanHash,
+  canonicalFieldJson,
+  compositeTimestampToMillis,
   decodePlanFromRtdb,
   diffDays,
   encodePlanForRtdb,
@@ -15,8 +17,10 @@ import {
   sanitizePlanForJson,
   syncTaskProgressAndStatus,
   validate,
+  RECORD_SYNC_KEYS,
   type CalendarPreset,
   type JanttData,
+  type NoteItem,
   type Task,
   type ValidationError,
   type WorkingCalendar
@@ -503,6 +507,131 @@ export async function createAccountPlan(
   };
 }
 
+// ─── What an API write changed, dated as the app dates its own edits ───────────────────────────
+
+/**
+ * The instant of a change the API makes now: `now`, or just after `prior` when that is not earlier
+ * (a device whose clock runs ahead dated the value the change replaces). A change is then never
+ * ordered before the value it replaces (the app's `stampAfter` does the same for its edits).
+ */
+function instantAfter(now: string, prior: unknown): string {
+  const priorMs = compositeTimestampToMillis(prior);
+  return Number.isFinite(priorMs) && priorMs >= Date.parse(now) ? new Date(priorMs + 1).toISOString() : now;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The keys of two records whose values differ (sync bookkeeping and `id` aside). */
+function changedKeys(before: Record<string, unknown> | undefined, after: Record<string, unknown>): string[] {
+  const keys = new Set(Object.keys(after));
+  if (before) Object.keys(before).forEach((key) => keys.add(key));
+  return [...keys].filter(
+    (key) =>
+      key !== "id" &&
+      !RECORD_SYNC_KEYS.has(key) &&
+      (before ? canonicalFieldJson(key, before[key]) !== canonicalFieldJson(key, after[key]) : canonicalFieldJson(key, after[key]) !== "")
+  );
+}
+
+/**
+ * A live task as the API writes it, `before` its live version in the room (undefined for a new
+ * task). Every field the write changed is stamped `<now>#<mention>` (after the stamp it replaces)
+ * and the task's updatedAt/updatedBy are set, as the app stamps its own edits; fields it did not
+ * change keep the room's stamps, whatever stamps the request carried. A task the write did not
+ * change stays the room's record. Without this, a field changed by the API (or moved by its schedule
+ * cascade) kept its old stamp, and a day-old edit of the same field waiting on a device won the
+ * app's merge over it, silently.
+ */
+function stampApiTask(before: Task | undefined, after: Task, now: string, mention: string): Task {
+  const changed = changedKeys(before as Record<string, unknown> | undefined, after as Record<string, unknown>);
+  if (before && changed.length === 0) return before;
+  const stamps: Record<string, string> = {};
+  if (before && isRecord(before.fieldTimestamps)) {
+    for (const [key, stamp] of Object.entries(before.fieldTimestamps)) {
+      if (typeof stamp === "string" && stamp) stamps[key] = stamp;
+    }
+  }
+  for (const key of changed) stamps[key] = `${instantAfter(now, stamps[key])}#${mention}`;
+  return { ...after, fieldTimestamps: stamps, updatedAt: now, updatedBy: mention };
+}
+
+/**
+ * `next` as the API writes it over `remote`, with what the write changed recorded as the app
+ * records its own changes, so a copy of the plan waiting on a device (made before the write) never
+ * overwrites them unnoticed:
+ * - each live task changed or added is stamped (see `stampApiTask`);
+ * - each live note changed or added gets `updatedAt` (the notes view dates notes so); an unchanged
+ *   note stays the room's;
+ * - each live task or note of the room the write left out (PUT of a plan, PATCH of the notes list)
+ *   gets a deletion record in `meta.tombstones`, as a deletion in the app does: without one, a
+ *   device's pending edit of it brought it back;
+ * - deletion records of the room the request left out of `meta` are kept.
+ */
+export function recordApiChanges(remote: JanttData, next: JanttData, now: string, mention: string): JanttData {
+  const roomTasks = new Map<string, Task>();
+  const roomTaskIds = new Set<string>();
+  for (const t of Array.isArray(remote.tasks) ? remote.tasks : []) {
+    if (!isRecord(t) || typeof t.id !== "string") continue;
+    roomTaskIds.add(t.id);
+    if (!t._deleted) roomTasks.set(t.id, t);
+  }
+  const nextTaskIds = new Set<string>();
+  const tasks = (Array.isArray(next.tasks) ? next.tasks : []).map((t) => {
+    if (!isRecord(t) || typeof t.id !== "string") return t;
+    nextTaskIds.add(t.id);
+    if (t._deleted) return t;
+    const before = roomTasks.get(t.id);
+    // A record the room holds deleted is not brought back by this path's stamps.
+    if (!before && roomTaskIds.has(t.id)) return t;
+    return stampApiTask(before, t, now, mention);
+  });
+
+  const roomNotes = new Map<string, NoteItem>();
+  for (const n of Array.isArray(remote.notes) ? remote.notes : []) {
+    if (isRecord(n) && typeof n.id === "string" && !n._deleted) roomNotes.set(n.id, n);
+  }
+  const nextNoteIds = new Set<string>();
+  const notes = Array.isArray(next.notes)
+    ? next.notes.map((n) => {
+        if (!isRecord(n) || typeof n.id !== "string") return n;
+        nextNoteIds.add(n.id);
+        if (n._deleted) return n;
+        const before = roomNotes.get(n.id);
+        if (before && changedKeys(before as Record<string, unknown>, n as Record<string, unknown>).length === 0) return before;
+        return { ...n, updatedAt: instantAfter(now, before?.updatedAt) };
+      })
+    : next.notes;
+
+  const roomTombstones = isRecord(remote.meta?.tombstones) ? remote.meta!.tombstones! : {};
+  const nextTombstones = isRecord(next.meta?.tombstones) ? next.meta!.tombstones! : {};
+  const tombstones: Record<string, { deletedAt: string; entityType?: string }> = { ...roomTombstones, ...nextTombstones };
+  let recorded = Object.keys(tombstones).length !== Object.keys(nextTombstones).length;
+  for (const [id, t] of roomTasks) {
+    if (nextTaskIds.has(id) || Object.prototype.hasOwnProperty.call(nextTombstones, id)) continue;
+    // Dated after the task's latest change, as the app dates a deletion.
+    let deletedAt = now;
+    for (const stamp of [t.updatedAt, ...Object.values(isRecord(t.fieldTimestamps) ? t.fieldTimestamps : {})]) {
+      deletedAt = instantAfter(deletedAt, stamp);
+    }
+    tombstones[id] = { deletedAt: `${deletedAt}#${mention}`, entityType: "task" };
+    recorded = true;
+  }
+  if (Array.isArray(next.notes)) {
+    for (const [id, n] of roomNotes) {
+      if (nextNoteIds.has(id) || Object.prototype.hasOwnProperty.call(nextTombstones, id)) continue;
+      tombstones[id] = { deletedAt: instantAfter(now, n.updatedAt), entityType: "note" };
+      recorded = true;
+    }
+  }
+
+  const written: JanttData = { ...next, tasks };
+  if (notes !== next.notes) written.notes = notes;
+  if (recorded) written.meta = { ...(next.meta || {}), tombstones };
+  return written;
+}
+
 interface CasMutationOutcome<TResult> {
   nextPlan: JanttData;
   nextTitle?: string;
@@ -543,7 +672,7 @@ async function mutatePlanWithCas<TResult>(
     const remote: JanttData = rawRemote ? sanitizePlanForJson(decodePlanFromRtdb(rawRemote)) : { tasks: [] };
 
     const outcome = mutator({ remote, meta: currentMeta, role, mention, now });
-    const sanitizedNext = sanitizePlanForJson(outcome.nextPlan);
+    const sanitizedNext = sanitizePlanForJson(recordApiChanges(remote, outcome.nextPlan, now, mention));
     const liveCount = liveTasksOf(sanitizedNext).length;
     if (liveCount > MAX_PLAN_TASKS) {
       throw new HttpError(

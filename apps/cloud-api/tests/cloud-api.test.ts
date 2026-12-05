@@ -446,6 +446,94 @@ describe("Jantt Cloud API Worker", () => {
     expect(rtdb.rawGet(`user_rooms/${CAROL_UID}/shared/${roomId}`)).toBeNull();
   });
 
+  it("dates what each write changes as the app does: field stamps, cascaded dates, removed notes and tasks", async () => {
+    const adminKey: string = (await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Bot" } })).json.apiKey;
+    const created = await call("POST", "/v1/plans", {
+      token: adminKey,
+      body: {
+        title: "Stamps",
+        plan: {
+          meta: { title: "Stamps", defaultGapDays: 0 },
+          categories: { eng: { label: "Engineering", color: "#38BDF8" } },
+          tasks: [
+            { id: "t1", label: "One", category: "eng", start: "2026-12-01", end: "2026-12-05" },
+            { id: "t2", label: "Two", category: "eng", start: "2026-12-06", end: "2026-12-08", dependsOn: "t1" },
+            { id: "t3", label: "Three", category: "eng", start: "2026-12-01", end: "2026-12-02" }
+          ],
+          notes: [
+            { id: "n1", title: "Kept", content: "a", updatedAt: "2026-11-01T00:00:00.000Z" },
+            { id: "n2", title: "Removed", content: "b", updatedAt: "2026-11-01T00:00:00.000Z" }
+          ]
+        }
+      }
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const roomId: string = created.json.roomId;
+    const now = new Date(NOW_MS).toISOString();
+    const stamp = `${now}#@ahmad`;
+    const plan = async () => {
+      const res = await call("GET", `/v1/plans/${roomId}?includeDeleted=true`, { token: adminKey });
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      return res.json.plan;
+    };
+    const taskOf = (p: any, id: string) => p.tasks.find((t: any) => t.id === id);
+
+    // An app edit stamped t3's label earlier; a device's clock 2 h fast stamped t1's label.
+    const seeded = await plan();
+    const fast = `${new Date(NOW_MS + 2 * 3600_000).toISOString()}#peer-fast`;
+    seeded.tasks = seeded.tasks.map((t: any) =>
+      t.id === "t3"
+        ? { ...t, fieldTimestamps: { ...t.fieldTimestamps, label: "2026-11-20T00:00:00.000Z#peer-a" } }
+        : t.id === "t1"
+        ? { ...t, fieldTimestamps: { ...t.fieldTimestamps, label: fast } }
+        : t
+    );
+    rtdb.seed(`rooms/${roomId}/data`, seeded);
+
+    // PATCH of t1's label and end: both stamped now (the label after the fast stamp it replaces),
+    // and t2, moved by the cascade, has its dates stamped too.
+    const patched = await call("PATCH", `/v1/plans/${roomId}/tasks/t1`, { token: adminKey, body: { label: "One!", end: "2026-12-09" } });
+    expect(patched.status).toBe(200);
+    expect(patched.json.movedTaskIds).toContain("t2");
+    let p = await plan();
+    expect(taskOf(p, "t1").fieldTimestamps.end).toBe(stamp);
+    expect(taskOf(p, "t1").fieldTimestamps.label).toBe(`${new Date(NOW_MS + 2 * 3600_000 + 1).toISOString()}#@ahmad`);
+    expect(taskOf(p, "t2").fieldTimestamps.start).toBe(stamp);
+    expect(taskOf(p, "t2").fieldTimestamps.end).toBe(stamp);
+    expect([taskOf(p, "t2").updatedAt, taskOf(p, "t2").updatedBy]).toEqual([now, "@ahmad"]);
+    // Untouched: t3 keeps the app's stamp.
+    expect(taskOf(p, "t3").fieldTimestamps.label).toBe("2026-11-20T00:00:00.000Z#peer-a");
+
+    // PATCH of the notes list without n2, n1 unchanged: n2 gets a deletion record, n1 stays as it was.
+    const live = p.notes.filter((n: any) => n.id === "n1");
+    const notesPatched = await call("PATCH", `/v1/plans/${roomId}`, { token: adminKey, body: { notes: live } });
+    expect(notesPatched.status).toBe(200);
+    p = await plan();
+    expect(p.meta.tombstones.n2).toEqual({ deletedAt: now, entityType: "note" });
+    expect(p.notes.find((n: any) => n.id === "n1").updatedAt).toBe("2026-11-01T00:00:00.000Z");
+
+    // PUT of the plan without t3 and without any stamps or deletion records: t3 gets a deletion
+    // record, n2's is kept, and the tasks the request did not change keep the room's stamps.
+    const strip = ({ fieldTimestamps: _f, updatedAt: _u, updatedBy: _b, ...rest }: any) => rest;
+    const put = await call("PUT", `/v1/plans/${roomId}`, {
+      token: adminKey,
+      body: {
+        plan: {
+          meta: { title: "Stamps", defaultGapDays: 0 },
+          categories: p.categories,
+          tasks: p.tasks.filter((t: any) => t.id !== "t3").map(strip),
+          notes: p.notes
+        }
+      }
+    });
+    expect(put.status).toBe(200);
+    const after = await plan();
+    expect(after.meta.tombstones.t3).toEqual({ deletedAt: stamp, entityType: "task" });
+    expect(after.meta.tombstones.n2).toEqual({ deletedAt: now, entityType: "note" });
+    expect(taskOf(after, "t1").fieldTimestamps).toEqual(taskOf(p, "t1").fieldTimestamps);
+    expect(taskOf(after, "t2").updatedAt).toBe(now);
+  });
+
   it("handles Streamable HTTP MCP JSON-RPC 2.0 end-to-end across cloud plan tools", async () => {
     const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "MCP Agent" } });
     const apiKey: string = keyRes.json.apiKey;
