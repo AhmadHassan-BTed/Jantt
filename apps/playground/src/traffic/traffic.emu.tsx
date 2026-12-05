@@ -69,6 +69,10 @@ const LIMITS: Record<string, number | Record<string, number>> = {
   "f page load 450 KB (link)": 560 * KB,
   "g concurrent edits of one task, 450 KB": { tab1: 1500 * KB, tab2: 1500 * KB },
   "i proposed api task write 450 KB, 1 tab": { tab1: 12 * KB, api: 12 * KB },
+  "j server write whole, one row, 17 KB, 1 tab": { server: 40 * KB, tab1: 40 * KB },
+  "j server write lock, one row, 17 KB, 1 tab": { server: 2 * KB, tab1: 2 * KB },
+  "j server write whole, two rows, 17 KB, 1 tab": { server: 40 * KB, tab1: 40 * KB },
+  "j server write lock, two rows, 17 KB, 1 tab": { server: 2 * KB, tab1: 2 * KB },
   // A hidden tab downloads the plan once when shown, not once per write.
   "h hidden tab, 5 API updates, 450 KB": { tab1: 700 * KB }
 };
@@ -87,6 +91,8 @@ interface Row {
   case: string;
   bytes: number;
   perClient: Record<string, number>;
+  /** Bytes each client sent to the database (requests, frames). */
+  upPerClient?: Record<string, number>;
   saves: number;
   ms: number;
   note?: string;
@@ -325,7 +331,11 @@ async function measure(name: string, roomId: string | null, action: () => Promis
   await settle();
   const snap = proxy.snapshot();
   const perClient: Record<string, number> = {};
-  for (const [label, c] of Object.entries(snap)) if (c.down > 0) perClient[label] = c.down;
+  const upPerClient: Record<string, number> = {};
+  for (const [label, c] of Object.entries(snap)) {
+    if (c.down > 0) perClient[label] = c.down;
+    if (c.up > 0) upPerClient[label] = c.up;
+  }
   proxy.tracing = false;
   const messages: Record<string, { count: number; bytes: number }> = {};
   const requests = new Map<string, string>();
@@ -345,6 +355,7 @@ async function measure(name: string, roomId: string | null, action: () => Promis
     messages,
     bytes: proxy.down(),
     perClient,
+    upPerClient,
     saves: roomId ? (await revisionOf(roomId)) - rev0 : 0,
     ms: Date.now() - t0,
     note
@@ -517,6 +528,64 @@ describe.skipIf(!EMU_PORT)("database download per case (emulator)", () => {
     });
     await closeAll();
   }, 120_000);
+
+  it("(j) engine-owned room, the server's write: whole conditional PUT vs a version lock and a silent multi-path update", async () => {
+    // Raw REST, the server's side of one engine pass on a 17 KB board of 60 rows (boards-io's case).
+    // "whole": what the server does today (a conditional PUT of the whole plan answers with the
+    // whole plan; meta stamped silently). "lock": the server is the room's only writer (the rules
+    // lock), so a conditional PUT on the tiny meta/revision node is the optimistic lock, and one
+    // silent multi-path PATCH writes only the changed rows (their array paths are stable while the
+    // lock holds) and the stamps. The stored shape is unchanged, so every room stays readable.
+    const board = makeBoard(16_837, 270, "Engine board");
+    for (const [variant, count] of [["one row", 1], ["two rows", 2]] as const) {
+      for (const proto of ["whole", "lock"] as const) {
+        const room = await seedRoom(board, { engineOwned: true });
+        const id = room.roomId;
+        const port = await proxy.listen("server");
+        const base = `http://127.0.0.1:${port}`;
+        const auth = { Authorization: "Bearer owner" };
+        const tab = await openTab("tab1", [cachedProject(room)], `room-${id}`);
+        await waitFor(() => tab.state().sync.syncStatus === "in-sync");
+        // The server holds the plan and both ETags from its previous pass.
+        const dataRead = await fetch(`${base}/rooms/${id}/data.json`, { headers: { ...auth, "X-Firebase-ETag": "true" } });
+        const dataTag = dataRead.headers.get("ETag") ?? "";
+        const plan = (await dataRead.json()) as { tasks: Array<Record<string, unknown>>; meta: Record<string, unknown> };
+        const revRead = await fetch(`${base}/rooms/${id}/meta/revision.json`, { headers: { ...auth, "X-Firebase-ETag": "true" } });
+        const revTag = revRead.headers.get("ETag") ?? "";
+        const revision = (await revRead.json()) as number;
+        const changed = Array.from({ length: count }, (_, k) => 3 + 7 * k);
+        const label = (i: number) => `engine pass, row ${i}`;
+        const now = new Date().toISOString();
+        await measure(`j server write ${proto}, ${variant}, 17 KB, 1 tab`, id, async () => {
+          if (proto === "whole") {
+            const next = structuredClone(plan);
+            for (const i of changed) next.tasks[i] = { ...next.tasks[i], label: label(i) };
+            next.meta = { ...next.meta, updatedAt: now };
+            const put = await fetch(`${base}/rooms/${id}/data.json`, { method: "PUT", headers: { ...auth, "If-Match": dataTag }, body: JSON.stringify(next) });
+            expect(put.status).toBe(200);
+            await put.text();
+            const meta = await fetch(`${base}/rooms/${id}/meta.json?print=silent`, {
+              method: "PATCH",
+              headers: auth,
+              body: JSON.stringify({ revision: revision + 1, updatedAt: now })
+            });
+            expect(meta.status).toBe(204);
+          } else {
+            const lock = await fetch(`${base}/rooms/${id}/meta/revision.json`, { method: "PUT", headers: { ...auth, "If-Match": revTag }, body: JSON.stringify(revision + 1) });
+            expect(lock.status).toBe(200);
+            await lock.text();
+            const updates: Record<string, unknown> = { "data/meta/updatedAt": now, "meta/updatedAt": now };
+            for (const i of changed) updates[`data/tasks/${i}`] = { ...plan.tasks[i], label: label(i) };
+            const patch = await fetch(`${base}/rooms/${id}.json?print=silent`, { method: "PATCH", headers: auth, body: JSON.stringify(updates) });
+            expect(patch.status).toBe(204);
+          }
+          await waitFor(() => tab.state().parsed?.tasks[changed[changed.length - 1]]?.label === label(changed[changed.length - 1]));
+        });
+        expect(tab.state().parsed?.tasks.length).toBe(plan.tasks.length);
+        await closeAll();
+      }
+    }
+  }, 240_000);
 
   it("(g) concurrent edits of one task, by two tabs and by the API, all kept", async () => {
     const room = await seedRoom(big);
