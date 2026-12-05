@@ -958,9 +958,10 @@ async function savePartsAtomic(
   const parts = changedParts(base, incoming);
   if (!parts || parts.length === 0) return null;
   // A second line behind the fresh-stamp test of changedParts: a copy the stale-copy checks
-  // question against the room as held here never takes this path. The whole-plan save runs the
-  // same checks inside its transaction and refuses or merges it there.
-  if (isOlderCopy(incoming, sanitizePlanForJson(decodePlanFromRtdb(live.raw as JanttData)), base)) return null;
+  // question against its base never takes this path. The whole-plan save runs the same checks
+  // against the room inside its transaction and refuses or merges it there. (The base stands in
+  // for the room: changedParts already requires the base's tasks, so the room adds no drops.)
+  if (isOlderCopy(incoming, base, base)) return null;
 
   const writePart = async (part: PlanPart) => {
     // Set inside the transaction callback (TypeScript cannot see that, hence the widened type).

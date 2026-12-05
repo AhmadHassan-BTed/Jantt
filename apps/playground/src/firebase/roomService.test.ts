@@ -4,6 +4,11 @@ import type { FullRoomPayload, RoomMember, UserProfile } from "./dtos";
 import { fake } from "../test/fake-rtdb";
 
 vi.mock("firebase/database", async () => (await import("../test/fake-rtdb")).fake.sdk);
+// The real guard, watched: one test makes it question a copy the partial save would take.
+vi.mock("./stale-copy-guard", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./stale-copy-guard")>();
+  return { ...actual, isOlderCopy: vi.fn(actual.isOlderCopy) };
+});
 vi.mock("./firebaseConfig", () => ({
   rtdb: {},
   auth: { currentUser: null as null | { uid: string } },
@@ -29,6 +34,7 @@ import {
   isStaleCopyError
 } from "./roomService";
 import { stampLocalChanges } from "../hooks/useEditorState";
+import { isOlderCopy } from "./stale-copy-guard";
 import { prepareVersionRestore } from "../utils";
 
 const ROOM = "room_test01";
@@ -320,6 +326,23 @@ describe("saveRoomDataAtomic: an open room saves only what the edit changed", ()
     expect(fake.getAt(`rooms/${ROOM}/data/meta/title`)).toBe("Roadmap");
     expect(result.data.tasks[1].label).toBe("Build v2");
     expect(fake.getAt(`rooms/${ROOM}/meta/revision`)).toBe(4);
+    stop();
+  });
+
+  it("asks the stale-copy checks before writing parts, and leaves a copy they question to the whole-plan save", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    const next = edited(base, "Build v2", T2);
+    vi.mocked(isOlderCopy).mockClear().mockReturnValueOnce(true);
+    await saveRoomDataAtomic(ROOM, next, alice, base);
+    // Asked once, about this copy against its base, before any part was written.
+    expect(vi.mocked(isOlderCopy)).toHaveBeenCalledTimes(1);
+    const [copy, room, reference] = vi.mocked(isOlderCopy).mock.calls[0];
+    expect(copy.tasks[1].label).toBe("Build v2");
+    expect(room).toBe(reference);
+    expect(room?.tasks[1].label).toBe("Build");
+    expect(fake.state.transactions).toEqual([`rooms/${ROOM}/data`]);
+    expect(fake.getAt(`rooms/${ROOM}/data/tasks/1/label`)).toBe("Build v2");
     stop();
   });
 
