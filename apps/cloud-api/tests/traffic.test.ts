@@ -460,7 +460,11 @@ describe("database traffic of the local server", () => {
         `user_rooms/${UID}/owned/${roomId}/updatedAt`
       ].sort()
     );
-    expect(writes[1].bytes).toBeLessThan(JSON.stringify(next.tasks[7]).length + 700);
+    // The row as stored: the write also stamps the fields it changed (fieldTimestamps, updatedAt,
+    // updatedBy), as every API write does since the stale-copy fix.
+    const storedRow = db.read(`rooms/${roomId}/data/tasks/7`) as Record<string, unknown>;
+    expect(Object.keys(storedRow.fieldTimestamps as Record<string, unknown>).sort()).toEqual(["progress", "status"]);
+    expect(writes[1].bytes).toBeLessThan(JSON.stringify(storedRow).length + 700);
     const meta = db.read(`rooms/${roomId}/meta`) as Record<string, unknown>;
     expect(meta.revision).toBe(revision + 1);
     expect(meta.taskCount).toBe(count);
