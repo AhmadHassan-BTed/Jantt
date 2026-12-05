@@ -5,7 +5,7 @@
  * downloads from the database, per path.
  */
 import { beforeEach, describe, expect, it } from "vitest";
-import { canonicalPlanHash } from "../src/canonical";
+import { canonicalPlanHash, planManifest } from "../src/canonical";
 import { sha256Hex } from "../src/crypto";
 import { createCloudApiHandler } from "../src/index";
 import { EtagCache, FirebaseRtdbClient } from "../src/rtdb";
@@ -231,5 +231,88 @@ describe("database traffic of the local server", () => {
     await call("GET", `/v1/plans/${roomId}`);
     expect((await call("DELETE", `/v1/plans/${roomId}`)).status).toBe(200);
     expect((await call("GET", `/v1/plans/${roomId}`)).json.error.code).toBe("ROOM_NOT_FOUND");
+  });
+
+  // -- row writes (batch) and the manifest ------------------------------------------------------------
+  const cachedRoom = async (labels: string[]) => {
+    const { json: created } = await call("POST", "/v1/plans", { title: "Board", plan: plan("Board", labels) });
+    const read = await call("GET", `/v1/plans/${created.roomId}`);
+    return { roomId: created.roomId as string, revision: read.json.meta.revision as number };
+  };
+
+  it("a batch writes one row with no read before it and answers the fingerprints of what it saved", async () => {
+    const { roomId, revision } = await cachedRoom(["York", "UIUC", "Duke"]);
+    const desired = plan("Board", ["York", "UIUC changed", "Duke"]);
+    const before = db.downloads.length;
+    const body = { upserts: [desired.tasks[1]], expectedRevision: revision };
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, body);
+    expect(done.status).toBe(200);
+    expect(done.json.revision).toBe(revision + 1);
+    expect(done.json.plan).toBeUndefined();
+    expect(done.json.manifest).toEqual(await planManifest(desired));
+    expect(done.json.savedHash).toBe(await canonicalPlanHash(desired));
+    const data = db.downloads.slice(before).filter((d) => d.path === `rooms/${roomId}/data`);
+    expect(data.map((d) => d.method)).toEqual(["PUT"]);
+    expect(JSON.stringify(body).length).toBeLessThan(800);
+  });
+
+  it("a batch deletes only what it names, as tombstones, and keeps rows added behind its back", async () => {
+    const { roomId, revision } = await cachedRoom(["York", "UIUC", "Duke"]);
+    const raw = db.read(`rooms/${roomId}/data`) as { tasks: Json[] };
+    raw.tasks.push({ id: "by-hand", label: "New", category: "a", start: "2026-12-01", end: "2026-12-02" });
+    db.write(`rooms/${roomId}/data`, raw as unknown as Json);
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, { deletes: ["cm-1"], expectedRevision: revision });
+    expect(done.status).toBe(200);
+    expect(done.json.manifest.order).toEqual(["cm-0", "cm-2", "by-hand"]);
+    const stored = db.read(`rooms/${roomId}/data`) as { tasks: { id: string; _deleted?: boolean }[] };
+    expect(stored.tasks.find((t) => t.id === "cm-1")?._deleted).toBe(true);
+  });
+
+  it("a batch puts back a row deleted straight in the database and applies the order", async () => {
+    const { roomId } = await cachedRoom(["York", "UIUC", "Duke"]);
+    const desired = plan("Board", ["York", "UIUC", "Duke"]);
+    const raw = db.read(`rooms/${roomId}/data`) as { tasks: Json[] };
+    raw.tasks.splice(1, 1);
+    db.write(`rooms/${roomId}/data`, raw as unknown as Json);
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [desired.tasks[1]], order: ["cm-0", "cm-1", "cm-2"] });
+    expect(done.json.manifest).toEqual(await planManifest(desired));
+  });
+
+  it("a batch against an old revision saves nothing", async () => {
+    const { roomId, revision } = await cachedRoom(["York"]);
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [plan("B", ["x"]).tasks[0]], expectedRevision: revision - 1 });
+    expect(done.status).toBe(409);
+    expect(done.json.error.code).toBe("REVISION_MISMATCH");
+    expect((db.read(`rooms/${roomId}/data`) as { tasks: { label: string }[] }).tasks[0].label).toBe("York");
+  });
+
+  it("a batch naming an id twice, or a tombstone as an upsert, is refused", async () => {
+    const { roomId } = await cachedRoom(["York"]);
+    const task = plan("B", ["x"]).tasks[0];
+    expect((await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [task], deletes: [task.id] })).json.error.code).toBe("INVALID_BODY");
+    expect((await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [{ ...task, _deleted: true }] })).json.error.code).toBe("INVALID_TASK");
+  });
+
+  it("the manifest is a few hundred bytes, and an unchanged room costs no download from the database", async () => {
+    const { roomId } = await cachedRoom(["York", "UIUC", "Duke"]);
+    const before = db.downloads.length;
+    const res = await handler(
+      new Request(`http://127.0.0.1:8787/v1/plans/${roomId}/manifest`, { headers: { Authorization: `Bearer ${API_KEY}` } }),
+      env
+    );
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(JSON.parse(text).manifest).toEqual(await planManifest(plan("Board", ["York", "UIUC", "Duke"])));
+    expect(text.length).toBeLessThan(1000);
+    const data = db.downloads.slice(before).filter((d) => d.path === `rooms/${roomId}/data`);
+    expect(data.map((d) => `${d.status} ${d.bytes}`)).toEqual(["304 0"]);
+  });
+
+  it("replace and create answer the manifest when asked", async () => {
+    const desired = plan("Board", ["York"]);
+    const created = await call("POST", "/v1/plans", { title: "Board", plan: desired, manifest: true });
+    expect(created.json.manifest).toEqual(await planManifest(desired));
+    const replaced = await call("PUT", `/v1/plans/${created.json.roomId}`, { plan: plan("Board", ["York 2"]), manifest: true });
+    expect(replaced.json.manifest.rows["cm-0"]).toBe((await planManifest(plan("Board", ["York 2"]))).rows["cm-0"]);
   });
 });

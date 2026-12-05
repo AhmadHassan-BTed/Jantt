@@ -21,7 +21,7 @@ import {
   type WorkingCalendar
 } from "@jantt/core";
 import { isSafeRtdbKey } from "./auth";
-import { canonicalPlanHash } from "./canonical";
+import { canonicalPlanHash, planManifest, type PlanManifest } from "./canonical";
 import type { RtdbClient, RtdbEtagResult } from "./rtdb";
 import {
   HttpError,
@@ -420,7 +420,7 @@ export async function getAccountPlan(
 
 export async function createAccountPlan(
   uid: string,
-  input: { title?: unknown; plan?: unknown; strict?: unknown },
+  input: { title?: unknown; plan?: unknown; strict?: unknown; manifest?: unknown },
   rtdb: RtdbClient,
   nowMs: number = Date.now()
 ) {
@@ -497,7 +497,8 @@ export async function createAccountPlan(
     noteCount: liveNotes.length
   };
 
-  const savedHash = await canonicalPlanHash(sanitized);
+  const manifest = input.manifest === true ? await planManifest(sanitized) : null;
+  const savedHash = manifest ? manifest.savedHash : await canonicalPlanHash(sanitized);
   await rtdb.patch("", {
     [`rooms/${roomId}/meta`]: meta,
     [`rooms/${roomId}/members/${uid}`]: ownerMember,
@@ -510,6 +511,7 @@ export async function createAccountPlan(
     role: "owner" as const,
     meta,
     savedHash,
+    ...(manifest ? { manifest } : {}),
     plan: stripDeletedItems(sanitized)
   };
 }
@@ -686,12 +688,13 @@ async function mutatePlanWithCas<TResult>(
     now: string;
   }) => CasMutationOutcome<TResult>,
   nowMs: number = Date.now(),
-  casOptions: { strict?: boolean; checkPlanSyntaxWarnings?: boolean } = {}
+  casOptions: { strict?: boolean; checkPlanSyntaxWarnings?: boolean; withManifest?: boolean } = {}
 ): Promise<{
   revision: number;
   meta: Omit<RoomMetadata, "secretKey">;
   plan: JanttData;
   savedHash: string;
+  manifest: PlanManifest | null;
   result: TResult;
 }> {
   const roomId = assertRoomId(rawRoomId);
@@ -753,7 +756,9 @@ async function mutatePlanWithCas<TResult>(
     // Everything the meta needs is computed before the data write: a request killed on its CPU
     // limit then saves nothing, instead of leaving new data under the old revision and contentHash.
     const nextContentHash = calculatePlanHash(sanitizedNext);
-    const savedHash = await canonicalPlanHash(sanitizedNext);
+    // The fingerprints of what is saved, from the value written: a writer checks its write by them.
+    const manifest = casOptions.withManifest ? await planManifest(sanitizedNext) : null;
+    const savedHash = manifest ? manifest.savedHash : await canonicalPlanHash(sanitizedNext);
     const liveNoteCount = liveNoteCountOf(sanitizedNext);
     const putResult = await rtdb.put(dataPath, encoded, etag);
     if (!putResult.ok && putResult.status === 412) {
@@ -824,6 +829,7 @@ async function mutatePlanWithCas<TResult>(
       meta: updatedMeta,
       plan: stripDeletedItems(sanitizedNext),
       savedHash,
+      manifest,
       result: outcome.result
     };
   }
@@ -867,7 +873,14 @@ function taskRemovalRefusal(dropped: string[]): HttpError {
 export async function replaceAccountPlan(
   uid: string,
   rawRoomId: string,
-  input: { plan?: unknown; title?: unknown; expectedRevision?: unknown; strict?: unknown; allowTaskRemoval?: unknown },
+  input: {
+    plan?: unknown;
+    title?: unknown;
+    expectedRevision?: unknown;
+    strict?: unknown;
+    allowTaskRemoval?: unknown;
+    manifest?: unknown;
+  },
   rtdb: RtdbClient,
   nowMs: number = Date.now()
 ) {
@@ -907,7 +920,7 @@ export async function replaceAccountPlan(
       return { nextPlan, nextTitle, result: null };
     },
     nowMs,
-    { strict: input.strict === true, checkPlanSyntaxWarnings: true }
+    { strict: input.strict === true, checkPlanSyntaxWarnings: true, withManifest: input.manifest === true }
   );
 
   return {
@@ -915,8 +928,148 @@ export async function replaceAccountPlan(
     revision: committed.revision,
     meta: committed.meta,
     savedHash: committed.savedHash,
+    ...(committed.manifest ? { manifest: committed.manifest } : {}),
     plan: committed.plan
   };
+}
+
+const MAX_BATCH_ITEMS = 1000;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringList(value: unknown, field: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_BATCH_ITEMS || !value.every((item) => typeof item === "string" && item)) {
+    throw new HttpError(400, "INVALID_BODY", `Field '${field}' must be a list of task ids.`);
+  }
+  return value as string[];
+}
+
+/**
+ * One atomic, conditional change of a plan by rows (POST /v1/plans/{roomId}/batch; MCP twin
+ * jantt_cloud_update_tasks): `upserts` replace a task of the same id whole (a tombstone of that id
+ * comes back to life) or add it; `deletes` leave a tombstone for each live id; `order` lists the live
+ * ids in the order wanted (live tasks it does not name follow in their order; unknown ids are
+ * ignored); `meta` and `categories`, when given, replace the plan's. Nothing is removed that is not
+ * named. All of it or none is saved, in one CAS write, refused with 409 REVISION_MISMATCH when
+ * `expectedRevision` is not the room's revision. The answer carries the new revision and the manifest
+ * of what was saved (each row's fingerprint), not the plan.
+ */
+export async function batchUpdateAccountPlan(
+  uid: string,
+  rawRoomId: string,
+  input: {
+    upserts?: unknown;
+    deletes?: unknown;
+    order?: unknown;
+    meta?: unknown;
+    categories?: unknown;
+    expectedRevision?: unknown;
+    strict?: unknown;
+  },
+  rtdb: RtdbClient,
+  nowMs: number = Date.now()
+) {
+  const upserts = input.upserts ?? [];
+  if (!Array.isArray(upserts) || upserts.length > MAX_BATCH_ITEMS) {
+    throw new HttpError(400, "INVALID_BODY", "Field 'upserts' must be a list of tasks.");
+  }
+  for (const task of upserts) {
+    if (!isPlainObject(task) || typeof task.id !== "string" || !task.id || task._deleted) {
+      throw new HttpError(400, "INVALID_TASK", "Every upsert must be a live task object with a string 'id'.");
+    }
+  }
+  const deletes = stringList(input.deletes, "deletes") ?? [];
+  const order = stringList(input.order, "order");
+  if (input.meta !== undefined && !isPlainObject(input.meta)) {
+    throw new HttpError(400, "INVALID_BODY", "Field 'meta' must be an object.");
+  }
+  if (input.categories !== undefined && !isPlainObject(input.categories)) {
+    throw new HttpError(400, "INVALID_BODY", "Field 'categories' must be an object.");
+  }
+  if (input.expectedRevision !== undefined && typeof input.expectedRevision !== "number") {
+    throw new HttpError(400, "INVALID_BODY", "Field 'expectedRevision' must be a number.");
+  }
+  const upsertIds = new Set((upserts as Task[]).map((task) => task.id));
+  if (upsertIds.size !== upserts.length || deletes.some((id) => upsertIds.has(id))) {
+    throw new HttpError(400, "INVALID_BODY", "A task id may appear once, in 'upserts' or in 'deletes'.");
+  }
+
+  const committed = await mutatePlanWithCas(
+    uid,
+    rawRoomId,
+    rtdb,
+    ({ remote, meta, now }) => {
+      if (typeof input.expectedRevision === "number" && meta.revision !== input.expectedRevision) {
+        throw new HttpError(
+          409,
+          "REVISION_MISMATCH",
+          `Expected revision ${input.expectedRevision}, but current cloud revision is ${meta.revision}.`
+        );
+      }
+      const tasks: Task[] = Array.isArray(remote.tasks) ? [...remote.tasks] : [];
+      const at = new Map<string, number>();
+      tasks.forEach((task, index) => {
+        if (task && typeof task.id === "string" && !at.has(task.id)) at.set(task.id, index);
+      });
+      for (const task of upserts as Task[]) {
+        const index = at.get(task.id);
+        if (index === undefined) {
+          at.set(task.id, tasks.length);
+          tasks.push({ ...task });
+        } else {
+          tasks[index] = { ...task };
+        }
+      }
+      for (const id of deletes) {
+        const index = at.get(id);
+        if (index !== undefined && tasks[index] && !tasks[index]._deleted) {
+          tasks[index] = { ...tasks[index], _deleted: true, deletedAt: now } as Task;
+        }
+      }
+      let nextTasks = tasks;
+      if (order) {
+        const rank = new Map(order.map((id, index) => [id, index] as const));
+        const named = tasks.filter((task) => task && !task._deleted && rank.has(task.id));
+        named.sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+        const others = tasks.filter((task) => !(task && !task._deleted && rank.has(task.id)));
+        nextTasks = [...named, ...others];
+      }
+      const nextPlan: JanttData = {
+        ...remote,
+        ...(input.meta !== undefined ? { meta: input.meta as JanttData["meta"] } : {}),
+        ...(input.categories !== undefined ? { categories: input.categories as JanttData["categories"] } : {}),
+        tasks: nextTasks
+      };
+      const metaTitle = isPlainObject(input.meta) && typeof input.meta.title === "string" ? input.meta.title.trim() : "";
+      return { nextPlan, nextTitle: metaTitle || undefined, result: null };
+    },
+    nowMs,
+    { strict: input.strict === true, checkPlanSyntaxWarnings: true, withManifest: true }
+  );
+
+  return {
+    roomId: assertRoomId(rawRoomId),
+    revision: committed.revision,
+    savedHash: committed.savedHash,
+    manifest: committed.manifest
+  };
+}
+
+/**
+ * The room's manifest (GET /v1/plans/{roomId}/manifest): revision, the plan's canonical hash, the meta,
+ * the categories' fingerprint and each live row's fingerprint in order; a few KB, never the plan. The
+ * data is revalidated with If-None-Match when this process holds the room, so an unchanged room costs
+ * no download from the database.
+ */
+export async function getPlanManifest(uid: string, rawRoomId: string, rtdb: RtdbClient) {
+  const roomId = assertRoomId(rawRoomId);
+  const { meta } = await loadAuthorizedRoomMeta(uid, roomId, rtdb, false);
+  const { value: rawData } = await rtdb.getWithEtag<JanttData>(`rooms/${roomId}/data`);
+  const decoded: JanttData = rawData ? sanitizePlanForJson(decodePlanFromRtdb(rawData)) : { tasks: [] };
+  return { roomId, revision: meta.revision, manifest: await planManifest(decoded) };
 }
 
 export async function patchAccountPlan(

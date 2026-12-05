@@ -39,6 +39,8 @@ import {
   listPlanTasks,
   patchAccountPlan,
   replaceAccountPlan,
+  batchUpdateAccountPlan,
+  getPlanManifest,
   updatePlanTask,
   validatePlanPayload
 } from "./plans";
@@ -492,6 +494,21 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         }
         if (request.method === "DELETE") {
           return jsonResponse(200, await deleteAccountPlan(account.uid, roomId, rtdb), cors);
+        }
+        throw new HttpError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} not allowed.`);
+      }
+
+      const batchMatch = pathname.match(/^\/v1\/plans\/([^/]+)\/(batch|manifest)$/);
+      if (batchMatch) {
+        const account = await authenticateApiKey(request, env, rtdb, ctx, nowMs);
+        const roomId = decodePathSegment(batchMatch[1]);
+        if (batchMatch[2] === "manifest" && request.method === "GET") {
+          return jsonResponse(200, await getPlanManifest(account.uid, roomId, rtdb), cors);
+        }
+        if (batchMatch[2] === "batch" && request.method === "POST") {
+          const body = asObjectBody(await readCappedJson(request));
+          const strict = url.searchParams.get("strict") === "true" || body.strict === true;
+          return jsonResponse(200, await batchUpdateAccountPlan(account.uid, roomId, { ...body, strict }, rtdb, nowMs), cors);
         }
         throw new HttpError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} not allowed.`);
       }

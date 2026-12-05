@@ -23,7 +23,8 @@ export const CANONICAL_META_KEYS = [
   "scale",
   "start",
   "end",
-  "coldimailBoard"
+  "coldimailBoard",
+  "engineOwned"
 ] as const;
 
 export const CANONICAL_TASK_KEYS = [
@@ -118,4 +119,71 @@ export function canonicalPlanText(plan: unknown): string {
 /** Lowercase hex SHA-256 of the plan's canonical text. */
 export async function canonicalPlanHash(plan: unknown): Promise<string> {
   return sha256Hex(canonicalPlanText(plan));
+}
+
+/** Hex digits of a row fingerprint: the start of the SHA-256 of the row's canonical text. */
+export const FINGERPRINT_HEX = 16;
+
+/** The canonical text of one part of a plan (picked task keys, the meta, the categories). */
+function partText(value: unknown): string {
+  const normal = normalize(value);
+  return serialize(normal === ABSENT ? {} : normal);
+}
+
+export function canonicalTaskText(task: Record<string, unknown>): string {
+  return partText(pick(task, CANONICAL_TASK_KEYS));
+}
+
+async function fingerprint(text: string): Promise<string> {
+  return (await sha256Hex(text)).slice(0, FINGERPRINT_HEX);
+}
+
+export async function taskFingerprint(task: Record<string, unknown>): Promise<string> {
+  return fingerprint(canonicalTaskText(task));
+}
+
+export interface PlanManifest {
+  savedHash: string;
+  meta: unknown;
+  metaHash: string;
+  categoriesHash: string;
+  categoryIds: string[];
+  order: string[];
+  rows: Record<string, string>;
+}
+
+/**
+ * What a writer needs to check a room without reading it: the canonical hash of the whole plan, the
+ * meta (canonical, small) and its fingerprint, the categories' fingerprint and ids, the live rows'
+ * order and each row's fingerprint (the first task of an id wins). Identical with Coldimail's
+ * `plan_manifest` (golden vectors).
+ */
+export async function planManifest(plan: unknown): Promise<PlanManifest> {
+  const source = isRecord(plan) ? plan : {};
+  const meta = isRecord(source.meta) ? pick(source.meta, CANONICAL_META_KEYS) : {};
+  const categories = isRecord(source.categories) ? source.categories : {};
+  const order: string[] = [];
+  const rows: Record<string, string> = {};
+  const pending: Array<Promise<void>> = [];
+  for (const task of listOf(source.tasks)) {
+    if (!isRecord(task) || task._deleted) continue;
+    const id = task.id;
+    if (typeof id !== "string" || !id) continue;
+    order.push(id);
+    if (!Object.hasOwn(rows, id)) {
+      rows[id] = "";
+      pending.push(taskFingerprint(task).then((value) => void (rows[id] = value)));
+    }
+  }
+  await Promise.all(pending);
+  const metaText = partText(meta);
+  return {
+    savedHash: await canonicalPlanHash(source),
+    meta: JSON.parse(metaText),
+    metaHash: await fingerprint(metaText),
+    categoriesHash: await fingerprint(partText(categories)),
+    categoryIds: Object.keys(categories).sort(),
+    order,
+    rows
+  };
 }
