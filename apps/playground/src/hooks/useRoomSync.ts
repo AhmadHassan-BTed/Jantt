@@ -92,6 +92,14 @@ const SAVE_DEBOUNCE_MS = 1200;
 const RETRY_MIN_MS = 3000;
 const RETRY_MAX_MS = 60000;
 
+/**
+ * A tab hidden this long stops listening to its room (each change of a large plan by someone else
+ * otherwise downloads the whole plan to every open tab, seen or not) and listens again, with one
+ * download of the plan, when it is shown. Presence and pending saves are not affected. Mutable for
+ * tests only.
+ */
+export const roomStreamTiming = { hiddenPauseMs: 5 * 60_000 };
+
 function cloneData<T>(data: T): T {
   return typeof structuredClone === "function" ? structuredClone(data) : (JSON.parse(JSON.stringify(data)) as T);
 }
@@ -252,6 +260,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const [isActiveRoomMember, setIsActiveRoomMember] = useState(false);
   /** Edits of this user that merges with teammates' changes replaced, until restored or dismissed. */
   const [syncConflicts, setSyncConflicts] = useState<ConflictRecord[]>([]);
+  /** True while the tab has been hidden long enough to stop listening to the room (see roomStreamTiming). */
+  const [streamPaused, setStreamPaused] = useState(false);
 
   const activeProj = useMemo(
     () => customProjects.find((p) => p.id === activeProjectId),
@@ -875,9 +885,43 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     schedulePush(ctx, parsedData);
   }, [parsedData, activeRoomId, activeRoomRole, schedulePush]);
 
+  // A long-hidden tab stops listening to the room and listens again when shown.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    let timer: number | null = null;
+    const clear = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+    };
+    const onVisibility = () => {
+      clear();
+      if (document.visibilityState !== "hidden") {
+        setStreamPaused(false);
+        return;
+      }
+      const pauseWhenIdle = () => {
+        timer = null;
+        if (document.visibilityState !== "hidden") return;
+        // Never while edits wait to be saved: the save settles against the live room first.
+        if (inFlightRef.current || pendingSaveRef.current || saveTimerRef.current !== null || retryTimerRef.current !== null) {
+          timer = window.setTimeout(pauseWhenIdle, roomStreamTiming.hiddenPauseMs);
+          return;
+        }
+        setStreamPaused(true);
+      };
+      timer = window.setTimeout(pauseWhenIdle, roomStreamTiming.hiddenPauseMs);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    if (document.visibilityState === "hidden") onVisibility();
+    return () => {
+      clear();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
   // Live room stream.
   useEffect(() => {
-    if (!activeRoomId) return;
+    if (!activeRoomId || streamPaused) return;
     const roomId = activeRoomId;
     const unsubscribe = listenToRoom(
       roomId,
@@ -887,7 +931,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       }
     );
     return () => unsubscribe();
-  }, [activeRoomId, report]);
+  }, [activeRoomId, report, streamPaused]);
 
   // Connection state: hold saves while offline and push them on reconnect.
   useEffect(() => {

@@ -220,6 +220,33 @@ describe("useRoomSync", () => {
     expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
   });
 
+  it("stops listening to the room in a long-hidden tab and listens again when it is shown", async () => {
+    const data = plan([{}]);
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    await emitRoom(roomPayload(data));
+    let visibility: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+    try {
+      visibility = "hidden";
+      await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+      await settle(4 * 60_000);
+      expect(mocks.listeners.has(ROOM_ID)).toBe(true);
+      await settle(2 * 60_000);
+      expect(mocks.listeners.has(ROOM_ID)).toBe(false);
+
+      visibility = "visible";
+      await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+      await settle();
+      expect(mocks.listeners.has(ROOM_ID)).toBe(true);
+      // The snapshot that listening again brings is applied as any other.
+      await emitRoom(roomPayload(plan([{ label: "changed while hidden" }]), "editor", 3));
+      expect(latest.parsed?.tasks[0].label).toBe("changed while hidden");
+      expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+    } finally {
+      delete (document as { visibilityState?: unknown }).visibilityState;
+    }
+  });
+
   it("opens a ?room= link on load without writing to the room's roster", async () => {
     const data = plan([{ label: "Remote" }]);
     mocks.getRoom.mockResolvedValue(roomPayload(data, null));
