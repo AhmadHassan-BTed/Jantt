@@ -1,0 +1,29 @@
+# The local Jantt cloud API against the production database (owner's answer to Q2, 5 Dec 2026).
+# Install (the lead does this, not a test): copy the three jantt-local-api* files to
+# ~/.config/systemd/user/, then: systemctl --user daemon-reload
+#   systemctl --user enable --now jantt-local-api.service jantt-local-api-health.timer
+[Unit]
+Description=Jantt cloud API, local (wrangler dev, workerd) on 127.0.0.1:8787 against the production database
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/home/leech/coldimail-work/wt-jantt-local/apps/cloud-api/local/run-production.sh
+# Active only once /health answers (up to 3 minutes for the first bundle).
+ExecStartPost=/usr/bin/bash -c 'for i in $(seq 180); do curl -fsS -m 2 http://127.0.0.1:8787/health >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'
+Environment=JANTT_LOCAL_PORT=8787
+Restart=on-failure
+RestartSec=10
+RestartSteps=6
+RestartMaxDelaySec=300
+# A bad config (missing key, wrong mode) exits 78: retried slowly by the steps above, never in a loop.
+TimeoutStopSec=20
+KillMode=control-group
+Nice=5
+MemoryHigh=1G
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
