@@ -14,11 +14,16 @@ export interface RtdbPutResult {
   current?: RtdbEtagResult<unknown>;
 }
 
+/** A request given up after `timeoutMs` (504 RTDB_TIMEOUT); a write given up this way may still land. */
+export interface RtdbRequestOptions {
+  timeoutMs?: number;
+}
+
 export interface RtdbClient {
-  get<T>(path: string): Promise<T | null>;
-  getWithEtag<T>(path: string): Promise<RtdbEtagResult<T>>;
-  put<T>(path: string, value: T, ifMatchEtag?: string | null): Promise<RtdbPutResult>;
-  patch(path: string, updates: Record<string, unknown>): Promise<void>;
+  get<T>(path: string, options?: RtdbRequestOptions): Promise<T | null>;
+  getWithEtag<T>(path: string, options?: RtdbRequestOptions): Promise<RtdbEtagResult<T>>;
+  put<T>(path: string, value: T, ifMatchEtag?: string | null, options?: RtdbRequestOptions): Promise<RtdbPutResult>;
+  patch(path: string, updates: Record<string, unknown>, options?: RtdbRequestOptions): Promise<void>;
   delete(path: string): Promise<void>;
   /**
    * The value and ETag this process last read or wrote at `path`, without a request (null when it
@@ -37,7 +42,46 @@ export interface RtdbClient {
    * is on). For small values that may be a little old, such as a user's handle for edit stamps.
    */
   memo?<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T>;
+  /**
+   * Runs `fn` after every earlier `fn` of the same `key` in this isolate has finished (a queue per key),
+   * or after `QUEUE_WAIT_MS` of waiting on the one before (a request canceled mid-way never finishes);
+   * `fn` learns whether it had to wait. Writes of one engine-owned room go one at a time through it.
+   */
+  exclusive?<T>(key: string, fn: (waited: boolean) => Promise<T>): Promise<T>;
+  /** State this isolate keeps about engine-room locks (see plans.ts), one per database. */
+  lockState?(): EngineLockState;
 }
+
+/** What this isolate knows about revision locks of engine-owned rooms ("<room>@<revision>" keys). */
+export interface EngineLockState {
+  /** When this isolate first found the room's lock held at that revision with no rows committed. */
+  tornSince: Map<string, number>;
+  /** Locks whose row write failed here without a timeout: no row write of theirs can still land. */
+  failed: Set<string>;
+}
+
+const MAX_LOCK_STATE_ENTRIES = 10_000;
+/** The longest a write waits in its room's queue for the one before it (see `exclusive`). */
+export const QUEUE_WAIT_MS = 12_000;
+
+/**
+ * Errors of requests that certainly did not change the database: never sent (no access token), or
+ * refused by it with a 4xx answer. Any other failure (a 5xx from a gateway, a reset connection, a
+ * timeout) may belong to a write that was applied, or will be.
+ */
+const refusedRequests = new WeakSet<object>();
+
+/** Whether `err` is from a request the database refused or never got, so it cannot land later. */
+export function requestCannotLand(err: unknown): boolean {
+  return typeof err === "object" && err !== null && refusedRequests.has(err);
+}
+
+function refused<E>(err: E): E {
+  if (typeof err === "object" && err !== null) refusedRequests.add(err);
+  return err;
+}
+const lockStates = new Map<string, EngineLockState>();
+const queues = new Map<string, Promise<void>>();
 
 const sharedMemos = new Map<string, { at: number; value: unknown }>();
 const MAX_MEMO_ENTRIES = 10_000;
@@ -60,6 +104,9 @@ function memoryBytes(text: string): number {
  */
 export class EtagCache {
   private readonly entries = new Map<string, { etag: string; text: string }>();
+  /** Write queues and lock knowledge of this isolate (kept with its cache: one per isolate). */
+  readonly queues = new Map<string, Promise<void>>();
+  readonly lockStates = new Map<string, EngineLockState>();
   private bytes = 0;
 
   constructor(readonly maxBytes: number) {}
@@ -91,6 +138,21 @@ export class EtagCache {
       this.entries.delete(key);
       this.bytes -= memoryBytes(hit.text);
     }
+  }
+
+  /**
+   * Drops every entry of `scope` at, under or above any of `paths`, in one pass: a path at or under a
+   * room's data drops that one key; a path that cannot hold room data drops nothing; only a path above
+   * room data (the root, "rooms", "rooms/<id>") scans the entries.
+   */
+  invalidateMany(scope: string, paths: string[]): void {
+    let scan = false;
+    for (const path of paths) {
+      const data = /^(rooms\/[^/]+\/data)(?:\/|$)/.exec(path);
+      if (data) this.delete(`${scope}|${data[1]}`);
+      else if (path === "" || /^rooms(?:\/[^/]+)?$/.test(path)) scan = true;
+    }
+    if (scan) for (const path of paths) this.invalidate(scope, path);
   }
 
   /** Drops every entry of `scope` at, under or above `path` ("" = the whole database). */
@@ -176,9 +238,20 @@ export class FirebaseRtdbClient implements RtdbClient {
   private async request(
     method: string,
     path: string,
-    options: { body?: unknown; headers?: Record<string, string>; allowStatus?: number[]; query?: string } = {}
+    options: {
+      body?: unknown;
+      headers?: Record<string, string>;
+      allowStatus?: number[];
+      query?: string;
+      timeoutMs?: number;
+    } = {}
   ): Promise<Response> {
-    const token = await this.getAccessToken();
+    let token: string;
+    try {
+      token = await this.getAccessToken();
+    } catch (err) {
+      throw refused(err);
+    }
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       ...(options.headers || {})
@@ -190,11 +263,24 @@ export class FirebaseRtdbClient implements RtdbClient {
     }
 
     const doFetch = this.fetchFn;
-    const response = await doFetch(buildRtdbUrl(this.databaseUrl, path, options.query), {
-      method,
-      headers,
-      body: serialized
-    });
+    const controller = options.timeoutMs ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), options.timeoutMs) : null;
+    let response: Response;
+    try {
+      response = await doFetch(buildRtdbUrl(this.databaseUrl, path, options.query), {
+        method,
+        headers,
+        body: serialized,
+        ...(controller ? { signal: controller.signal } : {})
+      });
+    } catch (err) {
+      if (controller?.signal.aborted) {
+        throw new HttpError(504, "RTDB_TIMEOUT", `Firebase Realtime Database ${method} got no answer in ${options.timeoutMs} ms.`);
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
 
     if (options.allowStatus?.includes(response.status)) {
       return response;
@@ -202,18 +288,20 @@ export class FirebaseRtdbClient implements RtdbClient {
 
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      throw new HttpError(
+      const err = new HttpError(
         502,
         "RTDB_ERROR",
         `Firebase Realtime Database ${method} failed (${response.status}).`,
         detail.slice(0, 200)
       );
+      // A 4xx is the database's refusal (408, a request that timed out on the way, is not one).
+      throw response.status >= 400 && response.status < 500 && response.status !== 408 ? refused(err) : err;
     }
     return response;
   }
 
-  async get<T>(path: string): Promise<T | null> {
-    const res = await this.request("GET", path);
+  async get<T>(path: string, options: RtdbRequestOptions = {}): Promise<T | null> {
+    const res = await this.request("GET", path, { timeoutMs: options.timeoutMs });
     const data = (await res.json()) as T | null;
     return data ?? null;
   }
@@ -222,12 +310,12 @@ export class FirebaseRtdbClient implements RtdbClient {
    * A room data path this process holds is revalidated with If-None-Match: an unchanged room answers
    * 304 with no body and is served from memory; a changed one answers its new value, which is kept.
    */
-  async getWithEtag<T>(path: string): Promise<RtdbEtagResult<T>> {
+  async getWithEtag<T>(path: string, options: RtdbRequestOptions = {}): Promise<RtdbEtagResult<T>> {
     const key = this.cacheKey(path);
     const hit = key ? this.cache?.get(key) : undefined;
     const headers: Record<string, string> = { "X-Firebase-ETag": "true" };
     if (hit) headers["If-None-Match"] = hit.etag;
-    const res = await this.request("GET", path, { headers, allowStatus: hit ? [304] : [] });
+    const res = await this.request("GET", path, { headers, allowStatus: hit ? [304] : [], timeoutMs: options.timeoutMs });
     if (hit && res.status === 304) {
       await res.body?.cancel?.();
       return { value: (JSON.parse(hit.text) as T | null) ?? null, etag: hit.etag };
@@ -272,10 +360,10 @@ export class FirebaseRtdbClient implements RtdbClient {
    * kept as the new known value; its 412 carries the current value, so a retry needs no read. An
    * unconditional PUT is sent with print=silent (no body comes back).
    */
-  async put<T>(path: string, value: T, ifMatchEtag?: string | null): Promise<RtdbPutResult> {
+  async put<T>(path: string, value: T, ifMatchEtag?: string | null, options: RtdbRequestOptions = {}): Promise<RtdbPutResult> {
     const key = this.cacheKey(path);
     if (!ifMatchEtag) {
-      const res = await this.request("PUT", path, { body: value, query: "print=silent" });
+      const res = await this.request("PUT", path, { body: value, query: "print=silent", timeoutMs: options.timeoutMs });
       await res.body?.cancel?.();
       if (key) this.cache?.delete(key);
       return { ok: true, status: res.status, etag: null };
@@ -283,7 +371,8 @@ export class FirebaseRtdbClient implements RtdbClient {
     const res = await this.request("PUT", path, {
       body: value,
       headers: { "If-Match": ifMatchEtag, "X-Firebase-ETag": "true" },
-      allowStatus: [412]
+      allowStatus: [412],
+      timeoutMs: options.timeoutMs
     });
     const etag = res.headers.get("ETag") || res.headers.get("etag");
     const text = await res.text().catch(() => "");
@@ -307,17 +396,49 @@ export class FirebaseRtdbClient implements RtdbClient {
     return { ok: true, status: res.status, etag };
   }
 
-  async patch(path: string, updates: Record<string, unknown>): Promise<void> {
-    const res = await this.request("PATCH", path, { body: updates, query: "print=silent" });
+  async patch(path: string, updates: Record<string, unknown>, options: RtdbRequestOptions = {}): Promise<void> {
+    const res = await this.request("PATCH", path, { body: updates, query: "print=silent", timeoutMs: options.timeoutMs });
     await res.body?.cancel?.();
     if (this.cache) {
       const base = normalizePath(path);
-      for (const sub of Object.keys(updates)) {
-        const full = normalizePath(base ? `${base}/${sub}` : sub);
-        this.cache.invalidate(this.databaseUrl, full);
-      }
-      if (Object.keys(updates).length === 0) this.cache.invalidate(this.databaseUrl, base);
+      const keys = Object.keys(updates);
+      const fulls = keys.map((sub) => normalizePath(base ? `${base}/${sub}` : sub));
+      this.cache.invalidateMany(this.databaseUrl, keys.length === 0 ? [base] : fulls);
     }
+  }
+
+  async exclusive<T>(key: string, fn: (waited: boolean) => Promise<T>): Promise<T> {
+    const queueKey = `${this.cache ? "" : "nocache:"}${this.databaseUrl}|${key}`;
+    const scoped = this.cache ? this.cache.queues : queues;
+    const before = scoped.get(queueKey);
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => (release = resolve));
+    // The wait is bounded: a request canceled while it ran (its client went away) never releases. A
+    // write that goes on early is still safe (the room's lock and commit marker decide), only slower.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const turn = before
+      ? Promise.race([before, new Promise<void>((resolve) => (timer = setTimeout(resolve, QUEUE_WAIT_MS)))])
+      : Promise.resolve();
+    const tail = turn.then(() => mine);
+    scoped.set(queueKey, tail);
+    await turn;
+    if (timer !== undefined) clearTimeout(timer);
+    try {
+      return await fn(Boolean(before));
+    } finally {
+      release();
+      if (scoped.get(queueKey) === tail) scoped.delete(queueKey);
+    }
+  }
+
+  lockState(): EngineLockState {
+    const states = this.cache ? this.cache.lockStates : lockStates;
+    let state = states.get(this.databaseUrl);
+    if (!state || state.tornSince.size + state.failed.size > MAX_LOCK_STATE_ENTRIES) {
+      state = { tornSince: new Map(), failed: new Set() };
+      states.set(this.databaseUrl, state);
+    }
+    return state;
   }
 
   async delete(path: string): Promise<void> {

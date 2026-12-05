@@ -29,7 +29,7 @@ import {
 import { isSafeRtdbKey } from "./auth";
 import { canonicalPlanHash, planManifest, type PlanManifest } from "./canonical";
 import { rtdbEtagOf } from "./etag";
-import type { RtdbClient, RtdbEtagResult } from "./rtdb";
+import { requestCannotLand, type RtdbClient, type RtdbEtagResult } from "./rtdb";
 import {
   HttpError,
   type PublicProfile,
@@ -522,7 +522,7 @@ export async function createAccountPlan(
     taskCount: liveTasks.length,
     noteCount: liveNotes.length,
     theme: "noir",
-    ...(isEngineOwnedPlan(sanitized) ? { engineOwned: true } : {})
+    ...(isEngineOwnedPlan(sanitized) ? { engineOwned: true, dataRevision: 1 } : {})
   };
 
   const ownerMember: RoomMember = {
@@ -998,10 +998,13 @@ async function commitEngineRoomWrite(
     if (input.stamps.title !== undefined) updates[`${pointer}/title`] = input.stamps.title;
   }
 
+  // The commit marker: written with the rows, atomically, so the room shows whether they landed.
+  updates[`rooms/${roomId}/meta/dataRevision`] = revision + 1;
+
   let ifMatch = rtdbEtagOf(revision);
   let locked = false;
   for (let tries = 0; tries < 2 && !locked; tries++) {
-    const lock = await rtdb.put(`rooms/${roomId}/meta/revision`, revision + 1, ifMatch);
+    const lock = await rtdb.put(`rooms/${roomId}/meta/revision`, revision + 1, ifMatch, { timeoutMs: LOCK_TIMEOUT_MS });
     if (lock.ok) {
       locked = true;
     } else if (
@@ -1011,14 +1014,106 @@ async function commitEngineRoomWrite(
       lock.current.etag !== ifMatch
     ) {
       ifMatch = lock.current.etag; // same number, the database names its ETag another way
+      noteEtagFormMiss();
     } else {
       return false;
     }
   }
   if (!locked) return false;
-  await rtdb.patch("", updates);
+  try {
+    // Shorter than the lease, so a write that stalls is given up before anyone may take its lock over.
+    await rtdb.patch("", updates, { timeoutMs: ROW_WRITE_TIMEOUT_MS });
+  } catch (err) {
+    // Only a write the database refused (4xx) or never got can no longer land: then the next writer here
+    // need not wait for it. A 5xx, a reset connection or a timeout may still land: the lease applies.
+    if (requestCannotLand(err)) rtdb.lockState?.().failed.add(`${roomId}@${revision + 1}`);
+    throw err;
+  }
   rtdb.remember?.(`rooms/${roomId}/data`, input.after);
   return true;
+}
+
+/** A lock request that got no answer in this long is given up: its rows are never sent. */
+const LOCK_TIMEOUT_MS = 5_000;
+/** A row write that got no answer in this long is given up (and may still land: see the lease). */
+const ROW_WRITE_TIMEOUT_MS = 10_000;
+/** Reads of an engine room's meta and data while its write queue is held. */
+const ENGINE_READ_TIMEOUT_MS = 15_000;
+/**
+ * A lock held this long with no rows committed is taken over. The time runs from when this isolate
+ * first found the lock so, which is after it was taken; the lock's writer sends its rows within
+ * LOCK_TIMEOUT_MS of taking it and gives them up ROW_WRITE_TIMEOUT_MS later, so rows can land after a
+ * takeover only if the network held them for more than the rest of the lease (15 s).
+ */
+const ENGINE_LOCK_LEASE_MS = 30_000;
+
+let leaseClock: () => number = () => Date.now();
+/**
+ * The clock the lease is read on: when a torn room is seen, not when its request began (a request that
+ * waited in the room's queue began long before). The handler sets its own (tests set a fake one).
+ */
+export function setEngineLeaseClock(clock: () => number): void {
+  leaseClock = clock;
+}
+/** While a room's lock is held with no rows committed, how often and how long a writer looks again. */
+const TORN_POLLS = 3;
+const TORN_POLL_MS = 200;
+
+let etagFormMisses = 0;
+/** Counted and logged, so a database whose ETags differ from the computed ones does not cost silently. */
+function noteEtagFormMiss(): void {
+  etagFormMisses++;
+  if (etagFormMisses === 1 || etagFormMisses % 100 === 0) {
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        event: "rtdb_etag_form_differs",
+        misses: etagFormMisses,
+        message: "The database's ETag for a revision is not the computed one: every engine-room write takes two lock requests and reads after it download the room."
+      })
+    );
+  }
+}
+
+function rowsCommitted(meta: Omit<RoomMetadata, "secretKey">): boolean {
+  return meta.dataRevision === meta.revision;
+}
+
+/**
+ * The room's meta once no row write is pending under its lock. While the lock is ahead of the rows
+ * (revision > dataRevision: a row write in flight, here or on another server, or one that died), look
+ * again a few times; then answer 503 ROOM_WRITE_PENDING (the engine waits and sends again), unless this
+ * isolate saw that write fail, or has seen the lock held without rows for longer than the lease: then
+ * the caller takes the lock over (its rows are written on the data as stored, and commit the next
+ * revision).
+ */
+async function settledEngineMeta(
+  rtdb: RtdbClient,
+  roomId: string,
+  first: Omit<RoomMetadata, "secretKey">
+): Promise<Omit<RoomMetadata, "secretKey">> {
+  let meta = first;
+  for (let poll = 0; poll < TORN_POLLS && !rowsCommitted(meta); poll++) {
+    await sleepMs(TORN_POLL_MS);
+    const latest = await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`, { timeoutMs: ENGINE_READ_TIMEOUT_MS });
+    if (!latest) throw new HttpError(404, "ROOM_NOT_FOUND", `Cloud plan '${roomId}' was not found.`);
+    meta = stripLegacySecret(latest);
+  }
+  if (rowsCommitted(meta)) return meta;
+  const key = `${roomId}@${meta.revision}`;
+  const state = rtdb.lockState?.();
+  if (state?.failed.has(key)) return meta;
+  const now = leaseClock();
+  const since = state?.tornSince.get(key);
+  if (state && since === undefined) state.tornSince.set(key, now);
+  if (since === undefined || now - since < ENGINE_LOCK_LEASE_MS) {
+    throw new HttpError(
+      503,
+      "ROOM_WRITE_PENDING",
+      `Cloud plan '${roomId}' has a write in progress (revision ${meta.revision}). Nothing was saved; send it again shortly.`
+    );
+  }
+  return meta;
 }
 
 async function mutatePlanWithCas<TResult>(
@@ -1063,100 +1158,194 @@ async function mutatePlanWithCas<TResult>(
     ? null
     : (rtdb.cached?.<Record<string, unknown>>(dataPath) ?? null);
 
-  for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-    if (attempt > 0) {
-      await sleepMs(15 + Math.floor(Math.random() * 45));
-    }
-    const known = basis;
-    basis = null;
-    let rawRemote: Record<string, unknown> | null;
-    let etag: string | null;
-    let currentMeta: Omit<RoomMetadata, "secretKey">;
-    if (engineRoom) {
-      // The meta first, then the data: the lock takes the revision read here, so data read after it
-      // is at least as new as that revision, and anyone who writes after it moves the lock first.
-      const latestMeta = attempt === 0 ? meta : await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`);
-      if (!latestMeta) throw new HttpError(404, "ROOM_NOT_FOUND", `Cloud plan '${roomId}' was not found.`);
-      currentMeta = stripLegacySecret(latestMeta);
-      ({ value: rawRemote, etag } = await rtdb.getWithEtag<Record<string, unknown>>(dataPath));
-    } else {
-      const [read, latestMeta] = await Promise.all([
-        known ? Promise.resolve(known) : rtdb.getWithEtag<Record<string, unknown>>(dataPath),
-        attempt === 0 ? Promise.resolve(meta) : rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`)
-      ]);
-      ({ value: rawRemote, etag } = read);
-      currentMeta = latestMeta ? stripLegacySecret(latestMeta) : meta;
-    }
-    // The stored plan is not deep-copied or re-sanitized: it was sanitized when written, and
-    // anything the mutator changes is sanitized below before it is validated and saved.
-    const stored = readStoredPlan(rawRemote);
+  // Writes of one engine-owned room go one at a time in this isolate: a write never reads rows that
+  // another write here is still sending. One that waited reads the meta again.
+  const attempts = async (waited: boolean) => {
+    for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
+      if (attempt > 0) {
+        await sleepMs(15 + Math.floor(Math.random() * 45));
+      }
+      const known = basis;
+      basis = null;
+      let rawRemote: Record<string, unknown> | null;
+      let etag: string | null;
+      let currentMeta: Omit<RoomMetadata, "secretKey">;
+      if (engineRoom) {
+        // The meta first, then the data. The lock is taken on the revision read here, and only once that
+        // revision's rows are committed (settledEngineMeta): then the data read after it holds at least
+        // those rows, and any later writer must move the lock first, which makes this write's lock fail.
+        const latestMeta =
+          attempt === 0 && !waited
+            ? meta
+            : await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`, { timeoutMs: ENGINE_READ_TIMEOUT_MS });
+        if (!latestMeta) throw new HttpError(404, "ROOM_NOT_FOUND", `Cloud plan '${roomId}' was not found.`);
+        currentMeta = stripLegacySecret(latestMeta);
+        if (typeof currentMeta.dataRevision === "number") {
+          currentMeta = await settledEngineMeta(rtdb, roomId, currentMeta);
+        }
+        ({ value: rawRemote, etag } = await rtdb.getWithEtag<Record<string, unknown>>(dataPath, {
+          timeoutMs: ENGINE_READ_TIMEOUT_MS
+        }));
+      } else {
+        const [read, latestMeta] = await Promise.all([
+          known ? Promise.resolve(known) : rtdb.getWithEtag<Record<string, unknown>>(dataPath),
+          attempt === 0 ? Promise.resolve(meta) : rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`)
+        ]);
+        ({ value: rawRemote, etag } = read);
+        currentMeta = latestMeta ? stripLegacySecret(latestMeta) : meta;
+      }
+      // The stored plan is not deep-copied or re-sanitized: it was sanitized when written, and
+      // anything the mutator changes is sanitized below before it is validated and saved.
+      const stored = readStoredPlan(rawRemote);
 
-    const outcome = mutator({ remote: stored.plan, meta: currentMeta, role, mention, now });
-    const sanitizedNext = sanitizeChanges(stored, recordApiChanges(stored.plan, outcome.nextPlan, now, mention));
-    // A plan carrying meta.engineOwned makes its room the engine's: only the engine's key may do that.
-    if (!engineRoom && isEngineOwnedPlan(sanitizedNext)) assertEngineWriter(caller, roomId, true);
-    const liveCount = liveTasksOf(sanitizedNext).length;
-    if (liveCount > MAX_PLAN_TASKS) {
-      throw new HttpError(
-        400,
-        "PLAN_VALIDATION_FAILED",
-        `Plan has ${liveCount} live tasks, exceeding the maximum of ${MAX_PLAN_TASKS} tasks per cloud plan.`
-      );
-    }
-    if (!outcome.validated) {
-      const validation = validate(sanitizedNext);
-      const extraBlockers =
-        casOptions.strict || casOptions.checkPlanSyntaxWarnings
-          ? blockingWarningsOf(validation.warnings, Boolean(casOptions.strict))
-          : [];
-      const allErrors = [...validation.errors, ...extraBlockers];
-      if (allErrors.length > 0) {
+      const outcome = mutator({ remote: stored.plan, meta: currentMeta, role, mention, now });
+      const sanitizedNext = sanitizeChanges(stored, recordApiChanges(stored.plan, outcome.nextPlan, now, mention));
+      // A plan carrying meta.engineOwned makes its room the engine's: only the engine's key may do that.
+      if (!engineRoom && isEngineOwnedPlan(sanitizedNext)) assertEngineWriter(caller, roomId, true);
+      const liveCount = liveTasksOf(sanitizedNext).length;
+      if (liveCount > MAX_PLAN_TASKS) {
         throw new HttpError(
           400,
           "PLAN_VALIDATION_FAILED",
-          `Plan update is invalid: ${formatValidationErrors(allErrors)}`,
-          allErrors
+          `Plan has ${liveCount} live tasks, exceeding the maximum of ${MAX_PLAN_TASKS} tasks per cloud plan.`
         );
       }
-    }
+      if (!outcome.validated) {
+        const validation = validate(sanitizedNext);
+        const extraBlockers =
+          casOptions.strict || casOptions.checkPlanSyntaxWarnings
+            ? blockingWarningsOf(validation.warnings, Boolean(casOptions.strict))
+            : [];
+        const allErrors = [...validation.errors, ...extraBlockers];
+        if (allErrors.length > 0) {
+          throw new HttpError(
+            400,
+            "PLAN_VALIDATION_FAILED",
+            `Plan update is invalid: ${formatValidationErrors(allErrors)}`,
+            allErrors
+          );
+        }
+      }
 
-    const encoded = encodeForSave(stored, sanitizedNext);
-    // Everything the meta needs is computed before the data write: a request killed on its CPU
-    // limit then saves nothing, instead of leaving new data under the old revision and contentHash.
-    const nextContentHash = calculatePlanHash(sanitizedNext);
-    // The fingerprints of what is saved, from the value written: a writer checks its write by them.
-    const manifest = casOptions.withManifest ? await planManifest(sanitizedNext) : null;
-    const savedHash = manifest ? manifest.savedHash : await canonicalPlanHash(sanitizedNext);
-    const liveNoteCount = liveNoteCountOf(sanitizedNext);
+      const encoded = encodeForSave(stored, sanitizedNext);
+      // Everything the meta needs is computed before the data write: a request killed on its CPU
+      // limit then saves nothing, instead of leaving new data under the old revision and contentHash.
+      const nextContentHash = calculatePlanHash(sanitizedNext);
+      // The fingerprints of what is saved, from the value written: a writer checks its write by them.
+      const manifest = casOptions.withManifest ? await planManifest(sanitizedNext) : null;
+      const savedHash = manifest ? manifest.savedHash : await canonicalPlanHash(sanitizedNext);
+      const liveNoteCount = liveNoteCountOf(sanitizedNext);
 
-    if (engineRoom && typeof currentMeta.revision === "number") {
-      const title = outcome.nextTitle ? clip(outcome.nextTitle.trim(), MAX_TITLE_LENGTH) : currentMeta.title;
-      const stamps: Record<string, unknown> = {
-        updatedAt: now,
-        contentHash: nextContentHash,
-        taskCount: liveCount,
-        noteCount: liveNoteCount,
-        ...(title !== currentMeta.title ? { title } : {})
-      };
-      const written = await commitEngineRoomWrite(rtdb, {
-        roomId,
-        revision: currentMeta.revision,
-        ownerUid: currentMeta.ownerUid,
-        before: stored.raw,
-        after: encoded,
-        stamps
-      });
-      if (!written) continue; // another writer took the revision: start again from a fresh read
-      const updatedMeta: Omit<RoomMetadata, "secretKey"> = {
+      // Rows under the lock once the room carries the commit marker; a room the engine owned before the
+      // marker existed takes the whole-room write once, which sets it.
+      if (engineRoom && typeof currentMeta.revision === "number" && typeof currentMeta.dataRevision === "number") {
+        const title = outcome.nextTitle ? clip(outcome.nextTitle.trim(), MAX_TITLE_LENGTH) : currentMeta.title;
+        const stamps: Record<string, unknown> = {
+          updatedAt: now,
+          contentHash: nextContentHash,
+          taskCount: liveCount,
+          noteCount: liveNoteCount,
+          ...(title !== currentMeta.title ? { title } : {})
+        };
+        const written = await commitEngineRoomWrite(rtdb, {
+          roomId,
+          revision: currentMeta.revision,
+          ownerUid: currentMeta.ownerUid,
+          before: stored.raw,
+          after: encoded,
+          stamps
+        });
+        if (!written) continue; // another writer took the revision: start again from a fresh read
+        const updatedMeta: Omit<RoomMetadata, "secretKey"> = {
+          ...currentMeta,
+          title,
+          revision: currentMeta.revision + 1,
+          contentHash: nextContentHash,
+          updatedAt: now,
+          taskCount: liveCount,
+          noteCount: liveNoteCount,
+          engineOwned: true
+        };
+        return {
+          revision: updatedMeta.revision,
+          meta: updatedMeta,
+          plan: stripDeletedItems(sanitizedNext),
+          savedHash,
+          manifest,
+          result: outcome.result
+        };
+      }
+
+      const putResult = await rtdb.put(dataPath, encoded, etag);
+      if (!putResult.ok && putResult.status === 412) {
+        // The refusal carries the current value and ETag: the next attempt starts from it, no read.
+        basis = (putResult.current as RtdbEtagResult<Record<string, unknown>> | undefined) ?? null;
+        continue;
+      }
+
+      const engineOwned = isEngineOwnedPlan(sanitizedNext);
+      let committedMeta: Omit<RoomMetadata, "secretKey"> | null = null;
+      for (let metaAttempt = 0; metaAttempt < MAX_META_CAS_RETRIES; metaAttempt++) {
+        // A retry only re-reads the meta: the hash and counts describe the data this request just
+        // wrote, so no plan is decoded or hashed after the data write.
+        const { value: rawMeta, etag: metaEtag } = await rtdb.getWithEtag<RoomMetadata>(`rooms/${roomId}/meta`);
+        const freshMeta = stripLegacySecret(rawMeta || currentMeta);
+        const nextRevision = (typeof freshMeta.revision === "number" ? freshMeta.revision : 1) + 1;
+        const nextTitle = outcome.nextTitle ? clip(outcome.nextTitle.trim(), MAX_TITLE_LENGTH) : freshMeta.title;
+
+        const candidateMeta: Omit<RoomMetadata, "secretKey"> = {
+          ...freshMeta,
+          title: nextTitle,
+          revision: nextRevision,
+          contentHash: nextContentHash,
+          updatedAt: now,
+          taskCount: liveCount,
+          noteCount: liveNoteCount,
+          ...(engineOwned || freshMeta.engineOwned === true ? { engineOwned: true, dataRevision: nextRevision } : {})
+        };
+
+        const metaPut = await rtdb.put(`rooms/${roomId}/meta`, candidateMeta, metaEtag);
+        if (metaPut.ok) {
+          committedMeta = candidateMeta;
+          break;
+        }
+        if (metaPut.status !== 412) break;
+      }
+
+      const updatedMeta: Omit<RoomMetadata, "secretKey"> = committedMeta ?? {
         ...currentMeta,
-        title,
-        revision: currentMeta.revision + 1,
+        title: outcome.nextTitle ? clip(outcome.nextTitle.trim(), MAX_TITLE_LENGTH) : currentMeta.title,
+        revision: (typeof currentMeta.revision === "number" ? currentMeta.revision : 1) + 1,
         contentHash: nextContentHash,
         updatedAt: now,
         taskCount: liveCount,
         noteCount: liveNoteCount,
-        engineOwned: true
+        ...(engineOwned || currentMeta.engineOwned === true ? { engineOwned: true } : {})
       };
+      const marksRows = engineOwned || currentMeta.engineOwned === true;
+      if (!committedMeta) {
+        await rtdb.patch(`rooms/${roomId}/meta`, {
+          revision: updatedMeta.revision,
+          contentHash: updatedMeta.contentHash,
+          updatedAt: updatedMeta.updatedAt,
+          taskCount: updatedMeta.taskCount,
+          noteCount: updatedMeta.noteCount,
+          ...(updatedMeta.title !== currentMeta.title ? { title: updatedMeta.title } : {}),
+          ...(engineOwned && currentMeta.engineOwned !== true ? { engineOwned: true } : {}),
+          ...(marksRows ? { dataRevision: updatedMeta.revision } : {})
+        });
+      }
+
+      const ownerPointer = await rtdb.get<UserRoomPointer>(`user_rooms/${updatedMeta.ownerUid}/owned/${roomId}`);
+      if (ownerPointer) {
+        await rtdb.patch(`user_rooms/${updatedMeta.ownerUid}/owned/${roomId}`, {
+          title: updatedMeta.title,
+          updatedAt: updatedMeta.updatedAt,
+          taskCount: updatedMeta.taskCount,
+          noteCount: updatedMeta.noteCount
+        });
+      }
+
       return {
         revision: updatedMeta.revision,
         meta: updatedMeta,
@@ -1167,85 +1356,9 @@ async function mutatePlanWithCas<TResult>(
       };
     }
 
-    const putResult = await rtdb.put(dataPath, encoded, etag);
-    if (!putResult.ok && putResult.status === 412) {
-      // The refusal carries the current value and ETag: the next attempt starts from it, no read.
-      basis = (putResult.current as RtdbEtagResult<Record<string, unknown>> | undefined) ?? null;
-      continue;
-    }
-
-    const engineOwned = isEngineOwnedPlan(sanitizedNext);
-    let committedMeta: Omit<RoomMetadata, "secretKey"> | null = null;
-    for (let metaAttempt = 0; metaAttempt < MAX_META_CAS_RETRIES; metaAttempt++) {
-      // A retry only re-reads the meta: the hash and counts describe the data this request just
-      // wrote, so no plan is decoded or hashed after the data write.
-      const { value: rawMeta, etag: metaEtag } = await rtdb.getWithEtag<RoomMetadata>(`rooms/${roomId}/meta`);
-      const freshMeta = stripLegacySecret(rawMeta || currentMeta);
-      const nextRevision = (typeof freshMeta.revision === "number" ? freshMeta.revision : 1) + 1;
-      const nextTitle = outcome.nextTitle ? clip(outcome.nextTitle.trim(), MAX_TITLE_LENGTH) : freshMeta.title;
-
-      const candidateMeta: Omit<RoomMetadata, "secretKey"> = {
-        ...freshMeta,
-        title: nextTitle,
-        revision: nextRevision,
-        contentHash: nextContentHash,
-        updatedAt: now,
-        taskCount: liveCount,
-        noteCount: liveNoteCount,
-        ...(engineOwned ? { engineOwned: true } : {})
-      };
-
-      const metaPut = await rtdb.put(`rooms/${roomId}/meta`, candidateMeta, metaEtag);
-      if (metaPut.ok) {
-        committedMeta = candidateMeta;
-        break;
-      }
-      if (metaPut.status !== 412) break;
-    }
-
-    const updatedMeta: Omit<RoomMetadata, "secretKey"> = committedMeta ?? {
-      ...currentMeta,
-      title: outcome.nextTitle ? clip(outcome.nextTitle.trim(), MAX_TITLE_LENGTH) : currentMeta.title,
-      revision: (typeof currentMeta.revision === "number" ? currentMeta.revision : 1) + 1,
-      contentHash: nextContentHash,
-      updatedAt: now,
-      taskCount: liveCount,
-      noteCount: liveNoteCount,
-      ...(engineOwned ? { engineOwned: true } : {})
-    };
-    if (!committedMeta) {
-      await rtdb.patch(`rooms/${roomId}/meta`, {
-        revision: updatedMeta.revision,
-        contentHash: updatedMeta.contentHash,
-        updatedAt: updatedMeta.updatedAt,
-        taskCount: updatedMeta.taskCount,
-        noteCount: updatedMeta.noteCount,
-        ...(updatedMeta.title !== currentMeta.title ? { title: updatedMeta.title } : {}),
-        ...(engineOwned && currentMeta.engineOwned !== true ? { engineOwned: true } : {})
-      });
-    }
-
-    const ownerPointer = await rtdb.get<UserRoomPointer>(`user_rooms/${updatedMeta.ownerUid}/owned/${roomId}`);
-    if (ownerPointer) {
-      await rtdb.patch(`user_rooms/${updatedMeta.ownerUid}/owned/${roomId}`, {
-        title: updatedMeta.title,
-        updatedAt: updatedMeta.updatedAt,
-        taskCount: updatedMeta.taskCount,
-        noteCount: updatedMeta.noteCount
-      });
-    }
-
-    return {
-      revision: updatedMeta.revision,
-      meta: updatedMeta,
-      plan: stripDeletedItems(sanitizedNext),
-      savedHash,
-      manifest,
-      result: outcome.result
-    };
-  }
-
-  throw new HttpError(409, "CONCURRENT_EDIT_CONFLICT", "Cloud plan was modified concurrently. Please retry.");
+    throw new HttpError(409, "CONCURRENT_EDIT_CONFLICT", "Cloud plan was modified concurrently. Please retry.");
+  };
+  return engineRoom && rtdb.exclusive ? rtdb.exclusive(`room:${roomId}`, attempts) : attempts(false);
 }
 
 const MAX_LISTED_TASK_IDS = 10;
@@ -1574,6 +1687,7 @@ export async function deleteAccountPlan(caller: Caller, rawRoomId: string, rtdb:
     throw new HttpError(403, "OWNER_REQUIRED", "Only the room owner can delete this cloud plan.");
   }
   assertEngineWriter(caller, roomId, meta.engineOwned === true);
+  knownOwnerPointers.delete(`${roomId}/${uid}`);
 
   const updates: Record<string, null> = {
     [`rooms/${roomId}`]: null,
@@ -1593,7 +1707,9 @@ export async function deleteAccountPlan(caller: Caller, rawRoomId: string, rtdb:
     }
   }
 
-  await rtdb.patch("", updates);
+  // An engine room is deleted in its write queue, so no write of this isolate puts parts of it back.
+  if (meta.engineOwned === true && rtdb.exclusive) await rtdb.exclusive(`room:${roomId}`, () => rtdb.patch("", updates));
+  else await rtdb.patch("", updates);
   return { deleted: true, roomId };
 }
 

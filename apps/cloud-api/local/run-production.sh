@@ -19,7 +19,7 @@ dir_mode="$(stat -c %a "$(dirname "$sa")")"
 file_mode="$(stat -c %a "$sa")"
 [ "$dir_mode" = 700 ] || die "the secrets folder must be mode 700 (is $dir_mode)"
 case "$file_mode" in 600|400) ;; *) die "the service-account file must be mode 600 or 400 (is $file_mode)" ;; esac
-[ -n "${ENGINE_API_KEY_IDS:-}" ] || die "ENGINE_API_KEY_IDS is not set (the engine API key's keyId; see jantt-local-api.service)"
+[ -n "$(printf %s "${ENGINE_API_KEY_IDS:-}" | tr -d ', ')" ] || die "ENGINE_API_KEY_IDS is not set (the engine API key's keyId; see jantt-local-api.service)"
 
 node="$(source "$(dirname "${BASH_SOURCE[0]}")/tools.sh"; find_node)"
 runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/jantt-local"

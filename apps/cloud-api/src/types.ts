@@ -105,6 +105,12 @@ export interface RoomMetadata {
    * Coldimail engine owns). The database rules then let only the server write the room's data.
    */
   engineOwned?: boolean;
+  /**
+   * Engine-owned rooms only: the revision whose rows the data holds. The row write that follows a
+   * revision lock sets it to the locked revision in the same atomic update, so revision > dataRevision
+   * means a row write is in flight (or died) under the lock.
+   */
+  dataRevision?: number;
   secretKey?: unknown;
 }
 
