@@ -78,6 +78,8 @@ This is a client-side transform for plan documents. It does not hide the room ro
 
 **Write paths the rules are built for.** Owners create rooms with one multi-path update (meta, own member record, data, owned pointer). Editors save with a transaction on `rooms/{id}/data` followed by an update of the editable meta leaves; no one but the owner writes the room node as a whole. Members are added by the owner (with the matching shared pointer) or join themselves as viewers. Removing a member as owner also writes `banned/{uid}`. Members publish their own presence with `set()` and remove it on disconnect.
 
+**The cloud API on engine-owned rooms.** The rules bind browsers only: the cloud API writes as the service account. So the API itself refuses every write to a room whose `meta/engineOwned` is true from an API key not listed in `ENGINE_API_KEY_IDS` (403 `ENGINE_OWNED_ROOM`, the owner's keys included; reads stay allowed), and only those keys may make a room engine-owned. When `ENGINE_API_KEY_IDS` is unset, no key may change such a room. Every API write also stamps the task fields it changes (`fieldTimestamps`, `updatedAt`, `updatedBy`) and records deletion records for the tasks and notes it removes, as the app does for its own edits, so a copy of the plan waiting on a device cannot overwrite an API change unnoticed.
+
 **Edit access comes only from the owner.** There are no edit links or edit keys: the owner makes someone an editor by sharing the room with their username (or a team), and a self-join is always a viewer join. Rooms created by older builds may still hold a world-readable `meta.secretKey`; it grants nothing, no one can write a new one, and the owner can delete it.
 
 **Accepted risks.**
