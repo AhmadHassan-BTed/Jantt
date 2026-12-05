@@ -187,9 +187,12 @@ function restoreLocalValues(plan: JanttData, conflicts: ConflictRecord[]): { dat
  */
 function deriveAccess(room: FullRoomPayload, user: UserProfile | null | undefined): { isMember: boolean; role: RoomRole } {
   if (!user) return { isMember: false, role: "viewer" };
-  if (room.meta?.ownerUid === user.uid) return { isMember: true, role: "collaborator" };
+  // Only the server writes an engine-owned room's plan (the rules refuse everyone else): view only,
+  // so nothing is ever saved or retried from here, owner included.
+  const engineOwned = room.meta?.engineOwned === true;
+  if (room.meta?.ownerUid === user.uid) return { isMember: true, role: engineOwned ? "viewer" : "collaborator" };
   const member = room.members?.[user.uid];
-  return { isMember: Boolean(member), role: member?.role === "editor" ? "collaborator" : "viewer" };
+  return { isMember: Boolean(member), role: member?.role === "editor" && !engineOwned ? "collaborator" : "viewer" };
 }
 
 function removeRoomParams(url: URL): boolean {
@@ -480,7 +483,9 @@ export function useRoomSync(options: UseRoomSyncOptions) {
 
       if (lostEditing) {
         o.showToast(
-          isMember
+          room.meta?.engineOwned === true
+            ? "This room is updated automatically. It is view only."
+            : isMember
             ? "Your access to this room changed to view only."
             : "Your edit access was removed. You can still view the shared plan.",
           true

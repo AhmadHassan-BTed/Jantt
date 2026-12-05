@@ -670,6 +670,8 @@ async function stampRoomMeta(roomId: string, data: JanttData): Promise<number> {
 
 const EDIT_DENIED_MESSAGE = "Permission denied: You do not have edit access to this room.";
 const ROOM_GONE_MESSAGE = "This room no longer exists. It may have been deleted by its owner.";
+/** A permission denial (callers do not retry it): the rules refuse every client write to such a room. */
+const ENGINE_OWNED_MESSAGE = "Permission denied: this room is updated automatically and is view only.";
 
 /**
  * Fails fast, before any write, unless `uid` may edit the room: the owner is `meta.ownerUid`
@@ -677,11 +679,13 @@ const ROOM_GONE_MESSAGE = "This room no longer exists. It may have been deleted 
  * Reads are served from the live listener cache when the room is open.
  */
 async function assertCanEdit(roomId: string, uid: string): Promise<void> {
-  const [ownerUid, role] = await Promise.all([
+  const [ownerUid, role, engineOwned] = await Promise.all([
     readValue<string>(`rooms/${roomId}/meta/ownerUid`),
-    readValue<string>(`rooms/${roomId}/members/${uid}/role`)
+    readValue<string>(`rooms/${roomId}/members/${uid}/role`),
+    readValue<boolean>(`rooms/${roomId}/meta/engineOwned`)
   ]);
   if (!ownerUid) throw new Error(ROOM_GONE_MESSAGE);
+  if (engineOwned === true) throw new Error(ENGINE_OWNED_MESSAGE);
   if (ownerUid !== uid && role !== "editor") throw new Error(EDIT_DENIED_MESSAGE);
 }
 
@@ -898,6 +902,7 @@ export async function saveRoomDataAtomic(
       return { success: true, revision, data };
     })
     .catch(async (err: unknown) => {
+      if (err instanceof Error && err.message === ENGINE_OWNED_MESSAGE) throw err;
       if (isPermissionDeniedError(err)) {
         // When the follow-up read fails too, report the denial rather than guess a deletion.
         const stillExists = await readValue<string>(`rooms/${roomId}/meta/ownerUid`)

@@ -206,6 +206,20 @@ describe("useRoomSync", () => {
     expect(latest.sync.syncStatus).toBe("in-sync");
   });
 
+  it.each(["owner", "editor"] as const)("opens an engine-owned room view only for its %s, and never saves or retries", async (who) => {
+    const data = plan([{}]);
+    await mount([roomProject(data)], PROJECT_ID, alice);
+    const payload = roomPayload(data, who === "editor" ? "editor" : null);
+    if (who === "owner") payload.meta.ownerUid = alice.uid;
+    payload.meta.engineOwned = true;
+    await emitRoom(payload);
+    expect(latest.sync.activeRoomRole).toBe("viewer");
+    expect(toasts.some((t) => /updated automatically/.test(t))).toBe(true);
+    await act(async () => latest.setParsed(plan([{ label: "edited here" }])));
+    await settle(120000);
+    expect(mocks.saveRoomDataAtomic).not.toHaveBeenCalled();
+  });
+
   it("opens a ?room= link on load without writing to the room's roster", async () => {
     const data = plan([{ label: "Remote" }]);
     mocks.getRoom.mockResolvedValue(roomPayload(data, null));

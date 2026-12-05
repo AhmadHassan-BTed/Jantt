@@ -84,9 +84,9 @@
       "$roomId": {
         ".read": true,
         ".write": "auth != null && auth.token.firebase.sign_in_provider === 'github.com' && ((!data.exists() && newData.child('meta/ownerUid').val() === auth.uid) || data.child('meta/ownerUid').val() === auth.uid)",
-        ".validate": "newData.hasChild('meta') && (!data.child('meta/ownerUid').isString() || !data.child('members/' + data.child('meta/ownerUid').val()).exists() || newData.child('members/' + data.child('meta/ownerUid').val()).exists())",
+        ".validate": "newData.hasChild('meta') && (!data.child('meta/ownerUid').isString() || !data.child('members/' + data.child('meta/ownerUid').val()).exists() || newData.child('members/' + data.child('meta/ownerUid').val()).exists()) && (data.child('meta/engineOwned').val() !== true || newData.child('data').exists())",
         "meta": {
-          ".validate": "newData.hasChildren(['roomId', 'ownerUid', 'title'])",
+          ".validate": "newData.hasChildren(['roomId', 'ownerUid', 'title']) && (data.child('engineOwned').val() !== true || newData.child('engineOwned').val() === true)",
           "roomId": { ".validate": "newData.val() === $roomId" },
           "title": {
             ".write": "auth != null && auth.token.firebase.sign_in_provider === 'github.com' && data.parent().parent().child('members/' + auth.uid + '/role').val() === 'editor'",
@@ -117,6 +117,7 @@
           },
           "allowViewerForks": { ".validate": "newData.isBoolean()" },
           "secretKey": { ".validate": false },
+          "engineOwned": { ".validate": "newData.isBoolean() && (newData.val() === data.val() || (!data.exists() && newData.val() === false))" },
           "theme": { ".validate": "newData.isString() && newData.val().length <= 64" },
           "$other": { ".validate": false }
         },
@@ -172,7 +173,7 @@
         },
         "data": {
           ".write": "auth != null && auth.token.firebase.sign_in_provider === 'github.com' && newData.exists() && data.parent().child('members/' + auth.uid + '/role').val() === 'editor'",
-          ".validate": "newData.hasChildren()"
+          ".validate": "newData.hasChildren() && data.parent().child('meta/engineOwned').val() !== true"
         },
         "$other": { ".validate": false }
       }
