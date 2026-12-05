@@ -1146,6 +1146,62 @@ describe("Jantt Cloud API Worker", () => {
     });
   });
 
+  describe("meta.hideCounts (hide task counts from view-only viewers)", () => {
+    async function room() {
+      const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Hide Counts" } });
+      const apiKey: string = keyRes.json.apiKey;
+      const plan = {
+        meta: { title: "Board" },
+        categories: { general: { label: "General", color: "#38BDF8" } },
+        tasks: [{ id: "t1", label: "t1", category: "general", start: "2026-12-01", end: "2026-12-02" }]
+      };
+      const created = await call("POST", "/v1/plans", { token: apiKey, body: { title: "Board", plan } });
+      expect(created.status).toBe(201);
+      return { apiKey, roomId: created.json.roomId as string, plan };
+    }
+
+    it("a replace with the key keeps it on read-back (true, then false)", async () => {
+      const { apiKey, roomId, plan } = await room();
+      for (const value of [true, false]) {
+        const replaced = await call("PUT", `/v1/plans/${roomId}`, {
+          token: apiKey,
+          body: { plan: { ...plan, meta: { ...plan.meta, hideCounts: value } } }
+        });
+        expect(replaced.status).toBe(200);
+        expect(replaced.json.plan.meta.hideCounts).toBe(value);
+        expect(rtdb.rawGet(`rooms/${roomId}/data/meta/hideCounts`)).toBe(value);
+        const read = await call("GET", `/v1/plans/${roomId}`, { token: apiKey });
+        expect(read.json.plan.meta.hideCounts).toBe(value);
+      }
+    });
+
+    it("refuses a non-boolean value and writes nothing", async () => {
+      const { apiKey, roomId, plan } = await room();
+      const dataBefore = rtdb.rawGet(`rooms/${roomId}/data`);
+      for (const value of ["true", 1, { on: true }, null]) {
+        const refused = await call("PUT", `/v1/plans/${roomId}`, {
+          token: apiKey,
+          body: { plan: { ...plan, meta: { ...plan.meta, hideCounts: value } } }
+        });
+        expect(refused.status).toBe(400);
+        expect(refused.json.error.code).toBe("PLAN_VALIDATION_FAILED");
+        expect(refused.json.error.message).toContain("meta.hideCounts");
+      }
+      expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+
+      // The public dry-run validator agrees.
+      const dryRun = await call("POST", "/v1/validate", {
+        body: { plan: { ...plan, meta: { ...plan.meta, hideCounts: "yes" } } }
+      });
+      expect(dryRun.json.valid).toBe(false);
+      expect(dryRun.json.errors.some((e: { path: string }) => e.path === "meta.hideCounts")).toBe(true);
+      const accepted = await call("POST", "/v1/validate", {
+        body: { plan: { ...plan, meta: { ...plan.meta, hideCounts: true } } }
+      });
+      expect(accepted.json.valid).toBe(true);
+    });
+  });
+
   describe("view-only access", () => {
     // Every MCP tool, by whether it changes a room. A new tool must be added to one list (and,
     // if it writes, to the checks below) or this test fails.
