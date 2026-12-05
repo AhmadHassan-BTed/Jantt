@@ -588,9 +588,16 @@ export function recordApiChanges(remote: JanttData, next: JanttData, now: string
     return stampApiTask(before, t, now, mention);
   });
 
+  const roomTombstones = isRecord(remote.meta?.tombstones) ? remote.meta!.tombstones! : {};
   const roomNotes = new Map<string, NoteItem>();
+  const roomDeletedNoteIds = new Set<string>();
+  for (const [id, record] of Object.entries(roomTombstones)) {
+    if (isRecord(record) && record.entityType === "note") roomDeletedNoteIds.add(id);
+  }
   for (const n of Array.isArray(remote.notes) ? remote.notes : []) {
-    if (isRecord(n) && typeof n.id === "string" && !n._deleted) roomNotes.set(n.id, n);
+    if (!isRecord(n) || typeof n.id !== "string") continue;
+    if (n._deleted) roomDeletedNoteIds.add(n.id);
+    else roomNotes.set(n.id, n);
   }
   const nextNoteIds = new Set<string>();
   const notes = Array.isArray(next.notes)
@@ -599,12 +606,13 @@ export function recordApiChanges(remote: JanttData, next: JanttData, now: string
         nextNoteIds.add(n.id);
         if (n._deleted) return n;
         const before = roomNotes.get(n.id);
+        // A note the room holds deleted (a stale list sent back) is not dated after its deletion.
+        if (!before && roomDeletedNoteIds.has(n.id)) return n;
         if (before && changedKeys(before as Record<string, unknown>, n as Record<string, unknown>).length === 0) return before;
         return { ...n, updatedAt: instantAfter(now, before?.updatedAt) };
       })
     : next.notes;
 
-  const roomTombstones = isRecord(remote.meta?.tombstones) ? remote.meta!.tombstones! : {};
   const nextTombstones = isRecord(next.meta?.tombstones) ? next.meta!.tombstones! : {};
   const tombstones: Record<string, { deletedAt: string; entityType?: string }> = { ...roomTombstones, ...nextTombstones };
   let recorded = Object.keys(tombstones).length !== Object.keys(nextTombstones).length;

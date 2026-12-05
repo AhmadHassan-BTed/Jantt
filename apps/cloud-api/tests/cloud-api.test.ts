@@ -511,6 +511,14 @@ describe("Jantt Cloud API Worker", () => {
     p = await plan();
     expect(p.meta.tombstones.n2).toEqual({ deletedAt: now, entityType: "note" });
     expect(p.notes.find((n: any) => n.id === "n1").updatedAt).toBe("2026-11-01T00:00:00.000Z");
+    // A stale list sent back with n2: the write does not date n2 after its deletion.
+    const stale = await call("PATCH", `/v1/plans/${roomId}`, {
+      token: adminKey,
+      body: { notes: [...live, { id: "n2", title: "Removed", content: "b", updatedAt: "2026-11-01T00:00:00.000Z" }] }
+    });
+    expect(stale.status).toBe(200);
+    expect((await plan()).notes.find((n: any) => n.id === "n2").updatedAt).toBe("2026-11-01T00:00:00.000Z");
+    await call("PATCH", `/v1/plans/${roomId}`, { token: adminKey, body: { notes: live } });
 
     // PUT of the plan without t3 and without any stamps or deletion records: t3 gets a deletion
     // record, n2's is kept, and the tasks the request did not change keep the room's stamps.
