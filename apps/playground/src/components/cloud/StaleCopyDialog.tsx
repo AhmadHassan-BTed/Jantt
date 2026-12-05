@@ -14,7 +14,6 @@ const KEEP_LISTED =
 const COPY: Record<StaleCopyReason, { title: string; intro: string; listTitle: string; keep: string }> = {
   "older-copy": {
     title: "Your copy is older than the cloud copy",
-    // Listed against the cloud copy this copy started from (its merge base), not the cloud now.
     intro:
       "Saving the copy on this device would undo work that is already in the cloud, so it was not saved. These are the tasks where your copy is different from the cloud copy it started from:",
     listTitle: "Tasks that differ from the cloud copy yours started from",
@@ -37,6 +36,14 @@ const COPY: Record<StaleCopyReason, { title: string; intro: string; listTitle: s
   }
 };
 
+/** An older copy whose starting point in the room is unknown: listed against the cloud copy. */
+const OLDER_COPY_FROM_CLOUD = {
+  ...COPY["older-copy"],
+  intro:
+    "Saving the copy on this device would undo work that is already in the cloud, so it was not saved. These are the tasks where your copy is different from the cloud copy:",
+  listTitle: "Tasks that differ from the cloud"
+};
+
 const LABELS: Record<StaleCopyReason, { added: string; modified: string; removed: string }> = {
   "older-copy": { added: "Only in your copy", modified: "Different in your copy", removed: "Missing from your copy" },
   "both-changed": { added: "Added by you", modified: "Changed by you", removed: "Removed by you" },
@@ -48,7 +55,9 @@ const LABELS: Record<StaleCopyReason, { added: string; modified: string; removed
  * the tasks that differ, then offers to use the cloud copy, keep these changes, or decide later.
  */
 export const StaleCopyDialog: React.FC<StaleCopyDialogProps> = ({ prompt, onChoose }) => {
-  const copy = COPY[prompt.reason];
+  // An older copy is listed against the cloud copy it started from (its merge base) when that is
+  // known, else against the cloud copy: say which, so the list reads true.
+  const copy = prompt.reason === "older-copy" && prompt.listedFrom === "cloud" ? OLDER_COPY_FROM_CLOUD : COPY[prompt.reason];
   return (
     <PlanDiffDialog
       title={copy.title}

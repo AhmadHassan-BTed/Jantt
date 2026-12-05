@@ -181,6 +181,8 @@ describe("an older copy against a teammate whose clock runs fast", { timeout: 30
     await act(async () => tab.editor.setParsedData(stale));
     await wait(1400);
     expect(tab.sync.staleCopyPrompt?.reason).toBe("older-copy");
+    // Listed against the cloud copy the editor started from (its merge base).
+    expect(tab.sync.staleCopyPrompt?.listedFrom).toBe("start");
     expect(roomData()).toEqual(room);
     expect(roomRevision()).toBe(7);
   }
@@ -211,6 +213,8 @@ describe("an older copy against a teammate whose clock runs fast", { timeout: 30
     await openTab(roomProject(stale, room));
     await wait(1400);
     expect(tab.sync.staleCopyPrompt?.reason).toBe("older-copy");
+    // No merge base was stored with it: listed against the cloud copy.
+    expect(tab.sync.staleCopyPrompt?.listedFrom).toBe("cloud");
     expect(fake.state.transactions).toHaveLength(0);
     expect(roomData()).toEqual(room);
   });

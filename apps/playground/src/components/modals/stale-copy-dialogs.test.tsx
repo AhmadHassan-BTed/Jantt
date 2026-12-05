@@ -95,7 +95,8 @@ describe("StaleCopyDialog", () => {
   const prompt: StaleCopyPrompt = {
     roomId: "room_abc123def0",
     reason: "older-copy",
-    diff: onlyTaskChanges(computePlanDiff(cloud, mine))
+    diff: onlyTaskChanges(computePlanDiff(cloud, mine)),
+    listedFrom: "start"
   };
 
   it("lists only the tasks that differ, in plain words", () => {
@@ -133,6 +134,15 @@ describe("StaleCopyDialog", () => {
     expect(byText(label)).toBeTruthy();
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(onChoose).toHaveBeenCalledWith(choice);
+  });
+
+  it("says the list is measured from the cloud copy when the copy's start is unknown", () => {
+    render(<StaleCopyDialog prompt={{ ...prompt, listedFrom: "cloud" }} onChoose={() => {}} />);
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    expect(dialog.textContent).toContain("Your copy is older than the cloud copy");
+    expect(dialog.textContent).toContain("Tasks that differ from the cloud");
+    expect(dialog.textContent).not.toContain("started from");
+    expect(dialog.textContent).not.toContain("—");
   });
 
   it("says what 'Keep my changes' applies for each reason", () => {

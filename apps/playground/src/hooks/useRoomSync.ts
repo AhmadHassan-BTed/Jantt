@@ -74,6 +74,11 @@ export interface StaleCopyPrompt {
   reason: StaleCopyReason;
   /** Tasks only: from the room state this copy started from (or the cloud copy) to this copy. */
   diff: PlanDiff;
+  /**
+   * What `diff` was measured from: "start", the room state this copy started from (its merge
+   * base); "cloud", the cloud copy as this device last received it (the start is unknown).
+   */
+  listedFrom: "start" | "cloud";
 }
 
 export type StaleCopyChoice = "cloud" | "mine" | "cancel";
@@ -692,7 +697,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     setStaleCopyPrompt({
       roomId: hold.ctx.roomId,
       reason: hold.reason,
-      diff: computeTaskChanges(reference, local)
+      diff: computeTaskChanges(reference, local),
+      listedFrom: hold.ctx.base ? "start" : "cloud"
     });
   }, []);
 
