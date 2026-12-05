@@ -463,7 +463,7 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         if (request.method === "POST") {
           const body = asObjectBody(await readCappedJson(request));
           const strict = url.searchParams.get("strict") === "true" || body.strict === true;
-          const created = await createAccountPlan(account.uid, { ...body, strict }, rtdb, nowMs);
+          const created = await createAccountPlan(account, { ...body, strict }, rtdb, nowMs);
           return jsonResponse(201, created, cors);
         }
         throw new HttpError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} not allowed.`);
@@ -483,17 +483,17 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
           const allowTaskRemoval = url.searchParams.get("allowTaskRemoval") === "true" || body.allowTaskRemoval === true;
           return jsonResponse(
             200,
-            await replaceAccountPlan(account.uid, roomId, { ...body, strict, allowTaskRemoval }, rtdb, nowMs),
+            await replaceAccountPlan(account, roomId, { ...body, strict, allowTaskRemoval }, rtdb, nowMs),
             cors
           );
         }
         if (request.method === "PATCH") {
           const body = asObjectBody(await readCappedJson(request));
           const strict = url.searchParams.get("strict") === "true" || body.strict === true;
-          return jsonResponse(200, await patchAccountPlan(account.uid, roomId, { ...body, strict }, rtdb, nowMs), cors);
+          return jsonResponse(200, await patchAccountPlan(account, roomId, { ...body, strict }, rtdb, nowMs), cors);
         }
         if (request.method === "DELETE") {
-          return jsonResponse(200, await deleteAccountPlan(account.uid, roomId, rtdb), cors);
+          return jsonResponse(200, await deleteAccountPlan(account, roomId, rtdb), cors);
         }
         throw new HttpError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} not allowed.`);
       }
@@ -508,7 +508,7 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
         if (batchMatch[2] === "batch" && request.method === "POST") {
           const body = asObjectBody(await readCappedJson(request));
           const strict = url.searchParams.get("strict") === "true" || body.strict === true;
-          return jsonResponse(200, await batchUpdateAccountPlan(account.uid, roomId, { ...body, strict }, rtdb, nowMs), cors);
+          return jsonResponse(200, await batchUpdateAccountPlan(account, roomId, { ...body, strict }, rtdb, nowMs), cors);
         }
         throw new HttpError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} not allowed.`);
       }
@@ -539,7 +539,7 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
           const resolveCascade = typeof body.resolveCascade === "boolean" ? body.resolveCascade : undefined;
           return jsonResponse(
             201,
-            await addPlanTask(account.uid, roomId, taskPayload, rtdb, { resolveCascade }, nowMs),
+            await addPlanTask(account, roomId, taskPayload, rtdb, { resolveCascade }, nowMs),
             cors
           );
         }
@@ -556,7 +556,7 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
           const resolveCascade = typeof body.resolveCascade === "boolean" ? body.resolveCascade : undefined;
           return jsonResponse(
             200,
-            await updatePlanTask(account.uid, roomId, taskId, body, rtdb, { resolveCascade }, nowMs),
+            await updatePlanTask(account, roomId, taskId, body, rtdb, { resolveCascade }, nowMs),
             cors
           );
         }
@@ -564,7 +564,7 @@ export function createCloudApiHandler(deps: HandlerDeps = {}) {
           const cleanupDependencies = url.searchParams.get("cleanupDependencies") !== "false";
           return jsonResponse(
             200,
-            await deletePlanTask(account.uid, roomId, taskId, rtdb, { cleanupDependencies }, nowMs),
+            await deletePlanTask(account, roomId, taskId, rtdb, { cleanupDependencies }, nowMs),
             cors
           );
         }

@@ -30,6 +30,12 @@ export interface Env {
    * revalidate them with If-None-Match and writes send them as If-Match, so they are never served stale.
    */
   ROOM_DATA_CACHE_BYTES?: string;
+  /**
+   * Comma-separated API key ids (keyId, not the key) of the Coldimail engine. Only these keys may
+   * create or change an engine-owned room (meta.engineOwned); every other key gets 403
+   * ENGINE_OWNED_ROOM there (reads stay allowed). Unset: no key may change such a room.
+   */
+  ENGINE_API_KEY_IDS?: string;
   /** Optional Cloudflare Workers Rate Limiting binding. */
   RATE_LIMITER?: RateLimiterBinding;
 }
@@ -147,6 +153,8 @@ export interface AccessState {
 export interface AuthenticatedApiAccount extends AccessState {
   keyId: string;
   keyHash: string;
+  /** The key is one of the engine's (ENGINE_API_KEY_IDS): it may change engine-owned rooms. */
+  engineKey: boolean;
 }
 
 export interface AdminUserAccessSummary {

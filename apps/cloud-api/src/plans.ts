@@ -22,6 +22,7 @@ import {
 } from "@jantt/core";
 import { isSafeRtdbKey } from "./auth";
 import { canonicalPlanHash, planManifest, type PlanManifest } from "./canonical";
+import { rtdbEtagOf } from "./etag";
 import type { RtdbClient, RtdbEtagResult } from "./rtdb";
 import {
   HttpError,
@@ -297,11 +298,42 @@ function resolveMemberRole(
   return null;
 }
 
+/**
+ * Who asks for a write: an account uid (a call from inside this server), or an API key's account with
+ * `engineKey` true when the key is one of the engine's own (ENGINE_API_KEY_IDS).
+ */
+export interface ApiCaller {
+  uid: string;
+  keyId?: string;
+  engineKey?: boolean;
+}
+export type Caller = string | ApiCaller;
+
+function uidOf(caller: Caller): string {
+  return typeof caller === "string" ? caller : caller.uid;
+}
+
+/**
+ * An engine-owned room (meta.engineOwned) is written only through the engine's own API keys: any other
+ * key, the owner's included, gets 403 ENGINE_OWNED_ROOM, and nothing is saved. Reads stay allowed. A
+ * caller given as a bare uid is this server's own code, not an API key.
+ */
+function assertEngineWriter(caller: Caller, roomId: string, engineOwned: boolean): void {
+  if (engineOwned && typeof caller === "object" && caller.engineKey !== true) {
+    throw new HttpError(
+      403,
+      "ENGINE_OWNED_ROOM",
+      `Cloud plan '${roomId}' is kept by the Coldimail engine: only the engine's API key may change it. Reading it is allowed.`
+    );
+  }
+}
+
 async function loadAuthorizedRoomMeta(
   uid: string,
   roomId: string,
   rtdb: RtdbClient,
-  requireEdit: boolean
+  requireEdit: boolean,
+  caller?: Caller
 ): Promise<{ meta: Omit<RoomMetadata, "secretKey">; role: RoomMemberRole; members: Record<string, RoomMember> }> {
   const [meta, members] = await Promise.all([
     rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`),
@@ -317,6 +349,7 @@ async function loadAuthorizedRoomMeta(
   if (requireEdit && role !== "owner" && role !== "editor") {
     throw new HttpError(403, "READ_ONLY", `Your role on cloud plan '${roomId}' is 'viewer' (read-only).`);
   }
+  if (requireEdit && caller !== undefined) assertEngineWriter(caller, roomId, meta.engineOwned === true);
   return { meta: stripLegacySecret(meta), role, members: members || {} };
 }
 
@@ -419,11 +452,12 @@ export async function getAccountPlan(
 }
 
 export async function createAccountPlan(
-  uid: string,
+  caller: Caller,
   input: { title?: unknown; plan?: unknown; strict?: unknown; manifest?: unknown },
   rtdb: RtdbClient,
   nowMs: number = Date.now()
 ) {
+  const uid = uidOf(caller);
   const user = await resolveUserHandle(uid, rtdb);
   const rawPlan = input.plan;
   let initialPlan: JanttData;
@@ -452,6 +486,9 @@ export async function createAccountPlan(
       report.errors
     );
   }
+
+  // Only the engine's key may make a room the engine keeps (no other key could change it afterwards).
+  if (isEngineOwnedPlan(sanitized)) assertEngineWriter(caller, "(new)", true);
 
   const roomId = generateRoomId();
   const now = new Date(nowMs).toISOString();
@@ -682,8 +719,157 @@ function liveNoteCountOf(plan: JanttData): number {
   return Array.isArray(plan.notes) ? plan.notes.filter((n) => n && !n._deleted).length : 0;
 }
 
+// ─── Engine-owned rooms: a revision lock, then one row-sized write ───────────────────────────────
+
+/** JSON text with object keys sorted, so two values compare by content, whatever their key order. */
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
+  if (Array.isArray(value)) return `[${value.map((item) => stableJson(item === undefined ? null : item)).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record)
+    .filter((key) => record[key] !== undefined)
+    .sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(",")}}`;
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return a === b || stableJson(a) === stableJson(b);
+}
+
+/** An own property, never one inherited (a key such as "constructor" read from a plain object). */
+function own(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** A plain array with no hole: then index i of the stored list is key i in the database. */
+function isDenseList(value: unknown): value is unknown[] {
+  return Array.isArray(value) && value.every((item) => item !== null && item !== undefined);
+}
+
+/**
+ * Adds to `out` the paths under `path` whose value differs between `before` and `after` (null for a
+ * removed value), going `depth` levels into objects on both sides; deeper, a differing value is
+ * written whole. Paths never overlap (a path and one of its children), as a multi-path PATCH needs.
+ */
+function diffInto(path: string, before: unknown, after: unknown, depth: number, out: Record<string, unknown>): void {
+  if (before === after) return;
+  if (depth > 0 && isPlainRecord(before) && isPlainRecord(after)) {
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (key === "__proto__") continue;
+      diffInto(`${path}/${key}`, own(before, key), own(after, key), depth - 1, out);
+    }
+    return;
+  }
+  if (!sameJson(before, after)) out[path] = after === undefined ? null : after;
+}
+
+/**
+ * The multi-path update that turns the stored data `before` into `after` (both in their database
+ * form): each changed task at its index (and null for indexes past the new end), each changed leaf
+ * of the plan's meta down to its maps' entries (the stale-copy stamps and tombstones), and any other
+ * changed top-level value whole. The stored shape stays the same array of tasks. When the stored
+ * tasks are not a plain list (a sparse array) or the new list has a hole, the list is written whole.
+ */
+function storedDataUpdates(prefix: string, before: Record<string, unknown>, after: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (key === "__proto__") continue;
+    const was = own(before, key);
+    const now = own(after, key);
+    if (key === "tasks" && isDenseList(was) && isDenseList(now)) {
+      for (let i = 0; i < now.length; i++) {
+        if (i >= was.length || (now[i] !== was[i] && !sameJson(was[i], now[i]))) out[`${prefix}/tasks/${i}`] = now[i];
+      }
+      for (let i = now.length; i < was.length; i++) out[`${prefix}/tasks/${i}`] = null;
+    } else if (key === "meta") {
+      diffInto(`${prefix}/meta`, was, now, 2, out);
+    } else {
+      diffInto(`${prefix}/${key}`, was, now, 0, out);
+    }
+  }
+  return out;
+}
+
+/** Owner room pointers this process has seen exist ("<room>/<owner>"), so a write does not read them again. */
+const knownOwnerPointers = new Set<string>();
+const MAX_KNOWN_OWNER_POINTERS = 10_000;
+
+async function ownerPointerExists(rtdb: RtdbClient, roomId: string, ownerUid: string): Promise<boolean> {
+  const key = `${roomId}/${ownerUid}`;
+  if (knownOwnerPointers.has(key)) return true;
+  const pointer = await rtdb.get<UserRoomPointer>(`user_rooms/${ownerUid}/owned/${roomId}`);
+  if (!pointer) return false;
+  if (knownOwnerPointers.size >= MAX_KNOWN_OWNER_POINTERS) knownOwnerPointers.clear();
+  knownOwnerPointers.add(key);
+  return true;
+}
+
+/**
+ * The write of an engine-owned room, sized to the change (the database rules let only the server write
+ * such a room, and the API lets only the engine's keys ask for it):
+ * 1. The lock: rooms/{id}/meta/revision goes from `revision` to revision + 1 by a conditional PUT whose
+ *    If-Match is the ETag of that number (computed; a 412 that still shows the same number carries the
+ *    database's own ETag, which is tried once). Its answer is the number, never the plan. Any other 412
+ *    means another writer moved the lock: false, and the caller starts again from a fresh read.
+ * 2. One silent multi-path PATCH, applied by the database whole or not at all: only the changed parts
+ *    of the data (storedDataUpdates), the room meta stamps, and the owner's room pointer.
+ *
+ * A crash between 1 and 2 leaves the room exactly as it was, with the revision one higher: nothing is
+ * half written and every stamp still describes the data. The writer got no answer, so its next pass
+ * writes again; its old revision answers 409 REVISION_MISMATCH, and its manifest check reads the rows as
+ * stored. This process replaces the data it keeps only after the PATCH succeeded, under the ETag that
+ * value will have, and every read revalidates it with the database: a row write that landed late, or a
+ * write by anyone else, shows in the next read and the next manifest, never hidden by this process.
+ */
+async function commitEngineRoomWrite(
+  rtdb: RtdbClient,
+  input: {
+    roomId: string;
+    revision: number;
+    ownerUid: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+    stamps: Record<string, unknown>;
+  }
+): Promise<boolean> {
+  const { roomId, revision } = input;
+  const pointerExists = isSafeRtdbKey(input.ownerUid) && (await ownerPointerExists(rtdb, roomId, input.ownerUid));
+
+  let ifMatch = rtdbEtagOf(revision);
+  let locked = false;
+  for (let tries = 0; tries < 2 && !locked; tries++) {
+    const lock = await rtdb.put(`rooms/${roomId}/meta/revision`, revision + 1, ifMatch);
+    if (lock.ok) {
+      locked = true;
+    } else if (
+      lock.status === 412 &&
+      lock.current?.value === revision &&
+      typeof lock.current.etag === "string" &&
+      lock.current.etag !== ifMatch
+    ) {
+      ifMatch = lock.current.etag; // same number, the database names its ETag another way
+    } else {
+      return false;
+    }
+  }
+  if (!locked) return false;
+
+  const updates = storedDataUpdates(`rooms/${roomId}/data`, input.before, input.after);
+  for (const [key, value] of Object.entries(input.stamps)) updates[`rooms/${roomId}/meta/${key}`] = value;
+  if (pointerExists) {
+    const pointer = `user_rooms/${input.ownerUid}/owned/${roomId}`;
+    updates[`${pointer}/updatedAt`] = input.stamps.updatedAt;
+    updates[`${pointer}/taskCount`] = input.stamps.taskCount;
+    updates[`${pointer}/noteCount`] = input.stamps.noteCount;
+    if (input.stamps.title !== undefined) updates[`${pointer}/title`] = input.stamps.title;
+  }
+  await rtdb.patch("", updates);
+  rtdb.remember?.(`rooms/${roomId}/data`, input.after);
+  return true;
+}
+
 async function mutatePlanWithCas<TResult>(
-  uid: string,
+  caller: Caller,
   rawRoomId: string,
   rtdb: RtdbClient,
   mutator: (ctx: {
@@ -703,18 +889,26 @@ async function mutatePlanWithCas<TResult>(
   manifest: PlanManifest | null;
   result: TResult;
 }> {
+  const uid = uidOf(caller);
   const roomId = assertRoomId(rawRoomId);
   const [{ meta, role }, user] = await Promise.all([
-    loadAuthorizedRoomMeta(uid, roomId, rtdb, true),
+    loadAuthorizedRoomMeta(uid, roomId, rtdb, true, caller),
     resolveUserHandle(uid, rtdb)
   ]);
   const mention = `@${user.username}`;
   const now = new Date(nowMs).toISOString();
 
   const dataPath = `rooms/${roomId}/data`;
+  // A room the engine owns is written by rows under a revision lock (commitEngineRoomWrite). Its row
+  // write is not conditional on the data, so its basis is always revalidated by the database first
+  // (If-None-Match: 304 and no body when this process holds the room as stored). Every other room keeps
+  // the whole-room compare-and-set below.
+  const engineRoom = meta.engineOwned === true;
   // The room as this process last saw it, with its ETag: written against with If-Match, so a stale
   // copy costs a 412 (which carries the current value), never a lost update. No read before the write.
-  let basis: RtdbEtagResult<Record<string, unknown>> | null = rtdb.cached?.<Record<string, unknown>>(dataPath) ?? null;
+  let basis: RtdbEtagResult<Record<string, unknown>> | null = engineRoom
+    ? null
+    : (rtdb.cached?.<Record<string, unknown>>(dataPath) ?? null);
 
   for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
     if (attempt > 0) {
@@ -722,17 +916,32 @@ async function mutatePlanWithCas<TResult>(
     }
     const known = basis;
     basis = null;
-    const [{ value: rawRemote, etag }, latestMeta] = await Promise.all([
-      known ? Promise.resolve(known) : rtdb.getWithEtag<Record<string, unknown>>(dataPath),
-      attempt === 0 ? Promise.resolve(meta) : rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`)
-    ]);
-    const currentMeta = latestMeta ? stripLegacySecret(latestMeta) : meta;
+    let rawRemote: Record<string, unknown> | null;
+    let etag: string | null;
+    let currentMeta: Omit<RoomMetadata, "secretKey">;
+    if (engineRoom) {
+      // The meta first, then the data: the lock takes the revision read here, so data read after it
+      // is at least as new as that revision, and anyone who writes after it moves the lock first.
+      const latestMeta = attempt === 0 ? meta : await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`);
+      if (!latestMeta) throw new HttpError(404, "ROOM_NOT_FOUND", `Cloud plan '${roomId}' was not found.`);
+      currentMeta = stripLegacySecret(latestMeta);
+      ({ value: rawRemote, etag } = await rtdb.getWithEtag<Record<string, unknown>>(dataPath));
+    } else {
+      const [read, latestMeta] = await Promise.all([
+        known ? Promise.resolve(known) : rtdb.getWithEtag<Record<string, unknown>>(dataPath),
+        attempt === 0 ? Promise.resolve(meta) : rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`)
+      ]);
+      ({ value: rawRemote, etag } = read);
+      currentMeta = latestMeta ? stripLegacySecret(latestMeta) : meta;
+    }
     // The stored plan is not deep-copied or re-sanitized: it was sanitized when written, and
     // anything the mutator changes is sanitized below before it is validated and saved.
     const stored = readStoredPlan(rawRemote);
 
     const outcome = mutator({ remote: stored.plan, meta: currentMeta, role, mention, now });
     const sanitizedNext = sanitizeChanges(stored, outcome.nextPlan);
+    // A plan carrying meta.engineOwned makes its room the engine's: only the engine's key may do that.
+    if (!engineRoom && isEngineOwnedPlan(sanitizedNext)) assertEngineWriter(caller, roomId, true);
     const liveCount = liveTasksOf(sanitizedNext).length;
     if (liveCount > MAX_PLAN_TASKS) {
       throw new HttpError(
@@ -766,6 +975,45 @@ async function mutatePlanWithCas<TResult>(
     const manifest = casOptions.withManifest ? await planManifest(sanitizedNext) : null;
     const savedHash = manifest ? manifest.savedHash : await canonicalPlanHash(sanitizedNext);
     const liveNoteCount = liveNoteCountOf(sanitizedNext);
+
+    if (engineRoom && typeof currentMeta.revision === "number") {
+      const title = outcome.nextTitle ? clip(outcome.nextTitle.trim(), MAX_TITLE_LENGTH) : currentMeta.title;
+      const stamps: Record<string, unknown> = {
+        updatedAt: now,
+        contentHash: nextContentHash,
+        taskCount: liveCount,
+        noteCount: liveNoteCount,
+        ...(title !== currentMeta.title ? { title } : {})
+      };
+      const written = await commitEngineRoomWrite(rtdb, {
+        roomId,
+        revision: currentMeta.revision,
+        ownerUid: currentMeta.ownerUid,
+        before: stored.raw,
+        after: encoded,
+        stamps
+      });
+      if (!written) continue; // another writer took the revision: start again from a fresh read
+      const updatedMeta: Omit<RoomMetadata, "secretKey"> = {
+        ...currentMeta,
+        title,
+        revision: currentMeta.revision + 1,
+        contentHash: nextContentHash,
+        updatedAt: now,
+        taskCount: liveCount,
+        noteCount: liveNoteCount,
+        engineOwned: true
+      };
+      return {
+        revision: updatedMeta.revision,
+        meta: updatedMeta,
+        plan: stripDeletedItems(sanitizedNext),
+        savedHash,
+        manifest,
+        result: outcome.result
+      };
+    }
+
     const putResult = await rtdb.put(dataPath, encoded, etag);
     if (!putResult.ok && putResult.status === 412) {
       // The refusal carries the current value and ETag: the next attempt starts from it, no read.
@@ -881,7 +1129,7 @@ function taskRemovalRefusal(dropped: string[]): HttpError {
 }
 
 export async function replaceAccountPlan(
-  uid: string,
+  caller: Caller,
   rawRoomId: string,
   input: {
     plan?: unknown;
@@ -900,7 +1148,7 @@ export async function replaceAccountPlan(
   const incoming = input.plan as JanttData;
 
   const committed = await mutatePlanWithCas(
-    uid,
+    caller,
     rawRoomId,
     rtdb,
     ({ remote, meta }) => {
@@ -979,7 +1227,7 @@ function stringList(value: unknown, field: string): string[] | undefined {
  * leave out every stamp and sync key (canonical TASK_KEYS only).
  */
 export async function batchUpdateAccountPlan(
-  uid: string,
+  caller: Caller,
   rawRoomId: string,
   input: {
     upserts?: unknown;
@@ -1023,7 +1271,7 @@ export async function batchUpdateAccountPlan(
   }
 
   const committed = await mutatePlanWithCas(
-    uid,
+    caller,
     rawRoomId,
     rtdb,
     ({ remote, meta, now, mention }) => {
@@ -1102,14 +1350,14 @@ export async function getPlanManifest(uid: string, rawRoomId: string, rtdb: Rtdb
 }
 
 export async function patchAccountPlan(
-  uid: string,
+  caller: Caller,
   rawRoomId: string,
   patch: Record<string, unknown>,
   rtdb: RtdbClient,
   nowMs: number = Date.now()
 ) {
   const committed = await mutatePlanWithCas(
-    uid,
+    caller,
     rawRoomId,
     rtdb,
     ({ remote }) => {
@@ -1157,7 +1405,8 @@ export async function patchAccountPlan(
   };
 }
 
-export async function deleteAccountPlan(uid: string, rawRoomId: string, rtdb: RtdbClient) {
+export async function deleteAccountPlan(caller: Caller, rawRoomId: string, rtdb: RtdbClient) {
+  const uid = uidOf(caller);
   const roomId = assertRoomId(rawRoomId);
   const [meta, members, teams] = await Promise.all([
     rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`),
@@ -1171,6 +1420,7 @@ export async function deleteAccountPlan(uid: string, rawRoomId: string, rtdb: Rt
   if (meta.ownerUid !== uid) {
     throw new HttpError(403, "OWNER_REQUIRED", "Only the room owner can delete this cloud plan.");
   }
+  assertEngineWriter(caller, roomId, meta.engineOwned === true);
 
   const updates: Record<string, null> = {
     [`rooms/${roomId}`]: null,
@@ -1280,7 +1530,7 @@ function savedTask(plan: JanttData, taskId: string, fallback: Task): Task {
 }
 
 export async function addPlanTask(
-  uid: string,
+  caller: Caller,
   rawRoomId: string,
   taskInput: unknown,
   rtdb: RtdbClient,
@@ -1298,7 +1548,7 @@ export async function addPlanTask(
   const cleanTaskId = rawTask.id.trim();
 
   const committed = await mutatePlanWithCas(
-    uid,
+    caller,
     rawRoomId,
     rtdb,
     ({ remote, mention, now }) => {
@@ -1395,7 +1645,7 @@ const PATCHABLE_TASK_FIELDS = [
 ] as const;
 
 export async function updatePlanTask(
-  uid: string,
+  caller: Caller,
   rawRoomId: string,
   taskId: string,
   patch: Record<string, unknown>,
@@ -1409,7 +1659,7 @@ export async function updatePlanTask(
   }
 
   const committed = await mutatePlanWithCas(
-    uid,
+    caller,
     rawRoomId,
     rtdb,
     ({ remote, mention, now }) => {
@@ -1480,7 +1730,7 @@ export async function updatePlanTask(
 }
 
 export async function deletePlanTask(
-  uid: string,
+  caller: Caller,
   rawRoomId: string,
   taskId: string,
   rtdb: RtdbClient,
@@ -1493,7 +1743,7 @@ export async function deletePlanTask(
   }
 
   const committed = await mutatePlanWithCas(
-    uid,
+    caller,
     rawRoomId,
     rtdb,
     ({ remote, mention, now }) => {

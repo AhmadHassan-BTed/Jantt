@@ -431,18 +431,18 @@ async function executeCloudMcpTool(
 
     case "jantt_cloud_create_plan":
       return await createAccountPlan(
-        account.uid,
+        account,
         { title: args.title, plan: args.plan, strict: args.strict === true },
         rtdb,
         nowMs
       );
 
     case "jantt_cloud_delete_plan":
-      return await deleteAccountPlan(account.uid, requireString(args, "roomId"), rtdb);
+      return await deleteAccountPlan(account, requireString(args, "roomId"), rtdb);
 
     case "jantt_cloud_add_task":
       return await addPlanTask(
-        account.uid,
+        account,
         requireString(args, "roomId"),
         args.task,
         rtdb,
@@ -456,7 +456,7 @@ async function executeCloudMcpTool(
         throw new Error("Argument 'patch' must be an object of task fields to update.");
       }
       return await updatePlanTask(
-        account.uid,
+        account,
         requireString(args, "roomId"),
         requireString(args, "taskId"),
         patch,
@@ -468,7 +468,7 @@ async function executeCloudMcpTool(
 
     case "jantt_cloud_delete_task":
       return await deletePlanTask(
-        account.uid,
+        account,
         requireString(args, "roomId"),
         requireString(args, "taskId"),
         rtdb,
@@ -478,7 +478,7 @@ async function executeCloudMcpTool(
 
     case "jantt_cloud_replace_plan":
       return await replaceAccountPlan(
-        account.uid,
+        account,
         requireString(args, "roomId"),
         {
           plan: args.plan,

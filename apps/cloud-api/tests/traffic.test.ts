@@ -4,6 +4,7 @@
  * If-None-Match with 304, print=silent, an echo on a conditional PUT). It counts the bytes the server
  * downloads from the database, per path.
  */
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { canonicalPlanHash, planManifest } from "../src/canonical";
 import { sha256Hex } from "../src/crypto";
@@ -17,9 +18,50 @@ const UID = "uid-traffic";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
+/**
+ * The emulator's ETag: the node hash of the database's sync protocol (written here on its own, from
+ * the SDK's LeafNode/ChildrenNode hash, not from the server's code).
+ */
+function emulatorEtag(value: Json): string {
+  const sha1 = (text: string) => createHash("sha1").update(text, "utf8").digest("base64");
+  const intKey = (k: string) => (/^-?(0*)\d{1,10}$/.test(k) && Math.abs(Number(k)) <= 2147483647 ? Number(k) : null);
+  const order = (a: string, b: string) => {
+    const [x, y] = [intKey(a), intKey(b)];
+    if (x !== null && y !== null) return x - y || a.length - b.length;
+    if (x !== null) return -1;
+    if (y !== null) return 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  };
+  const hash = (v: Json | undefined): string => {
+    if (v === null || v === undefined) return "";
+    if (typeof v === "object") {
+      const text = Object.entries(v)
+        .sort((a, b) => order(a[0], b[0]))
+        .map(([k, c]) => [k, hash(c)])
+        .filter(([, h]) => h !== "")
+        .map(([k, h]) => `:${k}:${h}`)
+        .join("");
+      return text ? sha1(text) : "";
+    }
+    if (typeof v === "number") {
+      const b = Buffer.alloc(8);
+      b.writeDoubleBE(v);
+      return sha1(`number:${b.toString("hex")}`);
+    }
+    return sha1(`${typeof v}:${v}`);
+  };
+  return hash(value) || "null_etag";
+}
+
 class FakeRtdb {
   root: { [key: string]: Json } = {};
   downloads: { method: string; path: string; status: number; bytes: number }[] = [];
+  /** Bodies sent up per request (method, path, bytes), as the database receives them. */
+  uploads: { method: string; path: string; bytes: number; body: string }[] = [];
+  /** ETags unlike the emulator's (as a database whose ETags the server cannot compute). */
+  etagSalt = "";
+  /** Called before each request is applied; a throw stands for a write killed on the way. */
+  beforeRequest: ((method: string, path: string, body: Json) => void) | null = null;
 
   private segments(path: string): string[] {
     return path.split("/").filter(Boolean).map(decodeURIComponent);
@@ -28,30 +70,33 @@ class FakeRtdb {
   read(path: string): Json {
     let node: Json = this.root;
     for (const seg of this.segments(path)) {
-      if (!node || typeof node !== "object" || Array.isArray(node) || !(seg in node)) return null;
+      if (!node || typeof node !== "object" || !Object.hasOwn(node, seg)) return null;
       node = (node as { [key: string]: Json })[seg];
     }
     return node ?? null;
   }
 
+  /** As the database: an array is a node with index keys, so a write can reach one element. */
   write(path: string, value: Json): void {
     const segs = this.segments(path);
     if (segs.length === 0) {
       this.root = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as { [key: string]: Json };
       return;
     }
-    let node = this.root;
+    let node = this.root as { [key: string]: Json };
     for (const seg of segs.slice(0, -1)) {
-      if (!node[seg] || typeof node[seg] !== "object" || Array.isArray(node[seg])) node[seg] = {};
+      if (!node[seg] || typeof node[seg] !== "object") node[seg] = {};
       node = node[seg] as { [key: string]: Json };
     }
     const leaf = segs[segs.length - 1];
-    if (value === null) delete node[leaf];
-    else node[leaf] = JSON.parse(JSON.stringify(value));
+    if (value === null) {
+      if (Array.isArray(node) && Number(leaf) === node.length - 1) node.pop();
+      else delete node[leaf];
+    } else node[leaf] = JSON.parse(JSON.stringify(value));
   }
 
   async etagOf(path: string): Promise<string> {
-    return (await sha256Hex(JSON.stringify(this.read(path)))).slice(0, 28);
+    return emulatorEtag(this.read(path)) + this.etagSalt;
   }
 
   bytes(filter: (d: { method: string; path: string }) => boolean = () => true): number {
@@ -74,11 +119,14 @@ class FakeRtdb {
     };
     if (silent && (ifMatch || ifNoneMatch)) return answer(400, '{"error":"mixing"}');
     if (method === "GET") {
+      this.beforeRequest?.(method, path, null);
       const etag = await this.etagOf(path);
       if (ifNoneMatch && ifNoneMatch === etag) return answer(304, null, etag);
       return answer(200, JSON.stringify(this.read(path)), headers.get("X-Firebase-ETag") ? etag : undefined);
     }
     const body = init?.body ? (JSON.parse(String(init.body)) as Json) : null;
+    if (method !== "GET") this.uploads.push({ method, path, bytes: init?.body ? String(init.body).length : 0, body: String(init?.body ?? "") });
+    this.beforeRequest?.(method, path, body);
     if (method === "PUT") {
       if (ifMatch && ifMatch !== (await this.etagOf(path))) {
         return answer(412, JSON.stringify(this.read(path)), await this.etagOf(path));
@@ -150,7 +198,7 @@ describe("database traffic of the local server", () => {
         return new FirebaseRtdbClient(e.FIREBASE_DATABASE_URL as string, async () => "owner", db.fetch, cache);
       }
     });
-    env = { FIREBASE_DATABASE_URL: DB };
+    env = { FIREBASE_DATABASE_URL: DB, ENGINE_API_KEY_IDS: "key_t" };
   });
 
   it("create downloads no room data and answers the canonical hash of what it saved", async () => {

@@ -1,3 +1,4 @@
+import { rtdbEtagOf } from "./etag";
 import { HttpError, type FetchLike } from "./types";
 
 export interface RtdbEtagResult<T> {
@@ -24,6 +25,13 @@ export interface RtdbClient {
    * keeps none). Only a basis for a conditional write: the If-Match makes a stale one fail with 412.
    */
   cached?<T>(path: string): RtdbEtagResult<T> | null;
+  /**
+   * Keeps `value` as what this process knows at `path`, under the ETag the database gives that value
+   * (computed here, not asked for). Only for a value this process just wrote with print=silent: the
+   * next read revalidates it with If-None-Match, so the database still decides (304 when the guess is
+   * right, the full current value when it is not, as after any write this process did not make).
+   */
+  remember?(path: string, value: unknown): void;
 }
 
 /** Room data paths are the only ones kept in memory (they are the large values). */
@@ -229,6 +237,15 @@ export class FirebaseRtdbClient implements RtdbClient {
     const key = this.cacheKey(path);
     const hit = key ? this.cache?.get(key) : undefined;
     return hit ? { value: (JSON.parse(hit.text) as T | null) ?? null, etag: hit.etag } : null;
+  }
+
+  remember(path: string, value: unknown): void {
+    const key = this.cacheKey(path);
+    if (!key || !this.cache) return;
+    const text = JSON.stringify(value ?? null);
+    const etag = rtdbEtagOf(JSON.parse(text));
+    if (etag) this.cache.set(key, etag, text);
+    else this.cache.delete(key);
   }
 
   /**
