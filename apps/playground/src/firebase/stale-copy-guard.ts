@@ -3,6 +3,7 @@ import {
   canonicalFieldJson,
   compositeTimestampToMillis,
   readTimestamp,
+  type ConflictRecord,
   type JanttData,
   type Task
 } from "@jantt/core";
@@ -531,4 +532,100 @@ export function findMergeOverwrites(merged: JanttData, copy: JanttData, room: Ja
     revived: findRevivedTasks(merged, room),
     revivedNotes: findRevivedNotes(merged, room, base)
   };
+}
+
+const KEYED_LIST_PARTS: ReadonlySet<string> = new Set(["people", "teams", "documents"]);
+const KEYED_MAP_PARTS: ReadonlySet<string> = new Set(["categories", "calendars"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function cloneValue<T>(value: T): T {
+  return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
+}
+
+/** Sets an own key (never the prototype, whatever its name), or removes it for `undefined`. */
+function putKey(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (value === undefined) delete target[key];
+  else Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
+function entryOf(container: unknown, id: string, isList: boolean): unknown {
+  if (isList) return Array.isArray(container) ? container.find((item) => isPlainRecord(item) && item.id === id) : undefined;
+  return isPlainRecord(container) && Object.prototype.hasOwnProperty.call(container, id) ? container[id] : undefined;
+}
+
+/** `container` (an id-keyed list or map) with the entry `id` replaced by `entry`, or removed for `undefined`. */
+function withEntry(container: unknown, id: string, entry: unknown, isList: boolean): unknown {
+  if (isList) {
+    const list = Array.isArray(container) ? container : [];
+    const at = list.findIndex((item) => isPlainRecord(item) && item.id === id);
+    if (at === -1) return entry === undefined ? list : [...list, entry];
+    return entry === undefined ? list.filter((_, i) => i !== at) : list.map((item, i) => (i === at ? entry : item));
+  }
+  const map = { ...(isPlainRecord(container) ? container : {}) };
+  putKey(map, id, entry);
+  return map;
+}
+
+/**
+ * Plan settings, categories, people, teams, documents and calendars carry no stamps of their own.
+ * When a copy and the room both changed one since the copy's base, `reconcilePlans` takes the value
+ * of the plan saved last (`meta.sync.updatedAt`), which says nothing about when that value changed
+ * (a board renamed yesterday and saved with a task edit today counts as renamed today), and sets
+ * aside a teammate's save stamped more than an hour ahead. Nothing orders the two values, so the
+ * room's stays: `merge`'s plan with the room's value back wherever it took the copy's (its "meta"
+ * conflicts resolved "local"), and its conflicts with those resolved "remote", so this device
+ * lists them among its edits that newer ones replaced (Version History and a toast).
+ */
+export function withRoomOtherPartValues(
+  merge: { mergedData: JanttData; conflicts: ConflictRecord[] },
+  room: JanttData
+): { data: JanttData; conflicts: ConflictRecord[] } {
+  const roomRecord = room as unknown as Record<string, unknown>;
+  let data: Record<string, unknown> | null = null;
+  const conflicts: ConflictRecord[] = [];
+  for (const conflict of merge.conflicts) {
+    if (conflict.type !== "meta" || conflict.resolution !== "local") {
+      conflicts.push(conflict);
+      continue;
+    }
+    const target: Record<string, unknown> = (data ??= { ...(merge.mergedData as unknown as Record<string, unknown>) });
+    const slash = conflict.entityId.indexOf("/");
+    const part = slash > 0 ? conflict.entityId.slice(0, slash) : conflict.entityId;
+    let value: unknown;
+    if (conflict.entityId === "meta" && typeof conflict.field === "string") {
+      // A plan setting.
+      value = isPlainRecord(room.meta) ? room.meta[conflict.field] : undefined;
+      const meta = { ...(isPlainRecord(target.meta) ? target.meta : {}) };
+      putKey(meta, conflict.field, cloneValue(value));
+      target.meta = meta;
+    } else if (slash > 0 && (KEYED_LIST_PARTS.has(part) || KEYED_MAP_PARTS.has(part))) {
+      // An entry of an id-keyed part (a category, a person...): one of its fields, or the whole entry.
+      const id = conflict.entityId.slice(slash + 1);
+      const isList = KEYED_LIST_PARTS.has(part);
+      const roomEntry = entryOf(roomRecord[part], id, isList);
+      const current = entryOf(target[part], id, isList);
+      let next: unknown;
+      if (typeof conflict.field === "string" && isPlainRecord(roomEntry) && isPlainRecord(current)) {
+        value = roomEntry[conflict.field];
+        next = { ...current };
+        putKey(next as Record<string, unknown>, conflict.field, cloneValue(value));
+      } else {
+        value = roomEntry;
+        next = cloneValue(roomEntry);
+      }
+      target[part] = withEntry(target[part], id, next, isList);
+    } else if (conflict.field === conflict.entityId) {
+      // A whole top-level part.
+      value = roomRecord[part];
+      putKey(target, part, cloneValue(value));
+    } else {
+      conflicts.push(conflict);
+      continue;
+    }
+    conflicts.push({ ...conflict, resolution: "remote", resolvedValue: value === undefined ? null : value });
+  }
+  return data ? { data: data as unknown as JanttData, conflicts } : { data: merge.mergedData, conflicts };
 }

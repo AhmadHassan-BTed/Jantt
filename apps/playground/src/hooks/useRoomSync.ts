@@ -37,7 +37,8 @@ import {
   findMergeOverwrites,
   hasMergeOverwrites,
   isOlderCopy,
-  isStaleCopyError
+  isStaleCopyError,
+  withRoomOtherPartValues
 } from "../firebase/stale-copy-guard";
 import { trackRoomPresence, listenToRoomPresence } from "../firebase/presenceService";
 import { ENABLE_GITHUB_VERIFICATION_GATE } from "../firebase/githubVerificationService";
@@ -932,15 +933,18 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       }
       // The room merged in teammates' edits made while we were saving: bring them into the editor.
       // Re-merging what was sent against the commit lists the sent edits the room replaced.
-      const lost = lostLocalEdits(reconcilePlans(sentBase, data, committed, { clientId: clientId() }).conflicts);
+      // A plan setting or other part both changed keeps the room's value (see withRoomOtherPartValues).
+      const lost = lostLocalEdits(
+        withRoomOtherPartValues(reconcilePlans(sentBase, data, committed, { clientId: clientId() }), committed).conflicts
+      );
       if (local === data || calculatePlanHash(local) === sentHash) {
         applyToEditor(cloneData(committed), true);
       } else {
         // Edits made while saving: other parts this device did not set since are not merged.
         const mine = keepOwnParts(ctx, local, data);
-        const merge = reconcilePlans(data, mine, committed, { clientId: clientId() });
+        const merge = withRoomOtherPartValues(reconcilePlans(data, mine, committed, { clientId: clientId() }), committed);
         lost.push(...lostLocalEdits(merge.conflicts));
-        const merged = merge.mergedData === committed ? cloneData(committed) : merge.mergedData;
+        const merged = merge.data === committed ? cloneData(committed) : merge.data;
         carryOwnParts(ctx.own, merged);
         applyToEditor(merged, false);
       }
@@ -1169,10 +1173,11 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         return;
       }
       // Other parts this device did not set are an older copy's, not edits: never merged (the
-      // merge keeps the room's, newer changes included).
+      // merge keeps the room's, newer changes included). A plan setting or other part both changed
+      // keeps the room's value: nothing orders the two (see withRoomOtherPartValues).
       const mine = withOwnPartsOnly(local, base, ctx.own);
-      const result = reconcilePlans(base, mine, incoming, { clientId: clientId() });
-      if (hasMergeOverwrites(findMergeOverwrites(result.mergedData, mine, incoming, base))) {
+      const result = withRoomOtherPartValues(reconcilePlans(base, mine, incoming, { clientId: clientId() }), incoming);
+      if (hasMergeOverwrites(findMergeOverwrites(result.data, mine, incoming, base))) {
         // The merge would put older values over the room's newer ones, or bring back tasks or notes
         // deleted since (a fast clock, an edit made through the API, a day-old edit): ask, as the
         // room itself refuses such a save (see saveRoomDataAtomic).
@@ -1184,7 +1189,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         o.showToast(OTHER_PARTS_KEPT_TOAST);
       }
       const lost = lostLocalEdits(result.conflicts);
-      const merged = result.mergedData === incoming ? cloneData(incoming) : result.mergedData;
+      const merged = result.data === incoming ? cloneData(incoming) : result.data;
       carryOwnParts(ctx.own, merged);
       applyToEditor(merged, false);
       acknowledge(ctx, incoming, incomingHash, revision, merged);

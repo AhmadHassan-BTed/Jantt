@@ -8,7 +8,8 @@ import {
   findStaleDeletions,
   hasMergeOverwrites,
   isOlderCopy,
-  latestTaskStamp
+  latestTaskStamp,
+  withRoomOtherPartValues
 } from "./stale-copy-guard";
 
 const task = (id: string, extra: Record<string, unknown> = {}) =>
@@ -274,5 +275,62 @@ describe("a merge's result checked against the room (findMergeOverwrites)", () =
     const room = { ...deleted, tasks: [task("t1", { label: "Teammate" })] } as unknown as JanttData;
     const mergedUndo = reconcilePlans(deleted, undone, room, { clientId: "@x" }).mergedData;
     expect(findMergeOverwrites(mergedUndo, undone, room, deleted).revivedNotes).toEqual([]);
+  });
+});
+
+describe("plan settings and other parts both sides changed (withRoomOtherPartValues)", () => {
+  const plan = (parts: Record<string, unknown>, savedAt: string) =>
+    ({ tasks: [], ...parts, meta: { title: "Board", scale: "week", ...(parts.meta as object), sync: { updatedAt: savedAt, clientId: "c" } } }) as unknown as JanttData;
+  const base = plan(
+    {
+      categories: { dev: { label: "Dev", color: "#111111" }, qa: { label: "QA", color: "#222222" } },
+      people: [{ id: "p1", name: "Ann", role: "dev" }],
+      workdays: [1, 2, 3, 4, 5]
+    },
+    "2026-01-01T10:00:00.000Z"
+  );
+  // Saved after the room: the merge orders every both-changed part in the copy's favour.
+  const copy = plan(
+    {
+      meta: { title: "Copy title" },
+      categories: { dev: { label: "Dev", color: "#aaaaaa" }, qa: { label: "QA (copy)", color: "#222222" } },
+      people: [{ id: "p1", name: "Ann", role: "lead" }],
+      workdays: [1, 2, 3, 4]
+    },
+    "2026-01-03T10:00:00.000Z"
+  );
+  const room = plan(
+    {
+      meta: { title: "Room title" },
+      categories: { dev: { label: "Dev", color: "#bbbbbb" } },
+      people: [{ id: "p1", name: "Ann", role: "pm" }],
+      workdays: [1, 2, 3, 4, 5, 6]
+    },
+    "2026-01-02T10:00:00.000Z"
+  );
+
+  it("keeps the room's value of each and reports the copy's as replaced", () => {
+    const merge = reconcilePlans(base, copy, room, { clientId: "@x" });
+    expect(merge.mergedData.meta?.title).toBe("Copy title");
+    const { data, conflicts } = withRoomOtherPartValues(merge, room);
+    expect(data.meta?.title).toBe("Room title");
+    // A field of a category, and a category the room removed while the copy edited it.
+    expect(data.categories).toEqual({ dev: { label: "Dev", color: "#bbbbbb" } });
+    expect(data.people).toEqual([{ id: "p1", name: "Ann", role: "pm" }]);
+    expect((data as unknown as Record<string, unknown>).workdays).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(conflicts.length).toBe(merge.conflicts.length);
+    expect(conflicts.every((c) => c.resolution === "remote")).toBe(true);
+    expect(conflicts.find((c) => c.entityId === "meta" && c.field === "title")?.resolvedValue).toBe("Room title");
+  });
+
+  it("leaves parts only one side changed, and a merge without such conflicts as it is", () => {
+    const renamed = plan({ meta: { title: "Copy title" } }, "2026-01-03T10:00:00.000Z");
+    const rescaled = plan({ meta: { scale: "month" } }, "2026-01-02T10:00:00.000Z");
+    const start = plan({}, "2026-01-01T10:00:00.000Z");
+    const merge = reconcilePlans(start, renamed, rescaled, { clientId: "@x" });
+    const settled = withRoomOtherPartValues(merge, rescaled);
+    expect(settled.data).toBe(merge.mergedData);
+    expect(settled.data.meta?.title).toBe("Copy title");
+    expect(settled.data.meta?.scale).toBe("month");
   });
 });

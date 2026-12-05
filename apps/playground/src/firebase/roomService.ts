@@ -27,7 +27,8 @@ import {
   findRevivedTasks,
   findStaleDeletions,
   findUntombstonedDrops,
-  hasMergeOverwrites
+  hasMergeOverwrites,
+  withRoomOtherPartValues
 } from "./stale-copy-guard";
 
 export {
@@ -783,7 +784,9 @@ export interface SaveRoomDataOptions {
  * See `findUntombstonedDrops`, `findStaleDeletions`, `findOlderTaskValues` and `findRevivedTasks`.
  * When the room moved on since the base, the result of the 3-way merge is checked against the room
  * the same way, and refused the same way (the merge can pick an older value or an older edit over
- * the room's newer one, see `findMergeOverwrites`).
+ * the room's newer one, see `findMergeOverwrites`). Where the copy and the room both changed a
+ * plan setting, category, person or other part without stamps, the room's value stays (see
+ * `withRoomOtherPartValues`): nothing tells which is newer.
  *
  * What is written keeps the room's deletion records of tasks and notes it does not have at all
  * (see `withRoomDeletions`): a copy from before a task existed would otherwise erase them.
@@ -857,7 +860,9 @@ export async function saveRoomDataAtomic(
     }
 
     const merging = Boolean(base) && !isSamePlanData(remote, base);
-    const written = merging ? sanitizePlanForJson(reconcilePlans(base, incoming, remote, { clientId }).mergedData) : incoming;
+    const written = merging
+      ? sanitizePlanForJson(withRoomOtherPartValues(reconcilePlans(base, incoming, remote, { clientId }), remote).data)
+      : incoming;
     nextData = withRoomDeletions(written, remote);
     if (merging) {
       // The checks above judge the copy against its base; the merge then decides in its own order
