@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { compareCompositeTimestamps, type JanttData, type Task } from "@jantt/core";
+import { compareCompositeTimestamps, reconcilePlans, type JanttData, type Task } from "@jantt/core";
 import {
   compareGuardStamps,
+  findMergeOverwrites,
   findOlderTaskValues,
   findRevivedTasks,
   findStaleDeletions,
+  hasMergeOverwrites,
   isOlderCopy,
   latestTaskStamp
 } from "./stale-copy-guard";
@@ -218,5 +220,59 @@ describe("a teammate whose clock runs more than an hour fast", () => {
     const restored = planOf([task("t1"), task("t2", { fieldTimestamps: { label: near } })]);
     expect(findStaleDeletions(planOf([task("t1")], tombstoneOf(ahead(0, "peer-b"))), restored)).toEqual(["t2"]);
     expect(findStaleDeletions(planOf([task("t1")], tombstoneOf(justAfter(near))), restored)).toEqual([]);
+  });
+});
+
+describe("a merge's result checked against the room (findMergeOverwrites)", () => {
+  const BASE_STAMP = "2026-01-01T10:00:00.000Z#peer-a";
+  const base = planOf([task("t1", { label: "Base", fieldTimestamps: { label: BASE_STAMP } })]);
+  const copyAt = (stamp: string) =>
+    planOf([task("t1", { label: "Copy", fieldTimestamps: { label: stamp }, updatedAt: stamp.split("#")[0], updatedBy: "peer-x" })]);
+  /** The room after an edit made through the API at `at`: value and updatedAt change, the field stamp stays. */
+  const apiEdit = (at: string) => planOf([task("t1", { label: "API", fieldTimestamps: { label: BASE_STAMP }, updatedAt: at, updatedBy: "@bot" })]);
+  const check = (copy: JanttData, room: JanttData) =>
+    findMergeOverwrites(reconcilePlans(base, copy, room, { clientId: "@x" }).mergedData, copy, room, base);
+
+  it("dates a value changed through the API by the task's updatedAt", () => {
+    // The copy's edit (Jan 2) is older than the API edit (Jan 3): the merge takes it by field stamps.
+    expect(check(copyAt("2026-01-02T10:00:00.000Z#peer-x"), apiEdit("2026-01-03T10:00:00.000Z")).older).toEqual(["t1"]);
+    // Made after the API edit: the copy's value is the newer one.
+    expect(hasMergeOverwrites(check(copyAt("2026-01-04T10:00:00.000Z#peer-x"), apiEdit("2026-01-03T10:00:00.000Z")))).toBe(false);
+  });
+
+  it("does not take a value the merge made, or one the copy left as it was, for the copy's", () => {
+    // Recent dates: the merge drops deletion records older than 30 days.
+    const minutesAgo = (min: number, who: string) => `${new Date(Date.now() - min * 60 * 1000).toISOString()}#${who}`;
+    const linked = planOf([task("t1", { dependsOn: "t2", fieldTimestamps: { dependsOn: minutesAgo(2, "peer-b") } }), task("t2")]);
+    const start = planOf([task("t1"), task("t2")]);
+    // The copy deleted t2 after the room linked t1 to it: the merge removes the link.
+    const copy = {
+      ...planOf([task("t1")]),
+      meta: { title: "Roadmap", tombstones: { t2: { deletedAt: minutesAgo(1, "peer-x"), entityType: "task" } } }
+    } as JanttData;
+    const merged = reconcilePlans(start, copy, linked, { clientId: "@x" }).mergedData;
+    expect(merged.tasks.find((t) => t.id === "t1")?.dependsOn ?? null).toBeNull();
+    expect(hasMergeOverwrites(findMergeOverwrites(merged, copy, linked, start))).toBe(false);
+  });
+
+  it("lists a note the room deleted since the base that a day-old edit brings back, not one the base had deleted", () => {
+    const note = (content: string, updatedAt: string) => ({ id: "n1", title: "Note", content, updatedAt });
+    const withNote = { ...planOf([task("t1")]), notes: [note("Base", "2026-01-01T10:00:00.000Z")] } as unknown as JanttData;
+    const edited = { ...withNote, notes: [note("Copy", "2026-01-02T10:00:00.000Z")] } as unknown as JanttData;
+    const deleted = {
+      ...planOf([task("t1")], { tombstones: { n1: { deletedAt: "2026-01-03T10:00:00.000Z", entityType: "note" } } }),
+      notes: []
+    } as unknown as JanttData;
+    const merged = reconcilePlans(withNote, edited, deleted, { clientId: "@x" }).mergedData;
+    expect(findMergeOverwrites(merged, edited, deleted, withNote).revivedNotes).toEqual(["n1"]);
+    // Edited after the deletion: kept.
+    const later = { ...withNote, notes: [note("Copy", "2026-01-04T10:00:00.000Z")] } as unknown as JanttData;
+    const keptLater = reconcilePlans(withNote, later, deleted, { clientId: "@x" }).mergedData;
+    expect(findMergeOverwrites(keptLater, later, deleted, withNote).revivedNotes).toEqual([]);
+    // The base had it deleted too: brought back by this device on purpose (an undo).
+    const undone = { ...deleted, notes: [note("Base", "2026-01-01T10:00:00.000Z")] } as unknown as JanttData;
+    const room = { ...deleted, tasks: [task("t1", { label: "Teammate" })] } as unknown as JanttData;
+    const mergedUndo = reconcilePlans(deleted, undone, room, { clientId: "@x" }).mergedData;
+    expect(findMergeOverwrites(mergedUndo, undone, room, deleted).revivedNotes).toEqual([]);
   });
 });

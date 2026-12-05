@@ -32,7 +32,13 @@ import {
 import { rtdb, isPermissionDeniedError } from "../firebase/firebaseConfig";
 import type { UserProfile, RoomPresence, FullRoomPayload } from "../firebase/types";
 import { createRoom, joinRoomViaInvite, getRoom, saveRoomDataAtomic, listenToRoom } from "../firebase/roomService";
-import { compareGuardStamps, isOlderCopy, isStaleCopyError } from "../firebase/stale-copy-guard";
+import {
+  compareGuardStamps,
+  findMergeOverwrites,
+  hasMergeOverwrites,
+  isOlderCopy,
+  isStaleCopyError
+} from "../firebase/stale-copy-guard";
 import { trackRoomPresence, listenToRoomPresence } from "../firebase/presenceService";
 import { ENABLE_GITHUB_VERIFICATION_GATE } from "../firebase/githubVerificationService";
 import { computeTaskChanges } from "../services/ai/plan-differ";
@@ -1164,8 +1170,19 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       }
       // Other parts this device did not set are an older copy's, not edits: never merged (the
       // merge keeps the room's, newer changes included).
-      const mine = keepOwnParts(ctx, local, base);
+      const mine = withOwnPartsOnly(local, base, ctx.own);
       const result = reconcilePlans(base, mine, incoming, { clientId: clientId() });
+      if (hasMergeOverwrites(findMergeOverwrites(result.mergedData, mine, incoming, base))) {
+        // The merge would put older values over the room's newer ones, or bring back tasks or notes
+        // deleted since (a fast clock, an edit made through the API, a day-old edit): ask, as the
+        // room itself refuses such a save (see saveRoomDataAtomic).
+        holdStaleCopy(ctx, incoming, revision, "older-copy");
+        return;
+      }
+      if (mine !== local) {
+        o.captureSnapshot(ctx.projectId, local, OTHER_PARTS_KEPT_SNAPSHOT);
+        o.showToast(OTHER_PARTS_KEPT_TOAST);
+      }
       const lost = lostLocalEdits(result.conflicts);
       const merged = result.mergedData === incoming ? cloneData(incoming) : result.mergedData;
       carryOwnParts(ctx.own, merged);
@@ -1185,7 +1202,6 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       clientId,
       getActiveProject,
       holdStaleCopy,
-      keepOwnParts,
       openStalePrompt,
       releaseHold,
       report,

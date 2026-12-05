@@ -59,10 +59,22 @@ export interface StaleCopyDetails {
   olderTaskIds?: string[];
   /** Tasks the room (or the copy's base) deleted that the copy would bring back (see `findRevivedTasks`). */
   revivedTaskIds?: string[];
+  /** Notes the room deleted that a merge of the copy would bring back (see `findMergeOverwrites`). */
+  revivedNoteIds?: string[];
 }
 
 function tasksCount(count: number): string {
   return `${count} task${count === 1 ? "" : "s"}`;
+}
+
+function notesCount(count: number): string {
+  return `${count} note${count === 1 ? "" : "s"}`;
+}
+
+/** "2 tasks", "1 note", "1 task and 2 notes". */
+function recordsCount(tasks: number, notes: number): string {
+  if (notes === 0) return tasksCount(tasks);
+  return tasks === 0 ? notesCount(notes) : `${tasksCount(tasks)} and ${notesCount(notes)}`;
 }
 
 export class StaleCopyError extends Error implements StaleCopyDetails {
@@ -73,16 +85,19 @@ export class StaleCopyError extends Error implements StaleCopyDetails {
   readonly droppedTaskIds: string[];
   readonly olderTaskIds: string[];
   readonly revivedTaskIds: string[];
+  readonly revivedNoteIds: string[];
 
   constructor(details: StaleCopyDetails) {
     const olderTaskIds = details.olderTaskIds ?? [];
     const revivedTaskIds = details.revivedTaskIds ?? [];
+    const revivedNoteIds = details.revivedNoteIds ?? [];
+    const revivedCount = revivedTaskIds.length + revivedNoteIds.length;
     super(
       details.reason === "drops-tasks"
         ? `Not saved: this copy is older than the cloud room and would remove ${tasksCount(details.droppedTaskIds.length)} for everyone.`
         : details.reason === "revives-tasks"
-        ? `Not saved: this copy still has ${tasksCount(revivedTaskIds.length)} deleted in the cloud room and would bring ${
-            revivedTaskIds.length === 1 ? "it" : "them"
+        ? `Not saved: this copy still has ${recordsCount(revivedTaskIds.length, revivedNoteIds.length)} deleted in the cloud room and would bring ${
+            revivedCount === 1 ? "it" : "them"
           } back for everyone.`
         : details.reason === "older-values"
         ? `Not saved: this copy has older versions of ${tasksCount(olderTaskIds.length)} than the cloud room and would undo changes for everyone.`
@@ -95,6 +110,7 @@ export class StaleCopyError extends Error implements StaleCopyDetails {
     this.droppedTaskIds = details.droppedTaskIds;
     this.olderTaskIds = olderTaskIds;
     this.revivedTaskIds = revivedTaskIds;
+    this.revivedNoteIds = revivedNoteIds;
   }
 }
 
@@ -109,13 +125,19 @@ function taskList(plan: JanttData | null | undefined): Task[] {
   return Array.isArray(plan?.tasks) ? plan!.tasks.filter((t): t is Task => Boolean(t) && typeof t === "object") : [];
 }
 
-/** The task tombstone of `id` in `plan.meta.tombstones` (entity type "task", or none given), if any. */
-function taskTombstone(plan: JanttData, id: string): { deletedAt?: unknown } | undefined {
+type RecordKind = "task" | "note";
+
+/**
+ * The tombstone of `id` in `plan.meta.tombstones` for a record of `kind` (entity type "task", or
+ * none given, for a task; "note" for a note), if any.
+ */
+function taskTombstone(plan: JanttData, id: string, kind: RecordKind = "task"): { deletedAt?: unknown } | undefined {
   const tombstones = plan.meta?.tombstones as Record<string, { entityType?: unknown; deletedAt?: unknown } | undefined> | undefined;
   if (!tombstones || typeof tombstones !== "object" || !Object.prototype.hasOwnProperty.call(tombstones, id)) return undefined;
   const tombstone = tombstones[id];
   const entityType = tombstone?.entityType;
-  return entityType === undefined || entityType === "task" ? tombstone ?? {} : undefined;
+  const matches = kind === "task" ? entityType === undefined || entityType === "task" : entityType === kind;
+  return matches ? tombstone ?? {} : undefined;
 }
 
 function hasTaskTombstone(plan: JanttData, id: string): boolean {
@@ -273,15 +295,21 @@ function planClock(plan: JanttData): string | undefined {
 }
 
 /**
- * When `reference` deleted the task `id` (`refTask` is its copy of the task, if any): the later
+ * When `reference` deleted the task (or, with `kind` "note", the note) `id` (`refTask` is its copy
+ * of the record, if any): the later
  * (`compareGuardStamps`) of its tombstone's `deletedAt` and its soft-deleted copy's `deletedAt`
  * (else `updatedAt`). A deletion without a readable date happened no later than the plan's last
  * save (the epoch when unknown, so only an unstamped copy counts as older). Undefined when the
  * reference has the task live, or holds no deletion of it.
  */
-function deletionInReference(reference: JanttData, id: string, refTask: Task | undefined): string | undefined {
+function deletionInReference(
+  reference: JanttData,
+  id: string,
+  refTask: Task | undefined,
+  kind: RecordKind = "task"
+): string | undefined {
   if (refTask && !refTask._deleted) return undefined;
-  const tombstone = taskTombstone(reference, id);
+  const tombstone = taskTombstone(reference, id, kind);
   if (!refTask && !tombstone) return undefined;
   const stone = readTimestamp(tombstone?.deletedAt);
   const soft = refTask ? readTimestamp(refTask.deletedAt) ?? readTimestamp(refTask.updatedAt) : undefined;
@@ -354,4 +382,153 @@ export function isOlderCopy(copy: JanttData, remote: JanttData, base?: JanttData
     findOlderTaskValues(copy, reference).length > 0 ||
     findRevivedTasks(copy, reference).length > 0
   );
+}
+
+// ─── The result of a 3-way merge, checked against the room ──────────────────
+
+function recordsById(list: unknown): Map<string, Task> {
+  const map = new Map<string, Task>();
+  for (const item of Array.isArray(list) ? list : []) {
+    if (item && typeof item === "object" && typeof (item as Task).id === "string") map.set((item as Task).id, item as Task);
+  }
+  return map;
+}
+
+/** "<updatedAt>#<updatedBy>" of a task, or undefined without a readable `updatedAt`. */
+function recordClock(task: Task): string | undefined {
+  const at = readTimestamp(task.updatedAt);
+  return at ? `${at}#${typeof task.updatedBy === "string" ? task.updatedBy : ""}` : undefined;
+}
+
+/**
+ * `room` with each value of the tasks `only` that changed since `base` without a new field stamp
+ * dated by the task's own clock (`updatedAt`, when later). The API changes values and `updatedAt` but keeps the
+ * field stamps (plans.ts PATCH), so such a value still carries the base's stamp: compared by field
+ * stamps alone, an edit made a day before it would count as the newer one.
+ */
+function withUnstampedChangesDated(room: JanttData, base: JanttData, only: ReadonlySet<string>): JanttData {
+  const baseById = recordsById(base.tasks);
+  let changed = false;
+  const tasks = (Array.isArray(room.tasks) ? room.tasks : []).map((task) => {
+    const before = task && typeof task.id === "string" && only.has(task.id) ? baseById.get(task.id) : undefined;
+    const clock = before && !task._deleted ? recordClock(task) : undefined;
+    if (!before || !clock) return task;
+    let stamps: Record<string, string> | null = null;
+    for (const key of new Set([...Object.keys(task), ...Object.keys(before)])) {
+      if (TASK_BOOKKEEPING_KEYS.has(key) || sameFieldValue(key, task[key], before[key])) continue;
+      const stamp = fieldStamp(task, key);
+      if (stamp !== fieldStamp(before, key) || compareGuardStamps(clock, stamp) <= 0) continue;
+      stamps ??= { ...((task.fieldTimestamps as Record<string, string> | undefined) || {}) };
+      stamps[key] = clock;
+    }
+    if (!stamps) return task;
+    changed = true;
+    return { ...task, fieldTimestamps: stamps };
+  });
+  return changed ? { ...room, tasks } : room;
+}
+
+/**
+ * Whether `merged[key]` is the copy's own edit: the copy's value, changed since its `base`. A value
+ * the copy left as it was is not; nor is one the merge made itself (tags or assignees both sides
+ * added, a link to a task deleted on the other side removed), which is neither side's.
+ */
+export function isCopyEdit(key: string, merged: Task, copy: Task | undefined, base: Task | undefined): boolean {
+  return Boolean(copy) && sameFieldValue(key, merged[key], copy![key]) && !(base && sameFieldValue(key, copy![key], base[key]));
+}
+
+/**
+ * The room's tasks, each with the values `merged` (a 3-way merge of `copy`, edited from `base`, into
+ * `room`) holds from the copy's own edits in place of the room's, stamped as the copy stamped them:
+ * what the merge would write over the room on the copy's behalf, for `findOlderTaskValues` to judge
+ * against the room. Values that are not the copy's edits (see `isCopyEdit`) stay the room's here,
+ * so they are never taken for older values.
+ */
+function copyValuesOverRoom(merged: JanttData, copy: JanttData, room: JanttData, base: JanttData): JanttData {
+  const result = recordsById(merged.tasks);
+  const copyById = recordsById(copy.tasks);
+  const baseById = recordsById(base.tasks);
+  const tasks = (Array.isArray(room.tasks) ? room.tasks : []).map((roomTask) => {
+    const written = roomTask && result.get(roomTask.id);
+    const mine = roomTask && copyById.get(roomTask.id);
+    if (!written || !mine) return roomTask;
+    const before = baseById.get(roomTask.id);
+    let view: Task | null = null;
+    for (const key of new Set([...Object.keys(written), ...Object.keys(roomTask)])) {
+      if (TASK_BOOKKEEPING_KEYS.has(key)) continue;
+      if (sameFieldValue(key, written[key], roomTask[key]) || !isCopyEdit(key, written, mine, before)) continue;
+      view ??= { ...roomTask, fieldTimestamps: { ...(roomTask.fieldTimestamps || {}) } };
+      if (written[key] === undefined) delete view[key];
+      else view[key] = written[key];
+      const stamp = mine.fieldTimestamps?.[key];
+      if (stamp) view.fieldTimestamps![key] = stamp;
+      else delete view.fieldTimestamps![key];
+    }
+    return view ?? roomTask;
+  });
+  return { ...room, tasks };
+}
+
+/**
+ * Notes live in `merged` that `room` deleted (a "note" tombstone or a soft-deleted copy) while the
+ * copy's `base` still had them live, and that were not edited after the deletion (their latest
+ * stamp, `latestTaskStamp`: `updatedAt` or a field stamp). With a base, `reconcilePlans` keeps a
+ * note edited on one side over a deletion on the other however old the edit, so a day-old edit
+ * would bring back a note deleted an hour ago. A note the base already had deleted was brought back
+ * by this device on purpose (an undo), not by an older copy.
+ */
+function findRevivedNotes(merged: JanttData, room: JanttData, base: JanttData): string[] {
+  const roomById = recordsById(room.notes);
+  const baseById = recordsById(base.notes);
+  const revived: string[] = [];
+  for (const note of recordsById(merged.notes).values()) {
+    if (note._deleted) continue;
+    const before = baseById.get(note.id);
+    if (!before || before._deleted) continue;
+    const deletedAt = deletionInReference(room, note.id, roomById.get(note.id), "note");
+    if (deletedAt === undefined || compareGuardStamps(latestTaskStamp(note), deletedAt) > 0) continue;
+    revived.push(note.id);
+  }
+  return revived;
+}
+
+/** What a merge would write over the room on a copy's behalf that undoes newer work in the room. */
+export interface MergeOverwrites {
+  /** Live room tasks the merge drops without a deletion, or deletes with one from before the room's version of them. */
+  dropped: string[];
+  /** Tasks whose newer room values the merge replaces with older values of the copy. */
+  older: string[];
+  /** Tasks the room deleted that the merge brings back, not edited since the deletion. */
+  revived: string[];
+  /** Notes the room deleted since the copy's base that the merge brings back, not edited since. */
+  revivedNotes: string[];
+}
+
+export function hasMergeOverwrites(found: MergeOverwrites): boolean {
+  return found.dropped.length + found.older.length + found.revived.length + found.revivedNotes.length > 0;
+}
+
+/**
+ * Checks `merged`, the result of a 3-way merge of `copy` (edited from `base`) into `room`, against
+ * the room. The guard's checks judge the copy against its base; the merge then decides what both
+ * changed in its own order: it counts a stamp more than an hour ahead as the oldest (a teammate
+ * whose clock runs fast), takes a value changed through the API for one as old as its base (the
+ * API keeps field stamps), and keeps a task or note edited on one side over a deletion on the
+ * other, however old the edit. So what it writes over the room is checked against the room too:
+ * a value older than the room's, a task or note brought back, or a deletion from before the room's
+ * version of a task. Every edit made in the app is stamped after what it replaces (see
+ * `stampLocalChanges`), so it passes.
+ */
+export function findMergeOverwrites(merged: JanttData, copy: JanttData, room: JanttData, base: JanttData): MergeOverwrites {
+  const written = copyValuesOverRoom(merged, copy, room, base);
+  const touched = new Set<string>();
+  written.tasks.forEach((task, i) => {
+    if (task !== room.tasks[i] && task && typeof task.id === "string") touched.add(task.id);
+  });
+  return {
+    dropped: [...findUntombstonedDrops(merged, room), ...findStaleDeletions(merged, room)],
+    older: touched.size === 0 ? [] : findOlderTaskValues(written, withUnstampedChangesDated(room, base, touched)),
+    revived: findRevivedTasks(merged, room),
+    revivedNotes: findRevivedNotes(merged, room, base)
+  };
 }
