@@ -1,4 +1,4 @@
-import { Task, ViewportOptions, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode } from "./types";
+import { Task, ViewportOptions, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, JanttMeta } from "./types";
 import { DAY_WIDTH_MIN, DAY_WIDTH_MAX, DEFAULT_GAP_DAYS, SCALE_DAY_WIDTHS } from "./constants";
 import { MINUTES_PER_DAY } from "./date-math";
 
@@ -12,6 +12,15 @@ export function escapeHtml(str: unknown): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+/**
+ * Whether task counts are hidden from this viewer: the plan's `meta.hideCounts: true` applies to
+ * view-only viewers only (signed out, or a member with the viewer role). Editors and owners, and
+ * every viewer of a plan without the switch, see counts.
+ */
+export function shouldHideCounts(meta: JanttMeta | null | undefined, viewOnly: boolean | null | undefined): boolean {
+  return Boolean(viewOnly) && meta?.hideCounts === true;
 }
 
 /**

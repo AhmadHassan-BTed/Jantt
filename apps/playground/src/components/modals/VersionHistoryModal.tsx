@@ -12,6 +12,8 @@ interface VersionHistoryModalProps {
   currentProjectName: string;
   onRestoreSnapshot: (data: JanttData, reason: string) => void;
   onClearHistory: () => void;
+  /** The plan hides task counts from this view-only viewer (meta.hideCounts): no "N tasks" per restore point. */
+  hideTaskCounts?: boolean;
 }
 
 const parseTimestamp = (isoString: string): Date | null => {
@@ -94,7 +96,8 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   snapshots,
   currentProjectName,
   onRestoreSnapshot,
-  onClearHistory
+  onClearHistory,
+  hideTaskCounts = false
 }) => {
   const [pendingRestore, setPendingRestore] = useState<SnapshotView | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -250,8 +253,10 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                           <Clock size={12} />
                           {formatRelativeTime(snap.timestamp)}
                         </time>
-                        <span aria-hidden="true">&bull;</span>
-                        <span>{pluralTasks(snap.taskCount)}</span>
+                        {!hideTaskCounts && <>
+                          <span aria-hidden="true">&bull;</span>
+                          <span>{pluralTasks(snap.taskCount)}</span>
+                        </>}
                         <span aria-hidden="true">&bull;</span>
                         <span style={{ fontFamily: "var(--jantt-font-mono)", fontSize: "11px" }} title="Content fingerprint">
                           hash: {snap.hash}
@@ -318,7 +323,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
           message={
             <>
               Replace the current plan with the version from <strong>{formatAbsoluteTime(restoreTarget.timestamp)}</strong>{" "}
-              ({pluralTasks(restoreTarget.taskCount)})? Edits that are not in a restore point are overwritten.
+              {hideTaskCounts ? "" : `(${pluralTasks(restoreTarget.taskCount)})`}? Edits that are not in a restore point are overwritten.
             </>
           }
           confirmLabel="Restore Version"

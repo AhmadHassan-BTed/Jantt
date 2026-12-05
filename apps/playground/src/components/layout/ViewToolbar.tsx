@@ -53,6 +53,8 @@ export interface ViewNavBarProps {
   notesCount?: number;
   viewport?: ReturnType<typeof useGanttViewport>;
   onJumpToToday?: () => void;
+  /** Leaves out the Health & PM tab (its totals and health card are counts of tasks). */
+  hideSummaryView?: boolean;
 }
 
 /**
@@ -65,9 +67,10 @@ export const ViewNavBar: React.FC<ViewNavBarProps> = ({
   setActiveView,
   notesCount,
   viewport,
-  onJumpToToday
+  onJumpToToday,
+  hideSummaryView = false
 }) => {
-  const viewTabs: Array<{ id: ActiveView; label: string; title: string; icon: React.ReactNode; badge?: number }> = [
+  const allViewTabs: Array<{ id: ActiveView; label: string; title: string; icon: React.ReactNode; badge?: number }> = [
     { id: "gantt", label: "Gantt", title: "Gantt timeline schedule (1)", icon: <Layers size={14} style={{ color: "#38BDF8" }} /> },
     { id: "canvas", label: "Canvas", title: "High-performance canvas engine for very large plans (2)", icon: <Zap size={14} style={{ color: "#A855F7" }} /> },
     { id: "kanban", label: "Kanban", title: "Kanban task board (3)", icon: <Kanban size={14} style={{ color: "#F59E0B" }} /> },
@@ -81,6 +84,7 @@ export const ViewNavBar: React.FC<ViewNavBarProps> = ({
       badge: typeof notesCount === "number" && notesCount > 0 ? notesCount : undefined
     }
   ];
+  const viewTabs = hideSummaryView ? allViewTabs.filter((tab) => tab.id !== "summary") : allViewTabs;
 
   return (
     <div className="view-nav-bar">
@@ -162,6 +166,11 @@ export interface ViewToolbarProps {
   onExportJson?: () => void;
   onExportCsv?: () => void;
   readOnly?: boolean;
+  /**
+   * The plan hides task counts from this view-only viewer (meta.hideCounts): no task totals,
+   * critical-path or per-person counts, and no "N of M tasks" in the date filter.
+   */
+  hideCounts?: boolean;
   /** Shows the timeline scale control inline in this bar (used on mobile where ViewNavBar is hidden). */
   showScaleInline?: boolean;
   onJumpToToday?: () => void;
@@ -201,6 +210,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   onExportJson,
   onExportCsv,
   readOnly = false,
+  hideCounts = false,
   showScaleInline = false,
   onJumpToToday,
   showTaskSidebar = false,
@@ -348,7 +358,9 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
           <Calendar size={10} style={{ color: "#38BDF8" }} />
           <span>
             {dateFilter.dateFilterActiveSummary?.label
-              ? `${dateFilter.dateFilterActiveSummary.label} (${dateFilter.dateFilterActiveSummary.countText})`
+              ? hideCounts
+                ? dateFilter.dateFilterActiveSummary.label
+                : `${dateFilter.dateFilterActiveSummary.label} (${dateFilter.dateFilterActiveSummary.countText})`
               : dateFilter.dateFilterMode === "today"
               ? "Today"
               : dateFilter.dateFilterMode === "week"
@@ -374,7 +386,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       {isCriticalPathActive && (
         <div className="toolbar-filter-chip is-amber" title="Critical path highlighting is active - click to toggle off">
           <Zap size={10} style={{ color: "#D97706" }} />
-          <span>Critical Path ({criticalCount})</span>
+          <span>{hideCounts ? "Critical Path" : `Critical Path (${criticalCount})`}</span>
           <button
             type="button"
             onClick={() => viewport?.setShowCriticalPath(false)}
@@ -556,7 +568,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             {activeView === "summary" && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "8px" }}>
                 <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--jantt-text-muted)" }}>
-                  Project Health ({taskCount} tasks)
+                  {hideCounts ? "Project Health" : `Project Health (${taskCount} tasks)`}
                 </span>
                 <button
                   ref={filterTriggerRef}
@@ -602,7 +614,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             <input
               type="text"
               className="toolbar-search-input"
-              placeholder={`Search ${taskCount} tasks...`}
+              placeholder={hideCounts ? "Search tasks..." : `Search ${taskCount} tasks...`}
               aria-label="Search tasks in current view"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
@@ -807,7 +819,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                               (assigneeCounts.get(p.name) || 0) + (p.id !== p.name ? assigneeCounts.get(p.id) || 0 : 0);
                             return (
                               <option key={p.id} value={p.id}>
-                                {p.name}{count > 0 ? ` (${count} tasks)` : ""}
+                                {p.name}{count > 0 && !hideCounts ? ` (${count} tasks)` : ""}
                               </option>
                             );
                           })}
@@ -834,7 +846,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   >
                     <span className="toolbar-switch-info">
                       <span className="toolbar-switch-title">
-                        Highlight Critical Path {criticalCount > 0 ? `(${criticalCount} tasks)` : ""}
+                        Highlight Critical Path {criticalCount > 0 && !hideCounts ? `(${criticalCount} tasks)` : ""}
                       </span>
                       <span className="toolbar-switch-desc">Emphasize dependent tasks determining project finish date</span>
                     </span>

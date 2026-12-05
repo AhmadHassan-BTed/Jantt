@@ -72,6 +72,8 @@ interface MobileNavbarProps {
   onOpenRateApp?: () => void;
   appModeLabel: string;
   notesCount?: number;
+  /** Leaves out the Health view (the plan hides task counts from this view-only viewer). */
+  hideSummaryView?: boolean;
 }
 
 export const MobileNavbar: React.FC<MobileNavbarProps> = ({
@@ -124,7 +126,8 @@ export const MobileNavbar: React.FC<MobileNavbarProps> = ({
   onOpenWebAccess,
   onOpenRateApp,
   appModeLabel,
-  notesCount = 0
+  notesCount = 0,
+  hideSummaryView = false
 }) => {
   const isRoomActive = Boolean(activeRoomId);
   const isFloating = variant === "floating";
@@ -160,6 +163,7 @@ export const MobileNavbar: React.FC<MobileNavbarProps> = ({
       cloudStatusLabel={cloudStatusLabel}
       activeView={activeView}
       setActiveView={setActiveView}
+      hideSummaryView={hideSummaryView}
       canInstall={canInstall}
       isIosSafari={isIosSafari}
       isStandalone={isStandalone}
@@ -191,7 +195,7 @@ export const MobileNavbar: React.FC<MobileNavbarProps> = ({
               { id: "tasks", label: "Tasks", icon: <CheckSquare size={14} style={{ color: "#10B981" }} /> },
               { id: "summary", label: "Health", icon: <Activity size={14} style={{ color: "#F43F5E" }} /> },
               { id: "notes", label: "Notes", icon: <StickyNote size={14} style={{ color: "#06B6D4" }} /> }
-            ] as const).map((tab) => {
+            ] as const).filter((tab) => !hideSummaryView || tab.id !== "summary").map((tab) => {
               const active = activeView === tab.id || (tab.id === "gantt" && activeView === "canvas");
               return <button key={tab.id} type="button" className={`mobile-landscape-tab ${active ? "is-active" : ""}`} aria-current={active ? "page" : undefined} onClick={() => { triggerHaptic("light"); setActiveView(tab.id); }}>
                 {tab.icon}<span>{tab.label}</span>{tab.id === "notes" && notesCount > 0 && <span className="mobile-nav-badge">{notesCount}</span>}

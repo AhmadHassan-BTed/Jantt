@@ -1,7 +1,7 @@
 import React from "react";
 import { PhoneTimeline as Jantt } from "./PhoneTimeline";
 import type { RoomPresence } from "../../firebase/types";
-import { getTodayISODate, type JanttData } from "@jantt/core";
+import { getTodayISODate, shouldHideCounts, type JanttData } from "@jantt/core";
 import type { ActiveView, NotesNavigationIntent } from "../../types";
 import type { useGanttViewport } from "../../hooks/useGanttViewport";
 import type { useDateFilter } from "../../hooks/useDateFilter";
@@ -120,7 +120,7 @@ class ViewErrorBoundary extends React.Component<ViewErrorBoundaryProps, { error:
 }
 
 export const ViewRouter: React.FC<ViewRouterProps> = ({
-  activeView,
+  activeView: requestedView,
   onQuickTask,
   registerNoteBack,
   notesIntent,
@@ -166,6 +166,14 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
   const inspectingUsers = React.useMemo(() => remotePresence.flatMap(user =>
     user.inspectedTaskId ? [{ taskId: user.inspectedTaskId, name: user.displayName }] : []), [remotePresence]);
 
+  // A plan with meta.hideCounts shows view-only viewers no task count: the summary view (task
+  // totals, schedule-health card) is not offered to them, and a request for it opens the timeline.
+  const hideCounts = shouldHideCounts(parsedData?.meta, isViewer);
+  const activeView: ActiveView = hideCounts && requestedView === "summary" ? "gantt" : requestedView;
+  React.useEffect(() => {
+    if (activeView !== requestedView) setActiveView?.(activeView);
+  }, [activeView, requestedView, setActiveView]);
+
   if (!parsedData) {
     return <EmptyChartState />;
   }
@@ -181,11 +189,12 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           notesCount={notesCount}
           viewport={viewport}
           onJumpToToday={handleJumpToToday}
+          hideSummaryView={hideCounts}
         />
       )}
 
       {isMobile && (activeView === "gantt" || activeView === "canvas") &&
-        <TimelineHeading data={parsedData} onHealth={() => setActiveView?.("summary")} />}
+        <TimelineHeading data={parsedData} onHealth={() => setActiveView?.("summary")} hideCounts={hideCounts} />}
       {activeView !== "notes" && (
         <ViewToolbar
           isMobile={Boolean(isMobile)}
@@ -211,6 +220,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           onExportJson={editor?.handleDownloadJson}
           onExportCsv={editor?.handleExportCsv}
           readOnly={isViewer}
+          hideCounts={hideCounts}
           showScaleInline={Boolean(isMobile)}
           onJumpToToday={handleJumpToToday}
           showTaskSidebar={showMobileTaskList}
@@ -311,6 +321,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               activeTheme={viewport.activeTheme}
               timeFormat={viewport.timeFormat}
               isViewer={isViewer}
+              hideCounts={hideCounts}
               onOpenScratchPlan={project.handleCreateLocalCopyFromData}
               scrollToTodayTrigger={jumpToTodayCount}
             />
@@ -337,6 +348,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               remotePresence={remotePresence}
               handleChartCommit={commitFullPlan}
               isViewer={isViewer}
+              hideCounts={hideCounts}
               onPromptFork={onPromptFork}
             />
           )}
@@ -365,11 +377,12 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               remotePresence={remotePresence}
               handleChartCommit={commitFullPlan}
               isViewer={isViewer}
+              hideCounts={hideCounts}
               onPromptFork={onPromptFork}
             />
           )}
 
-          {activeView === "summary" && (
+          {activeView === "summary" && !hideCounts && (
             <BudgetKpiView
               onCommit={commitFullPlan} readOnly={isViewer} onPromptFork={onPromptFork}
               isMobile={Boolean(isMobile)}

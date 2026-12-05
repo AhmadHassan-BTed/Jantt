@@ -1,5 +1,5 @@
 import { JanttMeta, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode } from "../types";
-import { dayWidthToSlider, escapeHtml, formatZoomReadout, sliderToDayWidth } from "../utils";
+import { dayWidthToSlider, escapeHtml, formatZoomReadout, shouldHideCounts, sliderToDayWidth } from "../utils";
 import {
   DAY_WIDTH_MIN,
   DAY_WIDTH_MAX,
@@ -64,6 +64,16 @@ function syncCascadeSwitch(scope: ParentNode, props: ToolbarProps): void {
     : "Click to toggle auto-cascading dependencies";
 }
 
+/** The task-count badge text: no number when the plan hides counts from this view-only chart. */
+function taskBadgeText(props: ToolbarProps): string {
+  return shouldHideCounts(props.meta, props.readOnly) ? "Tasks" : `${props.taskCount} tasks`;
+}
+
+/** The Critical Path button label: no number when the plan hides counts from this view-only chart. */
+function criticalLabelText(props: ToolbarProps): string {
+  return shouldHideCounts(props.meta, props.readOnly) ? "Critical Path" : `Critical Path (${props.criticalCount})`;
+}
+
 /** Identifies which Data & Persistence actions are available, to rebuild that section on change. */
 function dataActionsKey(props: ToolbarProps): string {
   return [props.onOpenAutoSave, props.onImportJson, props.onExportJson, props.onExportCsv]
@@ -111,7 +121,7 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
   titleBlock.className = "jantt-title-block";
   const title = escapeHtml(props.meta?.title || "Project Schedule");
   titleBlock.innerHTML = `
-    <span class="jantt-badge">${props.taskCount} tasks</span>
+    <span class="jantt-badge">${escapeHtml(taskBadgeText(props))}</span>
     <span class="jantt-title" style="display: none;">${title}</span>
   `;
   leftZone.appendChild(titleBlock);
@@ -216,7 +226,7 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
       <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
     </svg>
-    <span>Critical Path (${props.criticalCount})</span>
+    <span>${escapeHtml(criticalLabelText(props))}</span>
   `;
   critBtn.addEventListener("click", () => propsRef.current.onCriticalToggle());
   rightZone.appendChild(critBtn);
@@ -364,7 +374,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
   const titleSpan = toolbar.querySelector<HTMLSpanElement>(".jantt-title");
   if (titleSpan) titleSpan.textContent = nextProps.meta?.title || "Project Schedule";
   const badgeSpan = toolbar.querySelector<HTMLSpanElement>(".jantt-badge");
-  if (badgeSpan) badgeSpan.textContent = `${nextProps.taskCount} tasks`;
+  if (badgeSpan) badgeSpan.textContent = taskBadgeText(nextProps);
 
   // 2. Center Zone
   // 2a. Zoom Slider & Presets
@@ -409,7 +419,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
     critBtn.classList.toggle("is-active", nextProps.showCritical);
     critBtn.setAttribute("aria-pressed", String(nextProps.showCritical));
     const span = critBtn.querySelector("span");
-    if (span) span.textContent = `Critical Path (${nextProps.criticalCount})`;
+    if (span) span.textContent = criticalLabelText(nextProps);
   }
 
   // 2d. Date Filter Badge

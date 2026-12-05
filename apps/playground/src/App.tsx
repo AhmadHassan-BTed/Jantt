@@ -2,7 +2,7 @@ import { closeTopModal, useTopModalId } from "./components/modals/ModalHost";
 import { QuickCapture } from "./components/modals/QuickCapture";
 import React, { useMemo, useRef, useState, useCallback, useEffect, useLayoutEffect } from "react";
 import { RefreshCw, WifiOff, X } from "lucide-react";
-import { themeManager, validate, type JanttData, type NoteItem, type Task, type TimeScale } from "@jantt/core";
+import { shouldHideCounts, themeManager, validate, type JanttData, type NoteItem, type Task, type TimeScale } from "@jantt/core";
 
 import type { NotesNavigationIntent, SavedProject } from "./types";
 import {
@@ -450,6 +450,9 @@ export function App() {
   // read-only and routes edit attempts to the sign-in prompt (handlePromptRestrictedAction).
   const isReadOnly = isViewer || isPendingLoginEditor;
   readOnlyRef.current = { isViewer, isPendingLoginEditor };
+  // meta.hideCounts: view-only viewers see no task count, so the Health view (its totals are task
+  // counts) is not offered to them and dialogs leave the counts out.
+  const hideCountsForViewer = shouldHideCounts(editor.parsedData?.meta, isReadOnly);
   const isRoomOwner = Boolean(roomSync.activeRoomId && ownedRooms.some((r) => r.roomId === roomSync.activeRoomId));
   const activeRoomTitle =
     ownedRooms.find((r) => r.roomId === roomSync.activeRoomId)?.title ||
@@ -1334,6 +1337,7 @@ export function App() {
           onOpenWebAccess={() => setShowWebAccessModal(true)}
           onOpenRateApp={() => setShowRateAppModal(true)}
           appModeLabel={platform.isTwa ? "Android App" : platform.isStandalone ? "Standalone App" : "Web"}
+          hideSummaryView={hideCountsForViewer}
         />
       ) : (
         <Navbar
@@ -1525,6 +1529,7 @@ export function App() {
           activeView={viewport.activeView}
           setActiveView={viewport.setActiveView}
           notesCount={notesCount}
+          hideSummaryView={hideCountsForViewer}
         />
       )}
 
@@ -1567,6 +1572,7 @@ export function App() {
         showAgentApiModal={showAgentApiModal}
         setShowAgentApiModal={setShowAgentApiModal}
         apiAccess={apiAccess}
+        hideCounts={hideCountsForViewer}
       />
 
       <ReadOnlyForkModal
@@ -1611,6 +1617,7 @@ export function App() {
         onDownloadJson={editor.handleDownloadJson}
         onJumpToday={() => dateFilter.setDateFilterMode("today")}
         onFilterWeek={() => dateFilter.setDateFilterMode("week")}
+        hideSummaryView={hideCountsForViewer}
       />
 
       {showRisk && editor.parsedData && <React.Suspense fallback={null}>

@@ -276,6 +276,14 @@ export function validate(json: unknown): ValidationResult {
           });
         }
         checkCalendarRef(meta.calendar, "meta.calendar");
+        if (meta.hideCounts !== undefined && typeof meta.hideCounts !== "boolean") {
+          errors.push({
+            path: "meta.hideCounts",
+            code: "SCHEMA_MISMATCH",
+            message: `meta.hideCounts must be true or false; '${preview(meta.hideCounts)}' is not.`,
+            suggestion: "Set meta.hideCounts to true (hide task counts from view-only viewers) or false, or remove it."
+          });
+        }
       }
     }
 
