@@ -3,6 +3,7 @@ import {
   type ConflictRecord,
   type JanttData,
   type Person,
+  type Task,
   type Team,
   type ValidationResult,
   META_SYNC_KEYS,
@@ -15,7 +16,7 @@ import { ref, get, onValue } from "firebase/database";
 import type { SavedProject, ActiveView } from "../types";
 import { updateStoredProjects, getPeerId } from "../utils";
 import { commandBus } from "../services/bus";
-import { stampLocalChanges } from "./useEditorState";
+import { stampAfter, stampLocalChanges } from "./useEditorState";
 import {
   getStoredRoomSecret,
   removeRoomSecret,
@@ -36,6 +37,7 @@ import {
   compareGuardStamps,
   findMergeOverwrites,
   hasMergeOverwrites,
+  isCopyEdit,
   isOlderCopy,
   isStaleCopyError,
   withRoomOtherPartValues
@@ -291,6 +293,51 @@ function withOwnPartsOnly(local: JanttData, base: JanttData, own: OwnParts): Jan
   const next = { ...(root ?? local) } as JanttData;
   if (meta) next.meta = meta as JanttData["meta"];
   return next;
+}
+
+/** Identity and sync bookkeeping of a task: never stamped as a value. */
+const TASK_BOOKKEEPING_KEYS: ReadonlySet<string> = new Set(["id", "_deleted", "fieldTimestamps", "updatedAt", "updatedBy", "deletedAt"]);
+
+/**
+ * `merged`, this device's 3-way merge of `mine` (edited from `base`) into the room's `room`, with
+ * each task value the merge made itself (tags or assignees both sides added, a link to a task
+ * deleted on the other side removed) stamped as an edit of this device made now, after the room's
+ * value it replaces. The merge stamps such a value with the later of both sides' stamps, often the
+ * room's own: pushed with the room as its base, it would look like an older value than the room's
+ * (see findOlderTaskValues), and the person would be asked about a plain concurrent edit. This
+ * device's own edits keep their stamps (see isCopyEdit), and values taken from the room are the room's.
+ */
+function stampMergeMadeValues(merged: JanttData, mine: JanttData, room: JanttData, base: JanttData): JanttData {
+  const index = (plan: JanttData) => {
+    const map = new Map<string, Task>();
+    for (const task of Array.isArray(plan.tasks) ? plan.tasks : []) {
+      if (task && typeof task.id === "string") map.set(task.id, task);
+    }
+    return map;
+  };
+  const roomById = index(room);
+  const mineById = index(mine);
+  const baseById = index(base);
+  const peerId = getPeerId();
+  const now = `${new Date().toISOString()}#${peerId}`;
+  let changed = false;
+  const tasks = (Array.isArray(merged.tasks) ? merged.tasks : []).map((task) => {
+    const roomTask = task && typeof task.id === "string" ? roomById.get(task.id) : undefined;
+    if (!roomTask || task._deleted || roomTask._deleted) return task;
+    let stamps: Record<string, string> | null = null;
+    for (const key of new Set([...Object.keys(task), ...Object.keys(roomTask)])) {
+      if (TASK_BOOKKEEPING_KEYS.has(key) || canonicalFieldJson(key, task[key]) === canonicalFieldJson(key, roomTask[key])) continue;
+      if (isCopyEdit(key, task, mineById.get(task.id), baseById.get(task.id))) continue;
+      const own = task.fieldTimestamps?.[key];
+      const theirs = roomTask.fieldTimestamps?.[key];
+      stamps ??= { ...(task.fieldTimestamps || {}) };
+      stamps[key] = stampAfter(now, compareGuardStamps(own, theirs) >= 0 ? own : theirs, peerId);
+    }
+    if (!stamps) return task;
+    changed = true;
+    return { ...task, fieldTimestamps: stamps };
+  });
+  return changed ? { ...merged, tasks } : merged;
 }
 
 /** Version History reason for a stored copy whose other parts (not tasks) the cloud's replaced. */
@@ -944,7 +991,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         const mine = keepOwnParts(ctx, local, data);
         const merge = withRoomOtherPartValues(reconcilePlans(data, mine, committed, { clientId: clientId() }), committed);
         lost.push(...lostLocalEdits(merge.conflicts));
-        const merged = merge.data === committed ? cloneData(committed) : merge.data;
+        const merged = merge.data === committed ? cloneData(committed) : stampMergeMadeValues(merge.data, mine, committed, data);
         carryOwnParts(ctx.own, merged);
         applyToEditor(merged, false);
       }
@@ -1189,7 +1236,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         o.showToast(OTHER_PARTS_KEPT_TOAST);
       }
       const lost = lostLocalEdits(result.conflicts);
-      const merged = result.data === incoming ? cloneData(incoming) : result.data;
+      const merged = result.data === incoming ? cloneData(incoming) : stampMergeMadeValues(result.data, mine, incoming, base);
       carryOwnParts(ctx.own, merged);
       applyToEditor(merged, false);
       acknowledge(ctx, incoming, incomingHash, revision, merged);

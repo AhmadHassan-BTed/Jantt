@@ -68,7 +68,7 @@ function mergeFieldTimestamps(
  * stale-copy guard never takes it for an older copy (see `findOlderTaskValues`), and it wins over
  * that value in every merge while within that hour.
  */
-function stampAfter(compositeTs: string, prior: string | undefined, peerId: string): string {
+export function stampAfter(compositeTs: string, prior: string | undefined, peerId: string): string {
   if (!prior || compareGuardStamps(compositeTs, prior) > 0) return compositeTs;
   const after = new Date(compositeTimestampToMillis(prior) + 1);
   return Number.isFinite(after.getTime()) ? `${after.toISOString()}#${peerId}` : compositeTs;
