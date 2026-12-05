@@ -405,11 +405,16 @@ describe("saveRoomDataAtomic: an open room saves only what the edit changed", ()
     const next = edited(base, "Build v2", T2);
     const writes: string[] = [];
     const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data/meta`));
+    // Every state the room's commit meta takes (the fake notifies per write).
+    const metaStates: string[] = [];
+    const stopMeta = fake.sdk.onValue({ path: `rooms/${ROOM}/data/meta` }, (snap) => metaStates.push(JSON.stringify((snap as { val: () => unknown }).val())));
     await saveRoomDataAtomic(ROOM, next, alice, base).catch(() => undefined);
+    stopMeta();
+    // The meta changed once, in the merge's write: the edit's own stamps were never written before it.
+    expect(metaStates).toEqual([before, JSON.stringify(fake.getAt(`rooms/${ROOM}/data/meta`))]);
     for (const p of fake.state.transactions) if (p !== `rooms/${ROOM}/data`) writes.push(p);
-    // Only the task's compare-and-set ran (and refused); no commit meta was written before the merge.
+    // Only the task's compare-and-set ran (and refused) before the merge.
     expect(writes).toEqual([`rooms/${ROOM}/data/tasks/1`]);
-    expect(before).not.toBe("");
     stop();
   });
 
