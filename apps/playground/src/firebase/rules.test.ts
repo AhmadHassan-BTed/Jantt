@@ -704,6 +704,9 @@ describe("rooms: creation, reads, saves", () => {
     expect(db.set(alice.auth, `rooms/${ROOM}/meta/engineOwned`, null)).toBe(false);
     expect(db.update(alice.auth, { [`rooms/${ROOM}/meta/engineOwned`]: null, [`rooms/${ROOM}/data/meta/title`]: "x" })).toBe(false);
     expect(db.set(alice.auth, `rooms/${ROOM}/meta`, roomMeta({ engineOwned: false }))).toBe(false);
+    // Nor deletes the room to create it again with another plan.
+    expect(db.set(alice.auth, `rooms/${ROOM}`, null)).toBe(false);
+    expect(db.update(alice.auth, { [`rooms/${ROOM}`]: null, [`user_rooms/${alice.uid}/owned/${ROOM}`]: null })).toBe(false);
     // Reading and the room's other parts work as for any room.
     expect(db.read(null, `rooms/${ROOM}`)).toBe(true);
     expect(db.set(alice.auth, `rooms/${ROOM}/meta/title`, "Renamed")).toBe(true);

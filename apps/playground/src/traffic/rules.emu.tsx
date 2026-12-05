@@ -121,6 +121,9 @@ describe.skipIf(!EMU_PORT)("rules: engine-owned rooms (emulator rules engine)", 
     await denied(set(ref(alice, `rooms/${ROOM}/meta/engineOwned`), null));
     await denied(update(ref(alice, `rooms/${ROOM}`), { "meta/engineOwned": null, "data/tasks/0/label": "edited" }));
     await denied(update(ref(alice, `rooms/${ROOM}`), { "meta/engineOwned": false, "data/tasks/0/label": "edited" }));
+    // Deleting the room to create it again with another plan is refused too.
+    await denied(set(ref(alice, `rooms/${ROOM}`), null));
+    await denied(update(ref(alice), { [`rooms/${ROOM}`]: null }));
     expect(await (await admin("GET", `rooms/${ROOM}/meta/engineOwned`)).json()).toBe(true);
   });
 
