@@ -32,7 +32,15 @@ export interface RtdbClient {
    * right, the full current value when it is not, as after any write this process did not make).
    */
   remember?(path: string, value: unknown): void;
+  /**
+   * `load()`'s answer, kept for `ttlMs` per database and `key` in this isolate (only when the room cache
+   * is on). For small values that may be a little old, such as a user's handle for edit stamps.
+   */
+  memo?<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T>;
 }
+
+const sharedMemos = new Map<string, { at: number; value: unknown }>();
+const MAX_MEMO_ENTRIES = 10_000;
 
 /** Room data paths are the only ones kept in memory (they are the large values). */
 const CACHEABLE_PATH = /^rooms\/[^/]+\/data$/;
@@ -237,6 +245,17 @@ export class FirebaseRtdbClient implements RtdbClient {
     const key = this.cacheKey(path);
     const hit = key ? this.cache?.get(key) : undefined;
     return hit ? { value: (JSON.parse(hit.text) as T | null) ?? null, etag: hit.etag } : null;
+  }
+
+  async memo<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+    if (!this.cache) return load();
+    const memoKey = `${this.databaseUrl}|${key}`;
+    const hit = sharedMemos.get(memoKey);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
+    const value = await load();
+    if (sharedMemos.size >= MAX_MEMO_ENTRIES) sharedMemos.clear();
+    sharedMemos.set(memoKey, { at: Date.now(), value });
+    return value;
   }
 
   remember(path: string, value: unknown): void {

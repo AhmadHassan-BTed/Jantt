@@ -472,6 +472,19 @@ describe("database traffic of the local server", () => {
     expect(db.downloads.slice(d1).filter((d) => d.path === `rooms/${roomId}/data`).map((d) => `${d.status} ${d.bytes}`)).toEqual(["304 0"]);
   });
 
+  it("the first write after the engine creates its room downloads no room data (the server kept what it created)", async () => {
+    const desired = enginePlan(labels(40), () => 2800);
+    const created = await call("POST", "/v1/plans", { title: "Board", plan: desired });
+    const roomId = created.json.roomId as string;
+    const next = withRow(desired, 3, { status: "completed", progress: 1 });
+    const d0 = db.downloads.length;
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [next.tasks[3]], expectedRevision: 1 });
+    expect(done.status).toBe(200);
+    expect(db.downloads.slice(d0).filter((d) => d.path.startsWith(`rooms/${roomId}/data`)).map((d) => `${d.status} ${d.bytes}`)).toEqual(["304 0"]);
+    expect(db.downloads.slice(d0).some((d) => d.path.startsWith("user_rooms/"))).toBe(false);
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(next));
+  });
+
   it("a write killed between the lock and the PATCH leaves the room as it was; the next check sees it and the next pass repairs it", async () => {
     const { roomId, revision, desired } = await engineRoom(labels(20));
     const before = JSON.parse(JSON.stringify(db.read(`rooms/${roomId}`))) as { data: Json; meta: Record<string, Json> };

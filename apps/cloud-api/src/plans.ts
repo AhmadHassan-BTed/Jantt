@@ -272,19 +272,25 @@ function removeDepReference(dependsOn: Task["dependsOn"], removedTaskId: string)
   return matchesId(dependsOn) ? undefined : dependsOn;
 }
 
+/** A user's handle is read again after this long (it only names the editor in edit stamps). */
+const USER_HANDLE_TTL_MS = 5 * 60 * 1000;
+
 async function resolveUserHandle(uid: string, rtdb: RtdbClient): Promise<{
   username: string;
   displayName: string;
   photoURL?: string;
 }> {
-  const [user, pub] = await Promise.all([
-    rtdb.get<StoredUserProfile>(`users/${uid}`),
-    rtdb.get<PublicProfile>(`public_profiles/${uid}`)
-  ]);
-  const username = user?.username || pub?.username || uid;
-  const displayName = clip(user?.displayName || pub?.displayName || user?.displayUsername || username, MAX_NAME_LENGTH);
-  const photoURL = trustedAvatar(user?.photoURL || pub?.photoURL);
-  return { username, displayName, photoURL };
+  const load = async () => {
+    const [user, pub] = await Promise.all([
+      rtdb.get<StoredUserProfile>(`users/${uid}`),
+      rtdb.get<PublicProfile>(`public_profiles/${uid}`)
+    ]);
+    const username = user?.username || pub?.username || uid;
+    const displayName = clip(user?.displayName || pub?.displayName || user?.displayUsername || username, MAX_NAME_LENGTH);
+    const photoURL = trustedAvatar(user?.photoURL || pub?.photoURL);
+    return { username, displayName, photoURL };
+  };
+  return rtdb.memo ? rtdb.memo(`handle/${uid}`, USER_HANDLE_TTL_MS, load) : load();
 }
 
 function resolveMemberRole(
@@ -536,12 +542,18 @@ export async function createAccountPlan(
 
   const manifest = input.manifest === true ? await planManifest(sanitized) : null;
   const savedHash = manifest ? manifest.savedHash : await canonicalPlanHash(sanitized);
+  const data = encodePlanForRtdb(sanitized);
   await rtdb.patch("", {
     [`rooms/${roomId}/meta`]: meta,
     [`rooms/${roomId}/members/${uid}`]: ownerMember,
-    [`rooms/${roomId}/data`]: encodePlanForRtdb(sanitized),
+    [`rooms/${roomId}/data`]: data,
     [`user_rooms/${uid}/owned/${roomId}`]: ownerPointer
   });
+  if (meta.engineOwned) {
+    // The engine writes its room next: it then starts from a 304, not a download of the room.
+    rtdb.remember?.(`rooms/${roomId}/data`, data);
+    noteOwnerPointer(roomId, uid);
+  }
 
   return {
     roomId,
@@ -793,13 +805,16 @@ function storedDataUpdates(prefix: string, before: Record<string, unknown>, afte
 const knownOwnerPointers = new Set<string>();
 const MAX_KNOWN_OWNER_POINTERS = 10_000;
 
+function noteOwnerPointer(roomId: string, ownerUid: string): void {
+  if (knownOwnerPointers.size >= MAX_KNOWN_OWNER_POINTERS) knownOwnerPointers.clear();
+  knownOwnerPointers.add(`${roomId}/${ownerUid}`);
+}
+
 async function ownerPointerExists(rtdb: RtdbClient, roomId: string, ownerUid: string): Promise<boolean> {
-  const key = `${roomId}/${ownerUid}`;
-  if (knownOwnerPointers.has(key)) return true;
+  if (knownOwnerPointers.has(`${roomId}/${ownerUid}`)) return true;
   const pointer = await rtdb.get<UserRoomPointer>(`user_rooms/${ownerUid}/owned/${roomId}`);
   if (!pointer) return false;
-  if (knownOwnerPointers.size >= MAX_KNOWN_OWNER_POINTERS) knownOwnerPointers.clear();
-  knownOwnerPointers.add(key);
+  noteOwnerPointer(roomId, ownerUid);
   return true;
 }
 
@@ -833,6 +848,16 @@ async function commitEngineRoomWrite(
 ): Promise<boolean> {
   const { roomId, revision } = input;
   const pointerExists = isSafeRtdbKey(input.ownerUid) && (await ownerPointerExists(rtdb, roomId, input.ownerUid));
+  // Everything the PATCH carries is ready before the lock, so it leaves as soon as the lock is held.
+  const updates = storedDataUpdates(`rooms/${roomId}/data`, input.before, input.after);
+  for (const [key, value] of Object.entries(input.stamps)) updates[`rooms/${roomId}/meta/${key}`] = value;
+  if (pointerExists) {
+    const pointer = `user_rooms/${input.ownerUid}/owned/${roomId}`;
+    updates[`${pointer}/updatedAt`] = input.stamps.updatedAt;
+    updates[`${pointer}/taskCount`] = input.stamps.taskCount;
+    updates[`${pointer}/noteCount`] = input.stamps.noteCount;
+    if (input.stamps.title !== undefined) updates[`${pointer}/title`] = input.stamps.title;
+  }
 
   let ifMatch = rtdbEtagOf(revision);
   let locked = false;
@@ -852,16 +877,6 @@ async function commitEngineRoomWrite(
     }
   }
   if (!locked) return false;
-
-  const updates = storedDataUpdates(`rooms/${roomId}/data`, input.before, input.after);
-  for (const [key, value] of Object.entries(input.stamps)) updates[`rooms/${roomId}/meta/${key}`] = value;
-  if (pointerExists) {
-    const pointer = `user_rooms/${input.ownerUid}/owned/${roomId}`;
-    updates[`${pointer}/updatedAt`] = input.stamps.updatedAt;
-    updates[`${pointer}/taskCount`] = input.stamps.taskCount;
-    updates[`${pointer}/noteCount`] = input.stamps.noteCount;
-    if (input.stamps.title !== undefined) updates[`${pointer}/title`] = input.stamps.title;
-  }
   await rtdb.patch("", updates);
   rtdb.remember?.(`rooms/${roomId}/data`, input.after);
   return true;
