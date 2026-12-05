@@ -23,7 +23,7 @@ import {
 import { isSafeRtdbKey } from "./auth";
 import { canonicalPlanHash, planManifest, type PlanManifest } from "./canonical";
 import { rtdbEtagOf } from "./etag";
-import type { RtdbClient, RtdbEtagResult } from "./rtdb";
+import { requestCannotLand, type RtdbClient, type RtdbEtagResult } from "./rtdb";
 import {
   HttpError,
   type PublicProfile,
@@ -865,7 +865,7 @@ async function commitEngineRoomWrite(
   let ifMatch = rtdbEtagOf(revision);
   let locked = false;
   for (let tries = 0; tries < 2 && !locked; tries++) {
-    const lock = await rtdb.put(`rooms/${roomId}/meta/revision`, revision + 1, ifMatch);
+    const lock = await rtdb.put(`rooms/${roomId}/meta/revision`, revision + 1, ifMatch, { timeoutMs: LOCK_TIMEOUT_MS });
     if (lock.ok) {
       locked = true;
     } else if (
@@ -885,19 +885,37 @@ async function commitEngineRoomWrite(
     // Shorter than the lease, so a write that stalls is given up before anyone may take its lock over.
     await rtdb.patch("", updates, { timeoutMs: ROW_WRITE_TIMEOUT_MS });
   } catch (err) {
-    // Any failure but a timeout means the request is over: it landed (then the room is committed) or it
-    // never will, so the next writer here need not wait for it.
-    if (!(err instanceof HttpError && err.code === "RTDB_TIMEOUT")) rtdb.lockState?.().failed.add(`${roomId}@${revision + 1}`);
+    // Only a write the database refused (4xx) or never got can no longer land: then the next writer here
+    // need not wait for it. A 5xx, a reset connection or a timeout may still land: the lease applies.
+    if (requestCannotLand(err)) rtdb.lockState?.().failed.add(`${roomId}@${revision + 1}`);
     throw err;
   }
   rtdb.remember?.(`rooms/${roomId}/data`, input.after);
   return true;
 }
 
+/** A lock request that got no answer in this long is given up: its rows are never sent. */
+const LOCK_TIMEOUT_MS = 5_000;
 /** A row write that got no answer in this long is given up (and may still land: see the lease). */
 const ROW_WRITE_TIMEOUT_MS = 10_000;
-/** A lock held this long (as this isolate saw it) with no rows committed is taken over. */
+/** Reads of an engine room's meta and data while its write queue is held. */
+const ENGINE_READ_TIMEOUT_MS = 15_000;
+/**
+ * A lock held this long with no rows committed is taken over. The time runs from when this isolate
+ * first found the lock so, which is after it was taken; the lock's writer sends its rows within
+ * LOCK_TIMEOUT_MS of taking it and gives them up ROW_WRITE_TIMEOUT_MS later, so rows can land after a
+ * takeover only if the network held them for more than the rest of the lease (15 s).
+ */
 const ENGINE_LOCK_LEASE_MS = 30_000;
+
+let leaseClock: () => number = () => Date.now();
+/**
+ * The clock the lease is read on: when a torn room is seen, not when its request began (a request that
+ * waited in the room's queue began long before). The handler sets its own (tests set a fake one).
+ */
+export function setEngineLeaseClock(clock: () => number): void {
+  leaseClock = clock;
+}
 /** While a room's lock is held with no rows committed, how often and how long a writer looks again. */
 const TORN_POLLS = 3;
 const TORN_POLL_MS = 200;
@@ -933,13 +951,12 @@ function rowsCommitted(meta: Omit<RoomMetadata, "secretKey">): boolean {
 async function settledEngineMeta(
   rtdb: RtdbClient,
   roomId: string,
-  first: Omit<RoomMetadata, "secretKey">,
-  nowMs: number
+  first: Omit<RoomMetadata, "secretKey">
 ): Promise<Omit<RoomMetadata, "secretKey">> {
   let meta = first;
   for (let poll = 0; poll < TORN_POLLS && !rowsCommitted(meta); poll++) {
     await sleepMs(TORN_POLL_MS);
-    const latest = await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`);
+    const latest = await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`, { timeoutMs: ENGINE_READ_TIMEOUT_MS });
     if (!latest) throw new HttpError(404, "ROOM_NOT_FOUND", `Cloud plan '${roomId}' was not found.`);
     meta = stripLegacySecret(latest);
   }
@@ -947,9 +964,10 @@ async function settledEngineMeta(
   const key = `${roomId}@${meta.revision}`;
   const state = rtdb.lockState?.();
   if (state?.failed.has(key)) return meta;
+  const now = leaseClock();
   const since = state?.tornSince.get(key);
-  if (state && since === undefined) state.tornSince.set(key, nowMs);
-  if (since === undefined || nowMs - since < ENGINE_LOCK_LEASE_MS) {
+  if (state && since === undefined) state.tornSince.set(key, now);
+  if (since === undefined || now - since < ENGINE_LOCK_LEASE_MS) {
     throw new HttpError(
       503,
       "ROOM_WRITE_PENDING",
@@ -1017,13 +1035,18 @@ async function mutatePlanWithCas<TResult>(
         // The meta first, then the data. The lock is taken on the revision read here, and only once that
         // revision's rows are committed (settledEngineMeta): then the data read after it holds at least
         // those rows, and any later writer must move the lock first, which makes this write's lock fail.
-        const latestMeta = attempt === 0 && !waited ? meta : await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`);
+        const latestMeta =
+          attempt === 0 && !waited
+            ? meta
+            : await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`, { timeoutMs: ENGINE_READ_TIMEOUT_MS });
         if (!latestMeta) throw new HttpError(404, "ROOM_NOT_FOUND", `Cloud plan '${roomId}' was not found.`);
         currentMeta = stripLegacySecret(latestMeta);
         if (typeof currentMeta.dataRevision === "number") {
-          currentMeta = await settledEngineMeta(rtdb, roomId, currentMeta, nowMs);
+          currentMeta = await settledEngineMeta(rtdb, roomId, currentMeta);
         }
-        ({ value: rawRemote, etag } = await rtdb.getWithEtag<Record<string, unknown>>(dataPath));
+        ({ value: rawRemote, etag } = await rtdb.getWithEtag<Record<string, unknown>>(dataPath, {
+          timeoutMs: ENGINE_READ_TIMEOUT_MS
+        }));
       } else {
         const [read, latestMeta] = await Promise.all([
           known ? Promise.resolve(known) : rtdb.getWithEtag<Record<string, unknown>>(dataPath),

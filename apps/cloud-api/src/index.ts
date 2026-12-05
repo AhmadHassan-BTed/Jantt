@@ -41,6 +41,7 @@ import {
   replaceAccountPlan,
   batchUpdateAccountPlan,
   getPlanManifest,
+  setEngineLeaseClock,
   updatePlanTask,
   validatePlanPayload
 } from "./plans";
@@ -219,6 +220,8 @@ export interface HandlerDeps extends AuthDeps {
 }
 
 export function createCloudApiHandler(deps: HandlerDeps = {}) {
+  // One handler per process (tests make theirs with a fake clock): the engine-lock lease reads it.
+  setEngineLeaseClock(deps.nowMs ?? (() => Date.now()));
   const getRtdb = (env: Env): RtdbClient => {
     if (deps.createRtdb) return deps.createRtdb(env);
     const dbUrl = env.FIREBASE_DATABASE_URL || "https://jantt-cloud-default-rtdb.firebaseio.com";

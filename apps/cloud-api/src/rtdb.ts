@@ -14,11 +14,16 @@ export interface RtdbPutResult {
   current?: RtdbEtagResult<unknown>;
 }
 
+/** A request given up after `timeoutMs` (504 RTDB_TIMEOUT); a write given up this way may still land. */
+export interface RtdbRequestOptions {
+  timeoutMs?: number;
+}
+
 export interface RtdbClient {
-  get<T>(path: string): Promise<T | null>;
-  getWithEtag<T>(path: string): Promise<RtdbEtagResult<T>>;
-  put<T>(path: string, value: T, ifMatchEtag?: string | null): Promise<RtdbPutResult>;
-  patch(path: string, updates: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<void>;
+  get<T>(path: string, options?: RtdbRequestOptions): Promise<T | null>;
+  getWithEtag<T>(path: string, options?: RtdbRequestOptions): Promise<RtdbEtagResult<T>>;
+  put<T>(path: string, value: T, ifMatchEtag?: string | null, options?: RtdbRequestOptions): Promise<RtdbPutResult>;
+  patch(path: string, updates: Record<string, unknown>, options?: RtdbRequestOptions): Promise<void>;
   delete(path: string): Promise<void>;
   /**
    * The value and ETag this process last read or wrote at `path`, without a request (null when it
@@ -38,7 +43,8 @@ export interface RtdbClient {
    */
   memo?<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T>;
   /**
-   * Runs `fn` after every earlier `fn` of the same `key` in this isolate has finished (a queue per key);
+   * Runs `fn` after every earlier `fn` of the same `key` in this isolate has finished (a queue per key),
+   * or after `QUEUE_WAIT_MS` of waiting on the one before (a request canceled mid-way never finishes);
    * `fn` learns whether it had to wait. Writes of one engine-owned room go one at a time through it.
    */
   exclusive?<T>(key: string, fn: (waited: boolean) => Promise<T>): Promise<T>;
@@ -55,6 +61,25 @@ export interface EngineLockState {
 }
 
 const MAX_LOCK_STATE_ENTRIES = 10_000;
+/** The longest a write waits in its room's queue for the one before it (see `exclusive`). */
+export const QUEUE_WAIT_MS = 12_000;
+
+/**
+ * Errors of requests that certainly did not change the database: never sent (no access token), or
+ * refused by it with a 4xx answer. Any other failure (a 5xx from a gateway, a reset connection, a
+ * timeout) may belong to a write that was applied, or will be.
+ */
+const refusedRequests = new WeakSet<object>();
+
+/** Whether `err` is from a request the database refused or never got, so it cannot land later. */
+export function requestCannotLand(err: unknown): boolean {
+  return typeof err === "object" && err !== null && refusedRequests.has(err);
+}
+
+function refused<E>(err: E): E {
+  if (typeof err === "object" && err !== null) refusedRequests.add(err);
+  return err;
+}
 const lockStates = new Map<string, EngineLockState>();
 const queues = new Map<string, Promise<void>>();
 
@@ -221,7 +246,12 @@ export class FirebaseRtdbClient implements RtdbClient {
       timeoutMs?: number;
     } = {}
   ): Promise<Response> {
-    const token = await this.getAccessToken();
+    let token: string;
+    try {
+      token = await this.getAccessToken();
+    } catch (err) {
+      throw refused(err);
+    }
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       ...(options.headers || {})
@@ -258,18 +288,20 @@ export class FirebaseRtdbClient implements RtdbClient {
 
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      throw new HttpError(
+      const err = new HttpError(
         502,
         "RTDB_ERROR",
         `Firebase Realtime Database ${method} failed (${response.status}).`,
         detail.slice(0, 200)
       );
+      // A 4xx is the database's refusal (408, a request that timed out on the way, is not one).
+      throw response.status >= 400 && response.status < 500 && response.status !== 408 ? refused(err) : err;
     }
     return response;
   }
 
-  async get<T>(path: string): Promise<T | null> {
-    const res = await this.request("GET", path);
+  async get<T>(path: string, options: RtdbRequestOptions = {}): Promise<T | null> {
+    const res = await this.request("GET", path, { timeoutMs: options.timeoutMs });
     const data = (await res.json()) as T | null;
     return data ?? null;
   }
@@ -278,12 +310,12 @@ export class FirebaseRtdbClient implements RtdbClient {
    * A room data path this process holds is revalidated with If-None-Match: an unchanged room answers
    * 304 with no body and is served from memory; a changed one answers its new value, which is kept.
    */
-  async getWithEtag<T>(path: string): Promise<RtdbEtagResult<T>> {
+  async getWithEtag<T>(path: string, options: RtdbRequestOptions = {}): Promise<RtdbEtagResult<T>> {
     const key = this.cacheKey(path);
     const hit = key ? this.cache?.get(key) : undefined;
     const headers: Record<string, string> = { "X-Firebase-ETag": "true" };
     if (hit) headers["If-None-Match"] = hit.etag;
-    const res = await this.request("GET", path, { headers, allowStatus: hit ? [304] : [] });
+    const res = await this.request("GET", path, { headers, allowStatus: hit ? [304] : [], timeoutMs: options.timeoutMs });
     if (hit && res.status === 304) {
       await res.body?.cancel?.();
       return { value: (JSON.parse(hit.text) as T | null) ?? null, etag: hit.etag };
@@ -328,10 +360,10 @@ export class FirebaseRtdbClient implements RtdbClient {
    * kept as the new known value; its 412 carries the current value, so a retry needs no read. An
    * unconditional PUT is sent with print=silent (no body comes back).
    */
-  async put<T>(path: string, value: T, ifMatchEtag?: string | null): Promise<RtdbPutResult> {
+  async put<T>(path: string, value: T, ifMatchEtag?: string | null, options: RtdbRequestOptions = {}): Promise<RtdbPutResult> {
     const key = this.cacheKey(path);
     if (!ifMatchEtag) {
-      const res = await this.request("PUT", path, { body: value, query: "print=silent" });
+      const res = await this.request("PUT", path, { body: value, query: "print=silent", timeoutMs: options.timeoutMs });
       await res.body?.cancel?.();
       if (key) this.cache?.delete(key);
       return { ok: true, status: res.status, etag: null };
@@ -339,7 +371,8 @@ export class FirebaseRtdbClient implements RtdbClient {
     const res = await this.request("PUT", path, {
       body: value,
       headers: { "If-Match": ifMatchEtag, "X-Firebase-ETag": "true" },
-      allowStatus: [412]
+      allowStatus: [412],
+      timeoutMs: options.timeoutMs
     });
     const etag = res.headers.get("ETag") || res.headers.get("etag");
     const text = await res.text().catch(() => "");
@@ -363,7 +396,7 @@ export class FirebaseRtdbClient implements RtdbClient {
     return { ok: true, status: res.status, etag };
   }
 
-  async patch(path: string, updates: Record<string, unknown>, options: { timeoutMs?: number } = {}): Promise<void> {
+  async patch(path: string, updates: Record<string, unknown>, options: RtdbRequestOptions = {}): Promise<void> {
     const res = await this.request("PATCH", path, { body: updates, query: "print=silent", timeoutMs: options.timeoutMs });
     await res.body?.cancel?.();
     if (this.cache) {
@@ -380,9 +413,16 @@ export class FirebaseRtdbClient implements RtdbClient {
     const before = scoped.get(queueKey);
     let release!: () => void;
     const mine = new Promise<void>((resolve) => (release = resolve));
-    const tail = (before ?? Promise.resolve()).then(() => mine);
+    // The wait is bounded: a request canceled while it ran (its client went away) never releases. A
+    // write that goes on early is still safe (the room's lock and commit marker decide), only slower.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const turn = before
+      ? Promise.race([before, new Promise<void>((resolve) => (timer = setTimeout(resolve, QUEUE_WAIT_MS)))])
+      : Promise.resolve();
+    const tail = turn.then(() => mine);
     scoped.set(queueKey, tail);
-    if (before) await before;
+    await turn;
+    if (timer !== undefined) clearTimeout(timer);
     try {
       return await fn(Boolean(before));
     } finally {
