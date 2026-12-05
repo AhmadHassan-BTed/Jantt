@@ -7,10 +7,13 @@ import {
   increment,
   type Unsubscribe
 } from "firebase/database";
-import type { JanttData } from "@jantt/core";
+import type { JanttData, Task } from "@jantt/core";
 import {
   calculatePlanHash,
+  canonicalFieldJson,
   validate,
+  purgeTombstones,
+  readTimestamp,
   reconcilePlans,
   sanitizePlanForJson,
   generateRoomId
@@ -19,6 +22,7 @@ import { getTrustedAvatarUrl, isValidRoomId } from "../room-storage";
 import { auth, rtdb, isPermissionDeniedError } from "./firebaseConfig";
 import {
   StaleCopyError,
+  compareGuardStamps,
   findOlderTaskValues,
   findRevivedTasks,
   findStaleDeletions,
@@ -685,6 +689,119 @@ interface Refusal {
   revived: string[];
 }
 
+type DeletionRecord = { deletedAt: string; entityType?: string };
+type RecordKind = "task" | "note";
+
+/** Ids of the tasks, or the notes, of `plan`: live and soft-deleted alike. */
+function recordIds(plan: JanttData, kind: RecordKind): Set<string> {
+  const list: unknown = kind === "note" ? plan.notes : plan.tasks;
+  const ids = new Set<string>();
+  for (const item of Array.isArray(list) ? list : []) {
+    const id = (item as { id?: unknown } | null)?.id;
+    if (typeof id === "string") ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * `copy` with the room's deletion records of the tasks and notes it does not have at all (neither
+ * live nor soft-deleted): each tombstone of `remote` (`meta.tombstones`), and each soft-deleted
+ * (`_deleted`) task or note of `remote` as a tombstone dated when it was deleted. Of two tombstones
+ * of the same record the later deletion is kept, in the stale-copy guard's order
+ * (`compareGuardStamps`, so a deletion stamped by a fast clock stays the later).
+ *
+ * Deletion records are not content (`calculatePlanHash` leaves them out), so a copy from before a
+ * task existed looks just like the room and holds no deletion of it. Written as it is, it would
+ * erase the room's tombstone, and a later older copy that still has the task would then bring it
+ * back without the guard seeing it. Deletions the merges no longer keep (older than the retention
+ * of `purgeTombstones`, or without a date) are not carried.
+ */
+function withRoomDeletions(copy: JanttData, remote: JanttData): JanttData {
+  const held: Record<RecordKind, Set<string>> = { task: recordIds(copy, "task"), note: recordIds(copy, "note") };
+  const carried: Record<string, DeletionRecord> = {};
+  const offer = (id: string, record: DeletionRecord) => {
+    const other = carried[id];
+    if (!other || compareGuardStamps(record.deletedAt, other.deletedAt) > 0) carried[id] = record;
+  };
+
+  const roomTombstones = remote.meta?.tombstones as Record<string, unknown> | undefined;
+  if (roomTombstones && typeof roomTombstones === "object") {
+    for (const [id, record] of Object.entries(roomTombstones)) {
+      if (!record || typeof record !== "object") continue;
+      const { deletedAt, entityType } = record as { deletedAt?: unknown; entityType?: unknown };
+      if (!readTimestamp(deletedAt) || held[entityType === "note" ? "note" : "task"].has(id)) continue;
+      offer(id, record as DeletionRecord);
+    }
+  }
+  for (const kind of ["task", "note"] as const) {
+    const list: unknown = kind === "note" ? remote.notes : remote.tasks;
+    for (const item of Array.isArray(list) ? (list as Array<Record<string, unknown> | null>) : []) {
+      if (!item?._deleted || typeof item.id !== "string" || held[kind].has(item.id)) continue;
+      const deletedAt = readTimestamp(item.deletedAt) ?? readTimestamp(item.updatedAt);
+      if (deletedAt) offer(item.id, { deletedAt, entityType: kind });
+    }
+  }
+  if (Object.keys(carried).length === 0) return copy;
+
+  // The merges drop deletions past their retention; carrying them back would keep them forever.
+  const kept = purgeTombstones({ meta: { tombstones: carried }, tasks: [] } as JanttData).meta?.tombstones ?? {};
+  const own = (copy.meta?.tombstones ?? {}) as Record<string, DeletionRecord | undefined>;
+  let tombstones: Record<string, DeletionRecord> | null = null;
+  for (const [id, record] of Object.entries(kept)) {
+    const mine = Object.prototype.hasOwnProperty.call(own, id) ? own[id] : undefined;
+    if (mine && compareGuardStamps(mine.deletedAt, record.deletedAt) >= 0) continue;
+    tombstones ??= { ...own } as Record<string, DeletionRecord>;
+    tombstones[id] = record;
+  }
+  return tombstones ? { ...copy, meta: { ...(copy.meta || {}), tombstones } } : copy;
+}
+
+/** Identity and sync bookkeeping of a task, never compared as content (as in the stale-copy guard). */
+const TASK_BOOKKEEPING_KEYS: ReadonlySet<string> = new Set(["id", "fieldTimestamps", "updatedAt", "updatedBy", "deletedAt"]);
+
+function sameTaskValue(field: string, a: unknown, b: unknown): boolean {
+  if (field === "_deleted") return Boolean(a) === Boolean(b);
+  return canonicalFieldJson(field, a) === canonicalFieldJson(field, b);
+}
+
+/**
+ * The room's tasks (`remote`), each with the values the merge result (`merged`) holds from the
+ * copy (`incoming`) in place of the room's, stamped as the copy stamped them: what the merge would
+ * write over the room on the copy's behalf, for `findOlderTaskValues` to judge against the room.
+ * A value the merge made itself (tags or assignees both sides added, links to a deleted task
+ * removed) is neither the copy's nor the room's: it stays the room's here, so it is never taken
+ * for an older value.
+ */
+function copyValuesOverRoom(merged: JanttData, incoming: JanttData, remote: JanttData): JanttData {
+  const byId = (plan: JanttData) => {
+    const map = new Map<string, Task>();
+    for (const task of Array.isArray(plan.tasks) ? plan.tasks : []) {
+      if (task && typeof task.id === "string") map.set(task.id, task);
+    }
+    return map;
+  };
+  const result = byId(merged);
+  const copy = byId(incoming);
+  const tasks = (Array.isArray(remote.tasks) ? remote.tasks : []).map((room) => {
+    const written = room && result.get(room.id);
+    const mine = room && copy.get(room.id);
+    if (!written || !mine) return room;
+    let view: Task | null = null;
+    for (const key of new Set([...Object.keys(written), ...Object.keys(room)])) {
+      if (TASK_BOOKKEEPING_KEYS.has(key)) continue;
+      if (sameTaskValue(key, written[key], room[key]) || !sameTaskValue(key, written[key], mine[key])) continue;
+      view ??= { ...room, fieldTimestamps: { ...(room.fieldTimestamps || {}) } };
+      if (written[key] === undefined) delete view[key];
+      else view[key] = written[key];
+      const stamp = mine.fieldTimestamps?.[key];
+      if (stamp) view.fieldTimestamps![key] = stamp;
+      else delete view.fieldTimestamps![key];
+    }
+    return view ?? room;
+  });
+  return { ...remote, tasks };
+}
+
 export interface SaveRoomDataOptions {
   /**
    * Room revision the saved copy was made from (the revision of `baseData`, or of the cached copy
@@ -708,6 +825,12 @@ export interface SaveRoomDataOptions {
  * Writing it would undo other people's work (in the app or through the API), so nothing is written
  * and a `StaleCopyError` (with the room's current plan) is thrown for the caller to ask the person.
  * See `findUntombstonedDrops`, `findStaleDeletions`, `findOlderTaskValues` and `findRevivedTasks`.
+ * When the room moved on since the base, the result of the 3-way merge is checked against the room
+ * the same way, and refused the same way (the merge can pick an older value or an older edit over
+ * the room's newer one, see `copyValuesOverRoom`).
+ *
+ * What is written keeps the room's deletion records of tasks and notes it does not have at all
+ * (see `withRoomDeletions`): a copy from before a task existed would otherwise erase them.
  *
  * Equality uses the full plan, not the lossy display hash, so edits to any field are kept.
  */
@@ -777,10 +900,26 @@ export async function saveRoomDataAtomic(
       return undefined; // aborts the transaction: nothing is written
     }
 
-    nextData =
-      !base || isSamePlanData(remote, base)
-        ? incoming
-        : sanitizePlanForJson(reconcilePlans(base, incoming, remote, { clientId }).mergedData);
+    const merging = Boolean(base) && !isSamePlanData(remote, base);
+    const written = merging ? sanitizePlanForJson(reconcilePlans(base, incoming, remote, { clientId }).mergedData) : incoming;
+    nextData = withRoomDeletions(written, remote);
+    if (merging) {
+      // The checks above judge the copy against its base. The merge then decides what the copy
+      // and the room both changed, in its own order: it counts a stamp more than an hour ahead as
+      // the oldest (a teammate whose clock runs fast), and keeps a task edited on one side over a
+      // deletion on the other, however old the edit. So its result is checked against the room
+      // too: an older value, a task brought back, or a deletion from before the room's version of
+      // a task is refused like the copy itself. Every edit made in the app is stamped after what
+      // it replaces (see `stampLocalChanges`), so it passes.
+      const mergeDropped = [...findUntombstonedDrops(nextData, remote), ...findStaleDeletions(nextData, remote)];
+      const mergeOlder = findOlderTaskValues(copyValuesOverRoom(nextData, incoming, remote), remote);
+      const mergeRevived = findRevivedTasks(nextData, remote);
+      if (mergeDropped.length > 0 || mergeOlder.length > 0 || mergeRevived.length > 0) {
+        refused = { remote, dropped: mergeDropped, older: mergeOlder, revived: mergeRevived };
+        nextData = remote;
+        return undefined; // aborts the transaction: nothing is written
+      }
+    }
     return encodePlanForRtdb(nextData);
   };
 

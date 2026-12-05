@@ -29,6 +29,7 @@ import {
   isStaleCopyError
 } from "./roomService";
 import { stampLocalChanges } from "../hooks/useEditorState";
+import { prepareVersionRestore } from "../utils";
 
 const ROOM = "room_test01";
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -559,6 +560,245 @@ describe("saveRoomDataAtomic: tasks the room brought back", () => {
     const saved = (await getRoom(ROOM))!.data;
     expect(saved.tasks.map((t) => t.id)).toEqual(["t1", "t2"]);
     expect(saved.meta?.tombstones?.t3).toBeDefined();
+  });
+});
+
+/*
+ * The two blocks below date stamps from the real clock: the merges count a stamp more than an hour
+ * ahead of it as the oldest, and drop tombstones older than 30 days.
+ */
+const minutesFromNow = (min: number) => new Date(Date.now() + min * 60 * 1000).toISOString();
+const stampAt = (min: number, who: string) => `${minutesFromNow(min)}#${who}`;
+const HOURS = 60;
+const DAYS = 24 * HOURS;
+
+describe("saveRoomDataAtomic: the merge result against the room", () => {
+  const task = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, label: `Task ${id}`, category: "dev", start: "2026-01-05", end: "2026-01-09", ...extra });
+  const planOf = (...tasks: Array<Record<string, unknown>>): JanttData =>
+    ({ meta: { title: "Roadmap" }, tasks }) as unknown as JanttData;
+  const editTask = (data: JanttData, id: string, patch: Record<string, unknown>) =>
+    ({ ...data, tasks: data.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)) }) as JanttData;
+  /** An edit made in the app `min` minutes from now (negative: in the past), stamped by stampLocalChanges. */
+  const editAt = (min: number, prev: JanttData, next: JanttData, peerId = "peer-bob") =>
+    stampLocalChanges(prev, next, { peerId, nowIso: minutesFromNow(min), syncStatusProgress: false });
+  /** A teammate's change of task fields, stamped `min` minutes from now by their own clock. */
+  const teammate = (data: JanttData, id: string, patch: Record<string, unknown>, min: number) =>
+    editTask(data, id, {
+      ...patch,
+      fieldTimestamps: { ...(data.tasks.find((t) => t.id === id)?.fieldTimestamps || {}), ...Object.fromEntries(Object.keys(patch).map((k) => [k, stampAt(min, "peer-carol")])) },
+      updatedAt: minutesFromNow(min),
+      updatedBy: "peer-carol"
+    });
+  /** The room state the copy was edited from: t1's label set two days ago. */
+  const base = planOf(task("t1", { label: "Base", fieldTimestamps: { label: stampAt(-2 * DAYS, "peer-alice") } }), task("t2"), task("t3"));
+  /** A copy with an edit of t1's label made yesterday and never saved. */
+  const dayOldEdit = () => editAt(-DAYS, base, editTask(base, "t1", { label: "Mine, yesterday" }));
+
+  async function refusal(promise: Promise<unknown>): Promise<StaleCopyError> {
+    try {
+      await promise;
+    } catch (err) {
+      expect(isStaleCopyError(err)).toBe(true);
+      return err as StaleCopyError;
+    }
+    throw new Error("expected the save to be refused");
+  }
+
+  function expectNothingWritten(before: string) {
+    expect(JSON.stringify(fake.getAt(`rooms/${ROOM}/data`))).toBe(before);
+    expect(fake.state.updates).toHaveLength(0);
+    expect(fake.getAt(`rooms/${ROOM}/meta/revision`)).toBe(3);
+  }
+
+  it("refuses a day-old edit the merge would put over a value a teammate stamped 2 h ahead", async () => {
+    seedRoom(teammate(base, "t1", { label: "Fast edit" }, 2 * HOURS));
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data`));
+    const err = await refusal(saveRoomDataAtomic(ROOM, dayOldEdit(), bob, base));
+    expect(err.reason).toBe("older-values");
+    expect(err.olderTaskIds).toEqual(["t1"]);
+    expect(err.cloud?.tasks[0].label).toBe("Fast edit");
+    expectNothingWritten(before);
+  });
+
+  it("refuses it over an edit made in the app on top of that value (stamped just after it)", async () => {
+    const fast = teammate(base, "t1", { label: "Fast edit" }, 2 * HOURS);
+    const onTop = editAt(0, fast, editTask(fast, "t1", { label: "Mine, today" }), "peer-dave");
+    seedRoom(onTop);
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data`));
+    const err = await refusal(saveRoomDataAtomic(ROOM, dayOldEdit(), bob, base));
+    expect(err.olderTaskIds).toEqual(["t1"]);
+    expectNothingWritten(before);
+  });
+
+  it("refuses a day-old edit of a task the room deleted today (the merge keeps an edit over a deletion)", async () => {
+    const deletedToday = { ...planOf(task("t2"), task("t3")), meta: { title: "Roadmap", tombstones: { t1: { deletedAt: stampAt(-10, "peer-carol"), entityType: "task" } } } } as JanttData;
+    seedRoom(deletedToday);
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data`));
+    const err = await refusal(saveRoomDataAtomic(ROOM, dayOldEdit(), bob, base));
+    expect(err.reason).toBe("revives-tasks");
+    expect(err.revivedTaskIds).toEqual(["t1"]);
+    expectNothingWritten(before);
+  });
+
+  it("saves an edit made after the room deleted the task: the merge keeps it", async () => {
+    seedRoom({ ...planOf(task("t2"), task("t3")), meta: { title: "Roadmap", tombstones: { t1: { deletedAt: stampAt(-10, "peer-carol"), entityType: "task" } } } } as JanttData);
+    const editedLater = editAt(-1, base, editTask(base, "t1", { label: "Mine, just now" }));
+    const result = await saveRoomDataAtomic(ROOM, editedLater, bob, base);
+    expect(result.data.tasks.map((t) => [t.id, t.label])).toEqual([["t1", "Mine, just now"], ["t2", "Task t2"], ["t3", "Task t3"]]);
+  });
+
+  it("saves when the merge takes the room's newer value (a teammate inside the hour the merges allow)", async () => {
+    seedRoom(teammate(base, "t1", { label: "Teammate edit" }, 30));
+    const result = await saveRoomDataAtomic(ROOM, editAt(-DAYS, base, editTask(base, "t1", { label: "Mine, yesterday", end: "2026-01-20" })), bob, base);
+    expect(result.data.tasks[0]).toMatchObject({ label: "Teammate edit", end: "2026-01-20" });
+  });
+
+  it("saves a day-old edit merged with a fast teammate's change of another field and another task", async () => {
+    const room = teammate(teammate(base, "t1", { start: "2026-01-06" }, 2 * HOURS), "t2", { label: "Fast t2" }, 2 * HOURS);
+    seedRoom(room);
+    const result = await saveRoomDataAtomic(ROOM, dayOldEdit(), bob, base);
+    expect(result.data.tasks.map((t) => [t.id, t.label, t.start])).toEqual([
+      ["t1", "Mine, yesterday", "2026-01-06"],
+      ["t2", "Fast t2", "2026-01-05"],
+      ["t3", "Task t3", "2026-01-05"]
+    ]);
+    expect(fake.getAt(`rooms/${ROOM}/meta/revision`)).toBe(4);
+  });
+
+  it("saves tags both sides added (the merge joins them: neither side's value)", async () => {
+    const tagged = editTask(base, "t1", { tags: ["a"], fieldTimestamps: { label: stampAt(-2 * DAYS, "peer-alice"), tags: stampAt(-2 * DAYS, "peer-alice") } });
+    seedRoom(teammate(tagged, "t1", { tags: ["a", "c"] }, -5));
+    const mine = editAt(-DAYS, tagged, editTask(tagged, "t1", { tags: ["a", "b"] }));
+    const result = await saveRoomDataAtomic(ROOM, mine, bob, tagged);
+    expect(result.data.tasks[0].tags).toEqual(["a", "b", "c"]);
+  });
+
+  it("saves when the merge removes links to a deleted task (neither side's value)", async () => {
+    // t2 still links to t3, deleted in the JSON editor (a tombstone, the link left as it was).
+    const linked = {
+      meta: { title: "Roadmap", tombstones: { t3: { deletedAt: stampAt(-HOURS, "peer-alice"), entityType: "task" } } },
+      tasks: [task("t1"), task("t2", { dependsOn: ["t3"] })]
+    } as unknown as JanttData;
+    seedRoom(teammate(linked, "t1", { start: "2026-01-06" }, -5));
+    const mine = editAt(-10, linked, editTask(linked, "t2", { label: "Mine" }));
+    const result = await saveRoomDataAtomic(ROOM, mine, bob, linked);
+    expect(result.data.tasks.map((t) => [t.id, t.label, t.start])).toEqual([["t1", "Task t1", "2026-01-06"], ["t2", "Mine", "2026-01-05"]]);
+  });
+
+  it("saves a deletion and an undo of a deletion merged with a teammate's edit", async () => {
+    const withT3Deleted = { ...planOf(task("t1"), task("t2")), meta: { title: "Roadmap", tombstones: { t3: { deletedAt: stampAt(-2 * DAYS, "peer-alice"), entityType: "task" } } } } as JanttData;
+    seedRoom(teammate(withT3Deleted, "t1", { label: "Teammate edit" }, -5));
+    // t2 deleted in the chart, t3 brought back (undo): both stamped after what they replace.
+    const mine = editAt(-DAYS, withT3Deleted, { ...withT3Deleted, tasks: [withT3Deleted.tasks[0], task("t3")], meta: { title: "Roadmap", tombstones: { t2: { deletedAt: stampAt(-DAYS, "peer-bob"), entityType: "task" } } } } as JanttData);
+    const result = await saveRoomDataAtomic(ROOM, mine, bob, withT3Deleted);
+    expect(result.data.tasks.map((t) => [t.id, t.label])).toEqual([["t1", "Teammate edit"], ["t3", "Task t3"]]);
+    expect(Object.keys(result.data.meta?.tombstones || {})).toEqual(["t2"]);
+  });
+
+  it("saves a Version History restore merged with a teammate's edit of another task", async () => {
+    const older = planOf(task("t1", { label: "Older label", fieldTimestamps: { label: stampAt(-5 * DAYS, "peer-alice") } }), task("t2"), task("t3"));
+    seedRoom(teammate(base, "t2", { label: "Teammate edit" }, -5));
+    const restore = editAt(-HOURS, base, prepareVersionRestore(base, older, stampAt(-HOURS, "peer-bob")));
+    const result = await saveRoomDataAtomic(ROOM, restore, bob, base);
+    expect(result.data.tasks.map((t) => [t.id, t.label])).toEqual([["t1", "Older label"], ["t2", "Teammate edit"], ["t3", "Task t3"]]);
+  });
+});
+
+describe("saveRoomDataAtomic: the room's deletion records", () => {
+  const task = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, label: `Task ${id}`, category: "dev", start: "2026-01-05", end: "2026-01-09", ...extra });
+  const DELETED_AT = stampAt(-HOURS, "peer-carol");
+  /** t1 and t2 live, t3 deleted an hour ago (a tombstone only). */
+  const room = { meta: { title: "Roadmap", tombstones: { t3: { deletedAt: DELETED_AT, entityType: "task" } } }, tasks: [task("t1"), task("t2")] } as unknown as JanttData;
+  /** A copy from before t3 existed, with an edit of t1: no t3, no tombstone of it. */
+  const olderCopyEdit = (tombstones?: Record<string, unknown>) => {
+    const older = { meta: { title: "Roadmap", ...(tombstones ? { tombstones } : {}) }, tasks: [task("t1"), task("t2")] } as unknown as JanttData;
+    return stampLocalChanges(older, { ...older, tasks: [task("t1", { label: "Edited" }), task("t2")] } as JanttData, {
+      peerId: "peer-bob",
+      nowIso: minutesFromNow(-1),
+      syncStatusProgress: false
+    });
+  };
+  const roomTombstones = () => fake.getAt(`rooms/${ROOM}/data/meta/tombstones`) as Record<string, { deletedAt: string }> | null;
+
+  it("keeps the room's tombstone of a task the copy does not have, with or without a base", async () => {
+    for (const base of [room, undefined]) {
+      fake.reset();
+      seedRoom(room);
+      await saveRoomDataAtomic(ROOM, olderCopyEdit(), bob, base);
+      expect(fake.getAt(`rooms/${ROOM}/data/tasks/0/label`)).toBe("Edited");
+      expect(roomTombstones()).toEqual({ t3: { deletedAt: DELETED_AT, entityType: "task" } });
+    }
+  });
+
+  it("keeps the later of two tombstones of the same task", async () => {
+    seedRoom(room);
+    const earlier = stampAt(-2 * HOURS, "peer-bob");
+    await saveRoomDataAtomic(ROOM, olderCopyEdit({ t3: { deletedAt: earlier, entityType: "task" } }), bob, room);
+    expect(roomTombstones()?.t3.deletedAt).toBe(DELETED_AT);
+
+    fake.reset();
+    seedRoom(room);
+    const later = stampAt(-5, "peer-bob");
+    await saveRoomDataAtomic(ROOM, olderCopyEdit({ t3: { deletedAt: later, entityType: "task" } }), bob, room);
+    expect(roomTombstones()?.t3.deletedAt).toBe(later);
+  });
+
+  it("then refuses an older copy that still has the task (the deletion is still known)", async () => {
+    seedRoom(room);
+    const first = await saveRoomDataAtomic(ROOM, olderCopyEdit(), bob, room);
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data`));
+    const withT3 = { ...first.data, tasks: [...first.data.tasks, task("t3", { fieldTimestamps: { label: stampAt(-DAYS, "peer-dave") } })] } as JanttData;
+    let err: unknown = null;
+    try {
+      await saveRoomDataAtomic(ROOM, withT3, bob, first.data);
+    } catch (e) {
+      err = e;
+    }
+    expect(isStaleCopyError(err)).toBe(true);
+    expect((err as StaleCopyError).revivedTaskIds).toEqual(["t3"]);
+    expect(JSON.stringify(fake.getAt(`rooms/${ROOM}/data`))).toBe(before);
+  });
+
+  it("records a task the room soft-deleted as a tombstone, and leaves out deletions past the retention", async () => {
+    const softDeletedAt = minutesFromNow(-30);
+    seedRoom({
+      meta: { title: "Roadmap", tombstones: { t3: { deletedAt: DELETED_AT, entityType: "task" }, old: { deletedAt: stampAt(-40 * DAYS, "peer-carol"), entityType: "task" } } },
+      tasks: [task("t1"), task("t2"), task("t4", { _deleted: true, deletedAt: softDeletedAt })]
+    } as unknown as JanttData);
+    await saveRoomDataAtomic(ROOM, olderCopyEdit(), bob);
+    expect(roomTombstones()).toEqual({
+      t3: { deletedAt: DELETED_AT, entityType: "task" },
+      t4: { deletedAt: softDeletedAt, entityType: "task" }
+    });
+  });
+
+  it("does not carry a tombstone of a task the copy brought back (undo)", async () => {
+    seedRoom(room);
+    const undone = stampLocalChanges(room, { ...room, tasks: [...room.tasks, task("t3")], meta: { title: "Roadmap" } } as JanttData, {
+      peerId: "peer-bob",
+      nowIso: minutesFromNow(-1),
+      syncStatusProgress: false
+    });
+    await saveRoomDataAtomic(ROOM, undone, bob, room);
+    expect((fake.getAt(`rooms/${ROOM}/data/tasks`) as Array<{ id: string }>).map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+    expect(roomTombstones()).toBeNull();
+  });
+
+  it("keeps a deletion a fast-clock teammate stamped over the copy's earlier one in a merge", async () => {
+    const base = { meta: { title: "Roadmap" }, tasks: [task("t1"), task("t2"), task("t3")] } as unknown as JanttData;
+    const fastDeletion = stampAt(2 * HOURS, "peer-carol");
+    seedRoom({ meta: { title: "Roadmap", tombstones: { t3: { deletedAt: fastDeletion, entityType: "task" } } }, tasks: [task("t1", { label: "Teammate edit" }), task("t2")] } as unknown as JanttData);
+    const mine = stampLocalChanges(base, { ...base, tasks: [task("t1"), task("t2", { label: "Mine" })] } as JanttData, {
+      peerId: "peer-bob",
+      nowIso: minutesFromNow(-1),
+      syncStatusProgress: false
+    });
+    expect(mine.meta?.tombstones?.t3).toBeDefined();
+    const result = await saveRoomDataAtomic(ROOM, mine, bob, base);
+    expect(result.data.tasks.map((t) => [t.id, t.label])).toEqual([["t1", "Teammate edit"], ["t2", "Mine"]]);
+    expect(roomTombstones()?.t3.deletedAt).toBe(fastDeletion);
   });
 });
 
