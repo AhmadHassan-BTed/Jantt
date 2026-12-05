@@ -172,6 +172,39 @@ function withoutLegacySecret(roomId: string, meta: RoomMetadata): RoomMetadata {
   return rest;
 }
 
+/** How long a room read keeps listening to the plan, so the live listener that follows reuses it. */
+const ROOM_READ_HOLD_MS = 15000;
+
+/**
+ * Reads a value through a listener that stays attached for `holdMs` after the first answer. A
+ * one-off read drops the value from the client cache at once, so opening the room right after it
+ * (`listenToRoom`) would download the whole plan a second time; within the hold it is reused.
+ */
+function readValueHeld<T>(path: string, holdMs = ROOM_READ_HOLD_MS): Promise<T | null> {
+  return new Promise<T | null>((resolve, reject) => {
+    let settled = false;
+    let stop: Unsubscribe | null = null;
+    let stopEarly = false;
+    stop = onValue(
+      ref(rtdb, path),
+      (snap) => {
+        if (settled) return;
+        settled = true;
+        resolve(snap.exists() ? (snap.val() as T) : null);
+        setTimeout(() => stop?.(), holdMs);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        stopEarly = true;
+        reject(error);
+      }
+    );
+    // A cancelled listener is already detached; nothing to hold.
+    if (stopEarly) stop = null;
+  });
+}
+
 /**
  * Reads a room as separate meta/members/data reads (never the room root, which also holds
  * presence). A node without `meta` is not a room (e.g. a stray presence write) and yields null.
@@ -181,7 +214,7 @@ async function fetchRoom(roomId: string): Promise<FullRoomPayload | null> {
   const [meta, members, data] = await Promise.all([
     readValue<RoomMetadata>(`rooms/${roomId}/meta`),
     readValue<Record<string, RoomMember>>(`rooms/${roomId}/members`),
-    readValue<JanttData>(`rooms/${roomId}/data`)
+    readValueHeld<JanttData>(`rooms/${roomId}/data`)
   ]);
   if (!meta) return null;
   return {
