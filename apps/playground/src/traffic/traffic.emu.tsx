@@ -62,9 +62,9 @@ const LIMITS: Record<string, number | Record<string, number>> = {
   "d api update 450 KB, 1 tab (no server cache)": { tab1: 560 * KB, api: 1100 * KB },
   "d api replace 60 KB, 1 tab (no server cache)": { tab1: 80 * KB, api: 160 * KB },
   "d api update 60 KB, 1 tab (no server cache)": { tab1: 80 * KB, api: 160 * KB },
-  // The stale tab's unstamped edit and its edit racing the fresh tab's both take the whole-plan
-  // merge (2 x 3 plan downloads); the fresh tab's edit is written alone.
-  "e stale + fresh tab, 450 KB": 3600 * KB,
+  // The stale tab loads the plan once and its older copy waits at the stale-copy prompt (no save);
+  // the fresh tab's edit is written alone. (Without the guard: 2 merges, 3.2 MB.)
+  "e stale + fresh tab, 450 KB": 600 * KB,
   "f page load 450 KB (cached copy)": 560 * KB,
   "f page load 450 KB (link)": 560 * KB,
   "g concurrent edits of one task, 450 KB": { tab1: 1500 * KB, tab2: 1500 * KB },
@@ -179,7 +179,7 @@ function cachedProject(room: Room, data: JanttData = room.data, acked: JanttData
 }
 
 interface TabState {
-  sync: { syncStatus: string; activeRoomRole?: string | null };
+  sync: { syncStatus: string; activeRoomRole?: string | null; staleCopyPrompt?: unknown };
   parsed: JanttData | null;
   setParsed: (data: JanttData | null) => void;
 }
@@ -663,14 +663,15 @@ describe.skipIf(!EMU_PORT)("database download per case (emulator)", () => {
     // The stale tab: its copy is the old room plus an unsaved edit of its own.
     const staleData = structuredClone(room.data);
     staleData.tasks[5] = { ...staleData.tasks[5], label: "stale tab's own edit" };
+    let stale: Tab | null = null;
     await measure(
       "e stale + fresh tab, 450 KB",
       room.roomId,
       async () => {
-        const stale = await openTab("stale", [cachedProject(room, staleData, room.data)], `room-${room.roomId}`);
+        stale = await openTab("stale", [cachedProject(room, staleData, room.data)], `room-${room.roomId}`);
         await sleep(4000);
         await fresh.edit((d) => editOneTask(d, "fresh tab's edit"));
-        await stale.edit((d) => {
+        await stale!.edit((d) => {
           d.tasks[7] = { ...d.tasks[7], label: "stale tab's second edit" };
         });
         // A loop would keep saving; the case watches 30 s after the last edit.
@@ -681,9 +682,17 @@ describe.skipIf(!EMU_PORT)("database download per case (emulator)", () => {
     const final = await roomData(room.roomId);
     expect(final.tasks[3].label).toBe("engine moved on");
     expect(final.tasks[0].label).toBe("fresh tab's edit");
+    // The stale tab's copy is an older copy (its unstamped edit of tasks[5]): the stale-copy guard holds
+    // it at the prompt. Nothing of it is written, and both its edits stay on that tab for the person.
+    const held = (stale as Tab | null)!.state();
+    expect(held.sync.staleCopyPrompt).toBeTruthy();
+    expect(held.parsed?.tasks[5]?.label).toBe("stale tab's own edit");
+    expect(held.parsed?.tasks[7]?.label).toBe("stale tab's second edit");
+    expect(final.tasks[5].label).toBe(room.data.tasks[5].label);
+    expect(final.tasks[7].label).toBe(room.data.tasks[7].label);
     const last = rows[rows.length - 1];
-    // Expected: the stale tab's merge (1), the fresh edit (1), the stale second edit (1); more is a loop.
-    if (CHECK) expect(last.saves).toBeLessThanOrEqual(4);
+    // Expected: the fresh edit (1); the stale tab writes nothing until the person chooses; more is a loop.
+    if (CHECK) expect(last.saves).toBe(1);
     await closeAll();
   }, 240_000);
 });
