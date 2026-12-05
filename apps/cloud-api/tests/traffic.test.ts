@@ -66,6 +66,11 @@ class FakeRtdb {
    * a promise for a request held in the network.
    */
   beforeRequest: ((method: string, path: string, body: Json) => void | Promise<void>) | null = null;
+  /**
+   * When set, a request the server gives up (its AbortSignal, from its own timeouts) fails at once with
+   * an AbortError, as a real fetch does. A request held in the network may still land afterwards.
+   */
+  honoursAbort = false;
 
   private segments(path: string): string[] {
     return path.split("/").filter(Boolean).map(decodeURIComponent);
@@ -108,7 +113,19 @@ class FakeRtdb {
     return this.downloads.filter(filter).reduce((sum, d) => sum + d.bytes, 0);
   }
 
-  fetch: FetchLike = async (input, init) => {
+  fetch: FetchLike = (input, init) => {
+    const served = this.serve(input, init);
+    const signal = init?.signal;
+    if (!this.honoursAbort || !signal) return served;
+    return new Promise<Response>((resolve, reject) => {
+      const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+      if (signal.aborted) return abort();
+      signal.addEventListener("abort", abort, { once: true });
+      served.then(resolve, reject);
+    });
+  };
+
+  private serve: FetchLike = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const path = url.pathname.replace(/\.json$/, "").replace(/^\/+/, "");
     const method = init?.method || "GET";
