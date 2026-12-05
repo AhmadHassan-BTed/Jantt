@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, useEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { calculatePlanHash, type JanttData } from "@jantt/core";
+import { calculatePlanHash, resolveSchedule, type JanttData, type Task } from "@jantt/core";
 import type { SavedProject } from "../types";
 import type { UserProfile } from "../firebase/types";
 import { fake } from "../test/fake-rtdb";
@@ -534,6 +534,141 @@ describe("newer cloud data a merge must not replace silently", { timeout: 30000 
     expect(silentlyLostCm(), s).toBe(false);
     expect(categoryKeys(roomData()), s).toEqual(["cm", "dev"]);
     expect(categoryKeys(tab.editor.parsedData), s).toEqual(["cm", "dev"]);
+  });
+});
+
+// ─── Edits made through the cloud API, as it records them (apps/cloud-api plans.ts recordApiChanges):
+// each field it changes is stamped "<when>#@bot", updatedAt/updatedBy set, a removed note gets a
+// deletion record. The cases the guard cannot date from data written without those stamps.
+
+/** `plan` with task `id` changed by `patch` through the API at `at` (an ISO time). */
+function apiChanged(plan: JanttData, id: string, patch: Record<string, unknown>, at: string): JanttData {
+  return {
+    ...plan,
+    tasks: plan.tasks.map((t) => {
+      if (t.id !== id) return t;
+      const fieldTimestamps = { ...(t.fieldTimestamps || {}) } as Record<string, string>;
+      for (const key of Object.keys(patch)) fieldTimestamps[key] = `${at}#@bot`;
+      return { ...t, ...patch, fieldTimestamps, updatedAt: at, updatedBy: "@bot" } as Task;
+    })
+  } as JanttData;
+}
+/** X's copy with `change` made at `at` on top of `base`, never saved, stored with its base (as pagehide leaves it). */
+function storeAsleepCopyOf(base: JanttData, change: (plan: JanttData) => JanttData, at: string, own: Record<string, string> = {}): SavedProject {
+  const copy = stampLocalChanges(base, change(base), { peerId: "peer-x", nowIso: at, syncStatusProgress: false });
+  saveRoomBase(PROJECT_ID, { hash: calculatePlanHash(base), revision: 7, data: base, format: ROOM_BASE_FORMAT, own });
+  return roomProject(copy, base);
+}
+/** X's pending save reaches the room after `newer` landed there, before its listener delivered it. */
+async function savesOverServerSide(base: JanttData, project: SavedProject, newer: JanttData) {
+  seedRoom(base);
+  await openTab(project);
+  fake.setAt(ROOM_DATA, newer);
+  await wait(1500);
+}
+/** X's listener delivers `newer` before X's pending save (client-side merge). */
+async function savesOverClientSide(project: SavedProject, newer: JanttData) {
+  seedRoom(newer);
+  await openTab(project);
+  await wait(1500);
+}
+/** A teammate set t1's label in the app 36 h ago (after X's base), then a bot set it through the API 10 min ago. */
+const teamThenApi = () =>
+  apiChanged(
+    editTask(B, "t1", { label: "Team, 36 h ago", fieldTimestamps: { label: `${iso(-36 * 60)}#peer-t` }, updatedAt: iso(-36 * 60), updatedBy: "peer-t" }),
+    "t1",
+    { label: "API edit" },
+    iso(-10)
+  );
+const xYesterday = () => storeAsleepCopyOf(B, (p) => editTask(p, "t1", { label: "X, yesterday" }), iso(-24 * 60));
+const CASCADE_BASE = (() => {
+  const plan = planOf(
+    task("t1", { fieldTimestamps: { start: TWO_DAYS_AGO, end: TWO_DAYS_AGO } }),
+    task("t2", { dependsOn: "t1", start: "2026-12-08", end: "2026-12-11", fieldTimestamps: { start: TWO_DAYS_AGO, end: TWO_DAYS_AGO } }),
+    task("t3")
+  );
+  return { ...plan, tasks: resolveSchedule(plan.tasks as Task[]) } as JanttData;
+})();
+/** A bot's PATCH of t1's end 10 min ago; the API's schedule cascade moved t2, and stamped what it moved. */
+const apiMovesT1 = (): JanttData => {
+  const at = iso(-10);
+  const moved = apiChanged(CASCADE_BASE, "t1", { end: "2026-12-15" }, at);
+  const resolved = resolveSchedule(moved.tasks as Task[], { defaultGapDays: 2 });
+  const before = new Map(moved.tasks.map((t) => [t.id, t]));
+  let plan = { ...moved, tasks: resolved } as JanttData;
+  for (const t of resolved) {
+    const prior = before.get(t.id)!;
+    const patch = Object.fromEntries((["start", "end"] as const).filter((k) => t[k] !== prior[k]).map((k) => [k, t[k]]));
+    if (t.id !== "t1" && Object.keys(patch).length > 0) plan = apiChanged(plan, t.id, patch, at);
+  }
+  return plan;
+};
+const xMovesT2Yesterday = () => storeAsleepCopyOf(CASCADE_BASE, (p) => editTask(p, "t2", { start: "2026-12-09", end: "2026-12-12" }), iso(-24 * 60));
+/** The bot set t1's label through the API 30 min ago; a teammate set t1's status in the app 2 min ago. */
+const apiThenTeamStatus = () => {
+  const api = apiChanged(B, "t1", { label: "API edit" }, iso(-30));
+  const t1 = api.tasks.find((t) => t.id === "t1")!;
+  return editTask(api, "t1", { status: "in-progress", fieldTimestamps: { ...t1.fieldTimestamps, status: `${iso(-2)}#peer-t` }, updatedAt: iso(-2), updatedBy: "peer-t" });
+};
+const xFiveMinAgo = () => storeAsleepCopyOf(B, (p) => editTask(p, "t1", { label: "X, 5 min ago" }), iso(-5));
+
+describe("edits made through the cloud API, as it records them", { timeout: 30000 }, () => {
+  it("A1 a bot's API edit today of a label a teammate stamped 36 h ago vs X's day-old pending edit (server-side merge): kept, X is told", async () => {
+    await savesOverServerSide(B, xYesterday(), teamThenApi());
+    const s = JSON.stringify(state({ room: roomLabels() }));
+    expect(roomLabels().t1, s).toBe("API edit");
+    expect(told(), s).toBe(true);
+  });
+
+  it("A1b the same, client-side merge", async () => {
+    await savesOverClientSide(xYesterday(), teamThenApi());
+    const s = JSON.stringify(state({ room: roomLabels() }));
+    expect(roomLabels().t1, s).toBe("API edit");
+    expect(told(), s).toBe(true);
+  });
+
+  it("A2 the API's cascade moved t2 today; X's day-old pending move of t2 (server-side merge): the cascade's dates stay, X is told", async () => {
+    const room = apiMovesT1();
+    const cascaded = room.tasks.find((t) => t.id === "t2")!;
+    expect(cascaded.start).not.toBe(CASCADE_BASE.tasks.find((t) => t.id === "t2")!.start);
+    await savesOverServerSide(CASCADE_BASE, xMovesT2Yesterday(), room);
+    const t2 = roomTask("t2");
+    const s = JSON.stringify(state({ t2: [t2?.start, t2?.end], cascaded: [cascaded.start, cascaded.end] }));
+    expect([t2?.start, t2?.end], s).toEqual([cascaded.start, cascaded.end]);
+    expect(told(), s).toBe(true);
+  });
+
+  it("A2b the same, client-side merge", async () => {
+    const room = apiMovesT1();
+    const cascaded = room.tasks.find((t) => t.id === "t2")!;
+    await savesOverClientSide(xMovesT2Yesterday(), room);
+    const t2 = roomTask("t2");
+    const s = JSON.stringify(state({ t2: [t2?.start, t2?.end], cascaded: [cascaded.start, cascaded.end] }));
+    expect([t2?.start, t2?.end], s).toEqual([cascaded.start, cascaded.end]);
+    expect(told(), s).toBe(true);
+  });
+
+  it("A3 a bot removed note n1 through the API today; X's day-old pending edit of n1 does not bring it back (client-side merge)", async () => {
+    const { base, project } = pendingNoteEdit({ content: "X, yesterday" }, iso(-24 * 60));
+    const removed = { ...base, notes: [], meta: { ...base.meta, tombstones: { n1: { deletedAt: iso(-10), entityType: "note" } } } } as unknown as JanttData;
+    await savesOverClientSide(project, removed);
+    const s = JSON.stringify(state({ notes: noteIds(roomData()) }));
+    expect(noteIds(roomData()), s).not.toContain("n1");
+    expect(tab.sync.staleCopyPrompt?.reason, s).toBe("older-copy");
+  });
+
+  it("B1 X's label 5 min ago over the API's label 30 min ago, with a teammate's later status edit of t1 (server-side merge): saves, no prompt", async () => {
+    await savesOverServerSide(B, xFiveMinAgo(), apiThenTeamStatus());
+    const s = JSON.stringify(state({ t1: [roomTask("t1")?.label, roomTask("t1")?.status] }));
+    expect(tab.sync.staleCopyPrompt, s).toBeNull();
+    expect([roomTask("t1")?.label, roomTask("t1")?.status], s).toEqual(["X, 5 min ago", "in-progress"]);
+  });
+
+  it("B1b the same, client-side merge", async () => {
+    await savesOverClientSide(xFiveMinAgo(), apiThenTeamStatus());
+    const s = JSON.stringify(state({ t1: [roomTask("t1")?.label, roomTask("t1")?.status] }));
+    expect(tab.sync.staleCopyPrompt, s).toBeNull();
+    expect([roomTask("t1")?.label, roomTask("t1")?.status], s).toEqual(["X, 5 min ago", "in-progress"]);
   });
 });
 
