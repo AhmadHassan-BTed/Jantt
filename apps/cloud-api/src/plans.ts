@@ -587,6 +587,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+/** A record's content as stable JSON: every key but the sync bookkeeping, whatever the key order. */
+function recordContentJson(record: object): string {
+  const content: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) if (!RECORD_SYNC_KEYS.has(key)) content[key] = value;
+  return stableJson(content);
+}
+
 /** The keys of two records whose values differ (sync bookkeeping and `id` aside). */
 function changedKeys(before: Record<string, unknown> | undefined, after: Record<string, unknown>): string[] {
   const keys = new Set(Object.keys(after));
@@ -610,7 +617,18 @@ function changedKeys(before: Record<string, unknown> | undefined, after: Record<
  */
 function stampApiTask(before: Task | undefined, after: Task, now: string, mention: string): Task {
   const changed = changedKeys(before as Record<string, unknown> | undefined, after as Record<string, unknown>);
-  if (before && changed.length === 0) return before;
+  if (before && changed.length === 0) {
+    // No field changed as the app reads it, so no stamp moves. A default written out or left out
+    // (status "not-started", progress 0) reads the same to the app but not to a writer that checks
+    // rows by fingerprint (the engine): such a row is written as sent, under the room's stamps.
+    if (recordContentJson(before) === recordContentJson(after)) return before;
+    const kept: Record<string, unknown> = { ...after };
+    for (const key of ["fieldTimestamps", "updatedAt", "updatedBy"] as const) {
+      if (before[key] === undefined) delete kept[key];
+      else kept[key] = before[key];
+    }
+    return kept as unknown as Task;
+  }
   const stamps: Record<string, string> = {};
   if (before && isRecord(before.fieldTimestamps)) {
     for (const [key, stamp] of Object.entries(before.fieldTimestamps)) {
@@ -664,7 +682,7 @@ export function recordApiChanges(remote: JanttData, next: JanttData, now: string
     else roomNotes.set(n.id, n);
   }
   const nextNoteIds = new Set<string>();
-  const notes = Array.isArray(next.notes)
+  const datedNotes = Array.isArray(next.notes)
     ? next.notes.map((n) => {
         if (!isRecord(n) || typeof n.id !== "string") return n;
         nextNoteIds.add(n.id);
@@ -676,6 +694,10 @@ export function recordApiChanges(remote: JanttData, next: JanttData, now: string
         return { ...n, updatedAt: instantAfter(now, before?.updatedAt) };
       })
     : next.notes;
+  // The list as sent when no note in it was changed or dated: untouched stored notes are then
+  // re-sent as read, not sanitized and encoded again.
+  const notes =
+    Array.isArray(next.notes) && Array.isArray(datedNotes) && datedNotes.every((n, i) => n === next.notes![i]) ? next.notes : datedNotes;
 
   const nextTombstones = isRecord(next.meta?.tombstones) ? next.meta!.tombstones! : {};
   const tombstones: Record<string, { deletedAt: string; entityType?: string }> = { ...roomTombstones, ...nextTombstones };
