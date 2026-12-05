@@ -60,6 +60,7 @@ const LIMITS: Record<string, number | Record<string, number>> = {
   "f page load 450 KB (cached copy)": 560 * KB,
   "f page load 450 KB (link)": 560 * KB,
   "g concurrent edits of one task, 450 KB": { tab1: 1500 * KB, tab2: 1500 * KB },
+  "i proposed api task write 450 KB, 1 tab": { tab1: 12 * KB, api: 12 * KB },
   // A hidden tab downloads the plan once when shown, not once per write.
   "h hidden tab, 5 API updates, 450 KB": { tab1: 700 * KB }
 };
@@ -474,6 +475,37 @@ describe.skipIf(!EMU_PORT)("database download per case (emulator)", () => {
       }
     }
   }, 300_000);
+
+  it("(i) the proposed API task write (a plan for the cloud API, raw REST): only the task node and meta", async () => {
+    // Not the cloud API's code: what one task update downloads if the API writes the task node with
+    // that node's ETag (If-Match) and stamps meta with a silent PATCH, instead of the whole plan.
+    const room = await seedRoom(big);
+    const port = await proxy.listen("api");
+    const base = `http://127.0.0.1:${port}`;
+    const tab = await openTab("tab1", [cachedProject(room)], `room-${room.roomId}`);
+    await waitFor(() => tab.state().sync.syncStatus === "in-sync");
+    const task = `rooms/${room.roomId}/data/tasks/2`;
+    await measure("i proposed api task write 450 KB, 1 tab", room.roomId, async () => {
+      const read = await fetch(`${base}/${task}.json`, { headers: { Authorization: "Bearer owner", "X-Firebase-ETag": "true" } });
+      const etag = read.headers.get("ETag") ?? "";
+      const current = (await read.json()) as Record<string, unknown>;
+      const put = await fetch(`${base}/${task}.json`, {
+        method: "PUT",
+        headers: { Authorization: "Bearer owner", "If-Match": etag },
+        body: JSON.stringify({ ...current, label: "updated by the engine" })
+      });
+      expect(put.status).toBe(200);
+      await put.text();
+      const meta = await fetch(`${base}/rooms/${room.roomId}/meta.json?print=silent`, {
+        method: "PATCH",
+        headers: { Authorization: "Bearer owner" },
+        body: JSON.stringify({ revision: { ".sv": { increment: 1 } }, updatedAt: new Date().toISOString() })
+      });
+      expect(meta.status).toBe(204);
+      await waitFor(() => tab.state().parsed?.tasks[2]?.label === "updated by the engine");
+    });
+    await closeAll();
+  }, 120_000);
 
   it("(g) concurrent edits of one task, by two tabs and by the API, all kept", async () => {
     const room = await seedRoom(big);
