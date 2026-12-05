@@ -964,7 +964,9 @@ function stringList(value: unknown, field: string): string[] | undefined {
  * ignored); `meta` and `categories`, when given, replace the plan's. Nothing is removed that is not
  * named. All of it or none is saved, in one CAS write, refused with 409 REVISION_MISMATCH when
  * `expectedRevision` is not the room's revision. The answer carries the new revision and the manifest
- * of what was saved (each row's fingerprint), not the plan.
+ * of what was saved (each row's fingerprint), not the plan. It goes through the one write path of every
+ * API write (mutatePlanWithCas), so it is sanitized, validated and stamped as they are; fingerprints
+ * leave out every stamp and sync key (canonical TASK_KEYS only).
  */
 export async function batchUpdateAccountPlan(
   uid: string,
@@ -1014,7 +1016,7 @@ export async function batchUpdateAccountPlan(
     uid,
     rawRoomId,
     rtdb,
-    ({ remote, meta, now }) => {
+    ({ remote, meta, now, mention }) => {
       if (typeof input.expectedRevision === "number" && meta.revision !== input.expectedRevision) {
         throw new HttpError(
           409,
@@ -1042,7 +1044,8 @@ export async function batchUpdateAccountPlan(
       for (const id of deletes) {
         const index = at.get(id);
         if (index !== undefined && tasks[index] && !tasks[index]._deleted) {
-          tasks[index] = { ...tasks[index], _deleted: true, deletedAt: now } as Task;
+          // the same tombstone as DELETE /v1/plans/{roomId}/tasks/{taskId} leaves
+          tasks[index] = { ...tasks[index], _deleted: true, updatedAt: now, updatedBy: mention };
         }
       }
       let nextTasks = tasks;
