@@ -82,6 +82,8 @@ export interface TaskRuleBuilderProps {
   excludePeople?: ExcludePeopleRuleConfig;
   category?: CategoryRuleConfig;
   attributes?: AttributeRuleConfig;
+  /** Leaves out every task count (people, picker rows, custom fields) for a view-only viewer of a plan with meta.hideCounts. */
+  hideCounts?: boolean;
 }
 
 const CUSTOM_FIELD_ANY_KEY = "__any_custom_field_value__";
@@ -104,7 +106,8 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
   includePeople,
   excludePeople,
   category,
-  attributes
+  attributes,
+  hideCounts = false
 }) => {
   const isExclude = mode === "exclude";
   const iconColor = isExclude ? "var(--jantt-icon-exclude, #FB7185)" : "var(--jantt-icon-attr, #C4B5FD)";
@@ -906,7 +909,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                         <option value="sort:assignee">Sort by Assignee (A-Z)</option>
                         {includePeople.unassignedCount > 0 && (
                           <option value={UNASSIGNED_PERSON_KEY}>
-                            Unassigned ({includePeople.unassignedCount} tasks)
+                            {hideCounts ? "Unassigned" : `Unassigned (${includePeople.unassignedCount} tasks)`}
                           </option>
                         )}
                         {includePeople.people.teams && includePeople.people.teams.length > 0 && (
@@ -916,7 +919,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                               return (
                                 <option key={tm.id} value={`team:${tm.id}`}>
                                   Team: {tm.name}
-                                  {count > 0 ? ` (${count} tasks)` : ""}
+                                  {count > 0 && !hideCounts ? ` (${count} tasks)` : ""}
                                 </option>
                               );
                             })}
@@ -929,7 +932,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                               return (
                                 <option key={p.id} value={p.id}>
                                   {p.name}
-                                  {count > 0 ? ` (${count} tasks)` : ""}
+                                  {count > 0 && !hideCounts ? ` (${count} tasks)` : ""}
                                 </option>
                               );
                             })}
@@ -948,6 +951,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                     <Users size={11} strokeWidth={2.1} style={{ color: iconColor }} aria-hidden="true" />,
                     <SearchableMultiSelectPicker
                       mode="exclude"
+                      hideCounts={hideCounts}
                       options={excludePeople.options}
                       selectedKeys={excludePeople.selectedKeys}
                       onToggleKey={excludePeople.onToggle}
@@ -980,6 +984,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
               <Tag size={11} strokeWidth={2.1} style={{ color: isExclude ? iconColor : "var(--jantt-icon-cat, #D8B4FE)" }} aria-hidden="true" />,
               <SearchableMultiSelectPicker
                 mode={mode}
+                hideCounts={hideCounts}
                 options={category.options}
                 selectedKeys={category.selectedKeys}
                 onToggleKey={category.onToggle}
@@ -1012,6 +1017,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
               cfg.icon,
               <SearchableMultiSelectPicker
                 mode={mode}
+                hideCounts={hideCounts}
                 options={cfg.options}
                 selectedKeys={cfg.selectedKeys}
                 onToggleKey={cfg.onToggleKey}
@@ -1049,7 +1055,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                     >
                       {summary.customFields.map((cf) => (
                         <option key={cf.key} value={cf.key}>
-                          {cf.key} ({cf.count} {cf.count === 1 ? "task" : "tasks"})
+                          {hideCounts ? cf.key : `${cf.key} (${cf.count} ${cf.count === 1 ? "task" : "tasks"})`}
                         </option>
                       ))}
                     </select>
@@ -1057,6 +1063,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
 
                   <SearchableMultiSelectPicker
                     mode={mode}
+                    hideCounts={hideCounts}
                     options={customFieldValueOptions}
                     selectedKeys={selectedCustomFieldValueKeys}
                     onToggleKey={(valKey) => {

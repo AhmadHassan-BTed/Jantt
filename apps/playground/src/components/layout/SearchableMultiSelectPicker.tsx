@@ -31,6 +31,8 @@ export interface SearchableMultiSelectPickerProps {
   keyEquals?: (a: string, b: string) => boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Leaves out every task count (per option, reset row and selected pills) for a view-only viewer of a plan with meta.hideCounts. */
+  hideCounts?: boolean;
 }
 
 const defaultKeyEquals = (a: string, b: string) => a === b;
@@ -53,7 +55,8 @@ export const SearchableMultiSelectPicker: React.FC<SearchableMultiSelectPickerPr
   selectedPillsAriaLabel,
   keyEquals = defaultKeyEquals,
   defaultOpen = false,
-  onOpenChange
+  onOpenChange,
+  hideCounts = false
 }) => {
   const isExclude = mode === "exclude";
   const [open, setOpen] = useState(Boolean(defaultOpen));
@@ -301,7 +304,7 @@ export const SearchableMultiSelectPicker: React.FC<SearchableMultiSelectPickerPr
               <span className="toolbar-category-row-label">{resetRowLabel}</span>
             </span>
             <span className="toolbar-category-row-right">
-              {typeof resetRowCount === "number" && (
+              {typeof resetRowCount === "number" && !hideCounts && (
                 <span className="toolbar-category-row-count">{resetRowCount}</span>
               )}
               <span className="toolbar-category-check" aria-hidden="true">
@@ -346,7 +349,7 @@ export const SearchableMultiSelectPicker: React.FC<SearchableMultiSelectPickerPr
                   )}
                 </span>
                 <span className="toolbar-category-row-right">
-                  {typeof opt.count === "number" && (
+                  {typeof opt.count === "number" && !hideCounts && (
                     <span className="toolbar-category-row-count">{opt.count}</span>
                   )}
                   <span className={`toolbar-category-check${isExclude ? " is-exclude" : ""}`} aria-hidden="true">
@@ -416,7 +419,7 @@ export const SearchableMultiSelectPicker: React.FC<SearchableMultiSelectPickerPr
                 <span className="toolbar-cat-dot" style={{ background: opt.color }} aria-hidden="true" />
               )}
               <span>{opt.label}</span>
-              {typeof opt.count === "number" && (
+              {typeof opt.count === "number" && !hideCounts && (
                 <span className="toolbar-category-pill-count">{opt.count}</span>
               )}
               <X size={10} strokeWidth={2.5} aria-hidden="true" />

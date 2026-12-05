@@ -173,6 +173,14 @@ const SYNC_CHECK_TIMEOUT_MS = 15000;
 const RETRY_MIN_MS = 3000;
 const RETRY_MAX_MS = 60000;
 
+/**
+ * A tab hidden this long stops listening to its room (each change of a large plan by someone else
+ * otherwise downloads the whole plan to every open tab, seen or not) and listens again, with one
+ * download of the plan, when it is shown. Presence and pending saves are not affected. Mutable for
+ * tests only.
+ */
+export const roomStreamTiming = { hiddenPauseMs: 5 * 60_000 };
+
 function cloneData<T>(data: T): T {
   return typeof structuredClone === "function" ? structuredClone(data) : (JSON.parse(JSON.stringify(data)) as T);
 }
@@ -426,11 +434,19 @@ function restoreLocalValues(plan: JanttData, conflicts: ConflictRecord[]): { dat
  * Access as the database rules grant it: only `meta.ownerUid` is the owner, members with role
  * "editor" may edit, and any other member record is read-only.
  */
-function deriveAccess(room: FullRoomPayload, user: UserProfile | null | undefined): { isMember: boolean; role: RoomRole } {
-  if (!user) return { isMember: false, role: "viewer" };
-  if (room.meta?.ownerUid === user.uid) return { isMember: true, role: "collaborator" };
+function deriveAccess(
+  room: FullRoomPayload,
+  user: UserProfile | null | undefined
+): { isMember: boolean; role: RoomRole; engineLocked: boolean } {
+  if (!user) return { isMember: false, role: "viewer", engineLocked: false };
+  // Only the server writes an engine-owned room's plan (the rules refuse everyone else): view only,
+  // so nothing is ever saved or retried from here, owner included. `engineLocked` marks an owner or
+  // editor held to view only by that lock (they keep what editors see, such as task counts).
+  const engineOwned = room.meta?.engineOwned === true;
+  if (room.meta?.ownerUid === user.uid) return { isMember: true, role: engineOwned ? "viewer" : "collaborator", engineLocked: engineOwned };
   const member = room.members?.[user.uid];
-  return { isMember: Boolean(member), role: member?.role === "editor" ? "collaborator" : "viewer" };
+  const editor = member?.role === "editor";
+  return { isMember: Boolean(member), role: editor && !engineOwned ? "collaborator" : "viewer", engineLocked: editor && engineOwned };
 }
 
 function removeRoomParams(url: URL): boolean {
@@ -488,8 +504,12 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const [lastSyncTime, setLastSyncTime] = useState<Date>(() => new Date());
   const [onlineUsers, setOnlineUsers] = useState<RoomPresence[]>([]);
   const [isActiveRoomMember, setIsActiveRoomMember] = useState(false);
+  /** The owner or an editor of the active room, held to view only because the room is engine-owned. */
+  const [isEngineLockedEditor, setIsEngineLockedEditor] = useState(false);
   /** Edits of this user that merges with teammates' changes replaced, until restored or dismissed. */
   const [syncConflicts, setSyncConflicts] = useState<ConflictRecord[]>([]);
+  /** True while the tab has been hidden long enough to stop listening to the room (see roomStreamTiming). */
+  const [streamPaused, setStreamPaused] = useState(false);
   /** The stale-copy prompt, while open. */
   const [staleCopyPrompt, setStaleCopyPrompt] = useState<StaleCopyPrompt | null>(null);
   /** Result of the last Sync button check. */
@@ -811,10 +831,12 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const proj = getActiveProject();
       if (!user || !proj || proj.source !== "room" || proj.roomId !== ctx.roomId) {
         setIsActiveRoomMember(false);
+        setIsEngineLockedEditor(false);
         return;
       }
-      const { isMember, role } = deriveAccess(room, user);
+      const { isMember, role, engineLocked } = deriveAccess(room, user);
       setIsActiveRoomMember(isMember);
+      setIsEngineLockedEditor(engineLocked);
       const lostMembership = !isMember && memberSeenRef.current === ctx.roomId;
       memberSeenRef.current = isMember ? ctx.roomId : null;
       if (proj.role === role && !lostMembership) return;
@@ -838,7 +860,9 @@ export function useRoomSync(options: UseRoomSyncOptions) {
 
       if (lostEditing) {
         o.showToast(
-          isMember
+          room.meta?.engineOwned === true
+            ? "This room is updated automatically. It is view only."
+            : isMember
             ? "Your access to this room changed to view only."
             : "Your edit access was removed. You can still view the shared plan.",
           true
@@ -1288,6 +1312,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     if (!activeRoomId) {
       ctxRef.current = null;
       setIsActiveRoomMember(false);
+      setIsEngineLockedEditor(false);
       clearLostEdits();
       releaseHold();
       setCloudCheck({ result: null, message: "", at: 0 });
@@ -1331,6 +1356,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     lastSnapshotRef.current = null;
     stashedSnapshotRef.current = null;
     setIsActiveRoomMember(false);
+    setIsEngineLockedEditor(false);
     clearLostEdits();
     releaseHold();
     setCloudCheck({ result: null, message: "", at: 0 });
@@ -1379,9 +1405,43 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     };
   }, [isActiveCtx]);
 
+  // A long-hidden tab stops listening to the room and listens again when shown.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    let timer: number | null = null;
+    const clear = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+    };
+    const onVisibility = () => {
+      clear();
+      if (document.visibilityState !== "hidden") {
+        setStreamPaused(false);
+        return;
+      }
+      const pauseWhenIdle = () => {
+        timer = null;
+        if (document.visibilityState !== "hidden") return;
+        // Never while edits wait to be saved: the save settles against the live room first.
+        if (inFlightRef.current || pendingSaveRef.current || saveTimerRef.current !== null || retryTimerRef.current !== null) {
+          timer = window.setTimeout(pauseWhenIdle, roomStreamTiming.hiddenPauseMs);
+          return;
+        }
+        setStreamPaused(true);
+      };
+      timer = window.setTimeout(pauseWhenIdle, roomStreamTiming.hiddenPauseMs);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    if (document.visibilityState === "hidden") onVisibility();
+    return () => {
+      clear();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
   // Live room stream.
   useEffect(() => {
-    if (!activeRoomId) return;
+    if (!activeRoomId || streamPaused) return;
     const roomId = activeRoomId;
     const unsubscribe = listenToRoom(
       roomId,
@@ -1391,7 +1451,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       }
     );
     return () => unsubscribe();
-  }, [activeRoomId, report]);
+  }, [activeRoomId, report, streamPaused]);
 
   // Connection state: hold saves while offline and push them on reconnect.
   useEffect(() => {
@@ -1420,7 +1480,11 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   // Re-apply the latest snapshot when the signed-in account changes (sign-in, sign-out,
   // profile load): access is re-evaluated and edits held while signed out get merged.
   const userUid = userProfile?.uid ?? null;
+  const streamPausedRef = useRef(streamPaused);
+  streamPausedRef.current = streamPaused;
   useEffect(() => {
+    // A paused hidden tab holds an old snapshot: it is applied again from the fresh one on resume.
+    if (streamPausedRef.current) return;
     const ctx = ctxRef.current;
     const snap = lastSnapshotRef.current;
     if (ctx && snap && snap.roomId === ctx.roomId) handleSnapshotRef.current(snap.roomId, snap.room);
@@ -2005,6 +2069,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     isPendingLoginEditor,
     /** True when the signed-in user is the owner or on the active room's member list. */
     isActiveRoomMember,
+    /** True when the owner or an editor views an engine-owned room (view only for everyone). */
+    isEngineLockedEditor: Boolean(activeRoomId) && isEngineLockedEditor,
     activeSecretKey,
     onlineUsers,
     allowViewerForks: !activeRoomId || activeProj?.allowViewerForks !== false,

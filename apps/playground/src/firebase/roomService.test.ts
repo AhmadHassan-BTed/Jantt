@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JanttData } from "@jantt/core";
 import type { FullRoomPayload, RoomMember, UserProfile } from "./dtos";
 import { fake } from "../test/fake-rtdb";
@@ -261,6 +261,163 @@ describe("saveRoomDataAtomic", () => {
     await expect(getRoom("Room_Test01")).rejects.toThrow("Invalid room ID.");
     await expect(joinRoomViaInvite("room.test", dave)).rejects.toThrow("Invalid room ID.");
     expect(fake.state.gets).toHaveLength(0);
+  });
+});
+
+describe("saveRoomDataAtomic: an open room saves only what the edit changed", () => {
+  const T0 = "2026-01-02T00:00:00.000Z";
+  const T1 = "2026-01-03T00:00:00.000Z";
+  const T2 = "2026-01-04T00:00:00.000Z";
+  const PARTS = ["meta/contentHash", "meta/revision", "meta/sync", "meta/updatedAt", "tasks/1"].map((p) => `rooms/${ROOM}/data/${p}`);
+
+  function roomPlan(second: Record<string, unknown> = {}, meta: Record<string, unknown> = {}): JanttData {
+    return {
+      meta: { title: "Roadmap", revision: 3, updatedAt: T0, contentHash: "h3", sync: { revision: 3, contentHash: "h3", updatedAt: T0, clientId: "bob" }, ...meta },
+      tasks: [
+        { id: "t1", label: "Design", category: "dev", start: "2026-01-05", end: "2026-01-09", updatedAt: T0, fieldTimestamps: { label: `${T0}#bob` } },
+        { id: "t2", label: "Build", category: "dev", start: "2026-01-10", end: "2026-01-20", updatedAt: T1, fieldTimestamps: { label: `${T1}#bob` }, ...second }
+      ]
+    } as unknown as JanttData;
+  }
+
+  /** An edit as the editor commits it: the field stamped now, the commit meta restamped. */
+  function edited(from: JanttData, label: string, stamp: string): JanttData {
+    const tasks = from.tasks.map((t, i) =>
+      i === 1 ? { ...t, label, updatedAt: stamp, updatedBy: "alice", fieldTimestamps: { ...(t.fieldTimestamps as object), label: `${stamp}#alice` } } : t
+    );
+    const revision = (from.meta?.revision ?? 0) + 1;
+    return { ...from, tasks, meta: { ...from.meta, revision, updatedAt: stamp, contentHash: `h${revision}`, sync: { revision, contentHash: `h${revision}`, updatedAt: stamp, clientId: "alice" } } } as JanttData;
+  }
+
+  /** Rooms opened by a test, closed after it even when it fails (an open listener feeds later saves). */
+  const opened: Array<() => void> = [];
+  afterEach(() => {
+    for (const close of opened.splice(0)) close();
+  });
+
+  async function openRoom(data: JanttData) {
+    seedRoom(data);
+    const unsubscribe = listenToRoom(ROOM, () => {});
+    let open = true;
+    const stop = () => {
+      if (open) unsubscribe();
+      open = false;
+    };
+    opened.push(stop);
+    await flush();
+    fake.state.transactions = [];
+    return stop;
+  }
+
+  it("writes the changed task and the commit's meta stamps, not the whole plan", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    const next = edited(base, "Build v2", T2);
+    const result = await saveRoomDataAtomic(ROOM, next, alice, base);
+    expect([...fake.state.transactions].sort()).toEqual(PARTS);
+    expect(fake.getAt(`rooms/${ROOM}/data/tasks/1/label`)).toBe("Build v2");
+    expect(fake.getAt(`rooms/${ROOM}/data/meta/sync/clientId`)).toMatch(/alice/);
+    expect(fake.getAt(`rooms/${ROOM}/data/meta/title`)).toBe("Roadmap");
+    expect(result.data.tasks[1].label).toBe("Build v2");
+    expect(fake.getAt(`rooms/${ROOM}/meta/revision`)).toBe(4);
+    stop();
+  });
+
+  it("does not stamp a new revision for a retry the room already holds", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    const next = edited(base, "Build v2", T2);
+    await saveRoomDataAtomic(ROOM, next, alice, base);
+    await saveRoomDataAtomic(ROOM, next, alice, base);
+    expect(fake.getAt(`rooms/${ROOM}/meta/revision`)).toBe(4);
+    stop();
+  });
+
+  it.each([
+    ["a value older than the room's (a copy kept by another tab)", {}, (b: JanttData) => ({ ...b, tasks: [b.tasks[0], { ...b.tasks[1], label: "Build v0", fieldTimestamps: { label: `${T0}#alice` } }] })],
+    ["a value the API changed without a new stamp, undone", { label: "Set by the API" }, (b: JanttData) => ({ ...b, tasks: [b.tasks[0], { ...b.tasks[1], label: "Build" }] })],
+    ["a task the room deleted, brought back", { _deleted: true, deletedAt: T1 }, (b: JanttData) => ({ ...b, tasks: [b.tasks[0], { ...b.tasks[1], _deleted: false, label: "Back", fieldTimestamps: { label: `${T2}#alice` } }] })]
+  ])("takes the whole-plan save, where the stale-copy guard refuses it, for %s", async (_name, second, copyOf) => {
+    // The room is open in this tab (the partial path's precondition): the copy must still reach the guard.
+    const base = roomPlan(second);
+    const stop = await openRoom(base);
+    const copy = copyOf(base) as JanttData;
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data`));
+    const error = await saveRoomDataAtomic(ROOM, { ...copy, meta: { ...copy.meta, revision: 4 } } as JanttData, alice, base).then(
+      () => null,
+      (err: unknown) => err
+    );
+    expect(isStaleCopyError(error)).toBe(true);
+    expect(fake.state.transactions).toContain(`rooms/${ROOM}/data`);
+    expect(fake.state.transactions.filter((p) => p.startsWith(`rooms/${ROOM}/data/`))).toEqual([]);
+    expect(JSON.stringify(fake.getAt(`rooms/${ROOM}/data`))).toBe(before);
+    stop();
+  });
+
+  it("takes the whole-plan save for a dependency link (the merge prunes links to tasks deleted meanwhile)", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    const linked = edited(base, "Build", T2);
+    (linked.tasks[1] as Record<string, unknown>).dependsOn = "t1";
+    (linked.tasks[1].fieldTimestamps as Record<string, string>).dependsOn = `${T2}#alice`;
+    await saveRoomDataAtomic(ROOM, linked, alice, base);
+    expect(fake.state.transactions).toEqual([`rooms/${ROOM}/data`]);
+    stop();
+  });
+
+  it("takes the whole-plan save for an edit of two tasks, so a failed save writes none of it", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    const one = edited(base, "Build v2", T2);
+    const both = { ...one, tasks: [{ ...one.tasks[0], label: "Design v2", fieldTimestamps: { label: `${T2}#alice` } }, one.tasks[1]] } as JanttData;
+    await saveRoomDataAtomic(ROOM, both, alice, base);
+    expect(fake.state.transactions).toEqual([`rooms/${ROOM}/data`]);
+    stop();
+  });
+
+  it("writes nothing of the edit when its task changed in the room meanwhile", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    fake.setAt(`rooms/${ROOM}/data/tasks/1/label`, "Build by a teammate");
+    const next = edited(base, "Build v2", T2);
+    const writes: string[] = [];
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data/meta`));
+    await saveRoomDataAtomic(ROOM, next, alice, base).catch(() => undefined);
+    for (const p of fake.state.transactions) if (p !== `rooms/${ROOM}/data`) writes.push(p);
+    // Only the task's compare-and-set ran (and refused); no commit meta was written before the merge.
+    expect(writes).toEqual([`rooms/${ROOM}/data/tasks/1`]);
+    expect(before).not.toBe("");
+    stop();
+  });
+
+  it("takes the whole-plan save when the edit changes meta beyond the commit stamps (tombstones)", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    const next = edited(base, "Build v2", T2);
+    await saveRoomDataAtomic(ROOM, { ...next, meta: { ...next.meta, tombstones: { t9: { deletedAt: T2 } } } } as JanttData, alice, base);
+    expect(fake.state.transactions).toEqual([`rooms/${ROOM}/data`]);
+    stop();
+  });
+
+  it("takes the whole-plan save for a copy whose only difference is older field stamps", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    const older = { ...base, tasks: [base.tasks[0], { ...base.tasks[1], fieldTimestamps: { label: `${T0}#alice` } }] } as JanttData;
+    await saveRoomDataAtomic(ROOM, { ...older, meta: { ...older.meta, revision: 4 } } as JanttData, alice, base);
+    expect(fake.state.transactions).toEqual([`rooms/${ROOM}/data`]);
+    stop();
+  });
+
+  it("falls back to the merge, keeping both edits, when a teammate changed the task meanwhile", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    fake.setAt(`rooms/${ROOM}/data/tasks/1/end`, "2026-01-25");
+    const next = edited(base, "Build v2", T2);
+    await saveRoomDataAtomic(ROOM, next, alice, base);
+    expect(fake.state.transactions).toContain(`rooms/${ROOM}/data`);
+    expect(fake.getAt(`rooms/${ROOM}/data/tasks/1/label`)).toBe("Build v2");
+    expect(fake.getAt(`rooms/${ROOM}/data/tasks/1/end`)).toBe("2026-01-25");
+    stop();
   });
 });
 

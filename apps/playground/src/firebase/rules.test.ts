@@ -354,6 +354,7 @@ function roomMeta(overrides: Partial<RoomMetadata> = {}): Required<Omit<RoomMeta
     noteCount: 0,
     theme: "noir",
     allowViewerForks: true,
+    engineOwned: false,
     ...overrides
   };
 }
@@ -688,6 +689,43 @@ describe("rooms: creation, reads, saves", () => {
     db.seed(`rooms/${ROOM}/members/${mallory.uid}`, member(mallory, "owner"));
     expect(db.set(mallory.auth, `rooms/${ROOM}/data`, PLAN)).toBe(false);
     expect(db.set(mallory.auth, `user_rooms/${dave.uid}/shared/${ROOM}`, pointer("viewer"))).toBe(false);
+  });
+
+  it("locks the plan of an engine-owned room against every client, owner and editors included", () => {
+    db.seed(`rooms/${ROOM}/meta/engineOwned`, true);
+    for (const p of [alice, bob]) {
+      expect(db.set(p.auth, `rooms/${ROOM}/data`, { ...PLAN, meta: { title: "edited" } }), p.username).toBe(false);
+      expect(db.set(p.auth, `rooms/${ROOM}/data/meta/title`, "edited"), p.username).toBe(false);
+      expect(db.update(p.auth, { [`rooms/${ROOM}/data/meta/title`]: "edited" }), p.username).toBe(false);
+    }
+    expect(db.set(alice.auth, `rooms/${ROOM}/data`, null)).toBe(false);
+    // Nobody lifts the lock, alone or with a plan write.
+    expect(db.set(alice.auth, `rooms/${ROOM}/meta/engineOwned`, false)).toBe(false);
+    expect(db.set(alice.auth, `rooms/${ROOM}/meta/engineOwned`, null)).toBe(false);
+    expect(db.update(alice.auth, { [`rooms/${ROOM}/meta/engineOwned`]: null, [`rooms/${ROOM}/data/meta/title`]: "x" })).toBe(false);
+    expect(db.set(alice.auth, `rooms/${ROOM}/meta`, roomMeta({ engineOwned: false }))).toBe(false);
+    // Nor deletes the room to create it again with another plan.
+    expect(db.set(alice.auth, `rooms/${ROOM}`, null)).toBe(false);
+    expect(db.update(alice.auth, { [`rooms/${ROOM}`]: null, [`user_rooms/${alice.uid}/owned/${ROOM}`]: null })).toBe(false);
+    // Reading and the room's other parts work as for any room.
+    expect(db.read(null, `rooms/${ROOM}`)).toBe(true);
+    expect(db.set(alice.auth, `rooms/${ROOM}/meta/title`, "Renamed")).toBe(true);
+  });
+
+  it("lets members use an engine-owned room that has no plan yet (presence, rename)", () => {
+    db.seed(`rooms/${ROOM}/meta/engineOwned`, true);
+    db.seed(`rooms/${ROOM}/data`, null);
+    expect(db.set(carol.auth, `rooms/${ROOM}/presence/${carol.uid}`, presence(carol))).toBe(true);
+    expect(db.set(carol.auth, `rooms/${ROOM}/presence/${carol.uid}`, null)).toBe(true);
+    expect(db.set(alice.auth, `rooms/${ROOM}/meta/title`, "Renamed")).toBe(true);
+    expect(db.set(alice.auth, `rooms/${ROOM}/data`, PLAN)).toBe(false);
+  });
+
+  it("lets no client turn the engine lock on; rooms without it are unchanged", () => {
+    expect(db.set(alice.auth, `rooms/${ROOM}/meta/engineOwned`, true)).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, { ...PLAN, meta: { title: "edited" } })).toBe(true);
+    expect(db.set(alice.auth, `rooms/${ROOM}/meta/engineOwned`, false)).toBe(true);
+    expect(db.set(alice.auth, `rooms/${ROOM}/meta/engineOwned`, true)).toBe(false);
   });
 
   it("requires plan data to be an object and rejects unknown room children", () => {

@@ -35,6 +35,8 @@ export interface ExclusionsPanelProps {
   excludedTasksCount: number;
   assigneeCounts: Map<string, number>;
   unassignedCount: number;
+  /** Leaves out every task count for a view-only viewer of a plan with meta.hideCounts. */
+  hideCounts?: boolean;
 }
 
 export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
@@ -46,7 +48,8 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
   tasks,
   liveTaskCount,
   excludedTasksCount,
-  unassignedCount
+  unassignedCount,
+  hideCounts = false
 }) => {
   const excl = exclusions.exclusions;
   const includedCatSet = new Set(categoryFilter?.selectedCategories || []);
@@ -156,10 +159,16 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
           <Ban size={12} aria-hidden="true" />
           <span>
             {exclusions.exclusionBehavior === "hide" ? "Hiding" : "Dimming"}{" "}
-            <strong>
-              {excludedTasksCount} of {liveTaskCount}
-            </strong>{" "}
-            {liveTaskCount === 1 ? "task" : "tasks"}
+            {hideCounts ? (
+              "excluded tasks"
+            ) : (
+              <>
+                <strong>
+                  {excludedTasksCount} of {liveTaskCount}
+                </strong>{" "}
+                {liveTaskCount === 1 ? "task" : "tasks"}
+              </>
+            )}
           </span>
         </div>
       )}
@@ -321,6 +330,7 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
       <TaskRuleBuilder
         mode="exclude"
         activeCount={excludeCriteriaCount}
+        hideCounts={hideCounts}
         onClearAll={() =>
           exclusions.setExclusions((prev) => ({
             ...prev,

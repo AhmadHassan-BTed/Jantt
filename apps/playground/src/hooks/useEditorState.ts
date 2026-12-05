@@ -207,7 +207,7 @@ export function stampLocalChanges(
 }
 
 /** Bumps the plan revision and refreshes the content hash / sync metadata for a local commit. */
-function withCommitMeta(data: JanttData, peerId: string, nowIso: string): JanttData {
+export function withCommitMeta(data: JanttData, peerId: string, nowIso: string): JanttData {
   const nextRevision = (data.meta?.revision || 0) + 1;
   const interim: JanttData = {
     ...data,

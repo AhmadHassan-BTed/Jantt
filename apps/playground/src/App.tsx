@@ -4,6 +4,7 @@ import React, { useMemo, useRef, useState, useCallback, useEffect, useLayoutEffe
 import { RefreshCw, WifiOff, X } from "lucide-react";
 import {
   calculateCriticalPath,
+  shouldHideCounts,
   sortTasks,
   themeManager,
   validate,
@@ -469,6 +470,10 @@ export function App() {
   // read-only and routes edit attempts to the sign-in prompt (handlePromptRestrictedAction).
   const isReadOnly = isViewer || isPendingLoginEditor;
   readOnlyRef.current = { isViewer, isPendingLoginEditor };
+  // meta.hideCounts: view-only viewers see no task count, so the Health view (its totals are task
+  // counts) is not offered to them and dialogs leave the counts out.
+  // An owner or editor of an engine-owned room is view only, yet keeps an editor's counts.
+  const hideCountsForViewer = shouldHideCounts(editor.parsedData?.meta, isReadOnly && !roomSync.isEngineLockedEditor);
 
   // Per-worksheet non-destructive Auto-Color sheet property (stored in data.meta.autoColor, or per-project viewer override)
   const worksheetAutoColor = useWorksheetAutoColor(
@@ -1474,6 +1479,7 @@ export function App() {
           onOpenWebAccess={() => setShowWebAccessModal(true)}
           onOpenRateApp={() => setShowRateAppModal(true)}
           appModeLabel={platform.isTwa ? "Android App" : platform.isStandalone ? "Standalone App" : "Web"}
+          hideSummaryView={hideCountsForViewer}
         />
       ) : (
         <Navbar
@@ -1598,6 +1604,7 @@ export function App() {
           handleExportCsv={editor.handleExportCsv}
           isMobile={mobile.isMobile}
           isViewer={isReadOnly}
+          hideCounts={hideCountsForViewer}
           isPendingLoginEditor={isPendingLoginEditor}
           onOpenEditorLogin={() => setShowEditorLoginModal(true)}
           onPromptFork={handlePromptRestrictedAction}
@@ -1651,6 +1658,7 @@ export function App() {
                 project={project}
                 isMobile={mobile.isMobile}
                 isViewer={isReadOnly}
+                hideCounts={hideCountsForViewer}
                 onPromptFork={handlePromptRestrictedAction}
               />
             </ErrorBoundary>
@@ -1672,6 +1680,7 @@ export function App() {
           activeView={viewport.activeView}
           setActiveView={viewport.setActiveView}
           notesCount={notesCount}
+          hideSummaryView={hideCountsForViewer}
         />
       )}
 
@@ -1727,6 +1736,7 @@ export function App() {
         showAgentApiModal={showAgentApiModal}
         setShowAgentApiModal={setShowAgentApiModal}
         apiAccess={apiAccess}
+        hideCounts={hideCountsForViewer}
       />
 
       <ReadOnlyForkModal
@@ -1771,6 +1781,7 @@ export function App() {
         onDownloadJson={editor.handleDownloadJson}
         onJumpToday={() => dateFilter.setDateFilterMode("today")}
         onFilterWeek={() => dateFilter.setDateFilterMode("week")}
+        hideSummaryView={hideCountsForViewer}
       />
 
       {showRisk && editor.parsedData && <React.Suspense fallback={null}>
