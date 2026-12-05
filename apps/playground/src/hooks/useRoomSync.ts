@@ -236,12 +236,19 @@ function partHash(plan: JanttData, key: string): string {
   return calculatePlanHash(part as JanttData);
 }
 
-/** Records the other parts that an edit of this device changed, with the value it set. */
-function recordOwnParts(own: OwnParts, before: JanttData, after: JanttData): void {
+/**
+ * Records the other parts that an edit of this device changed, with the value it set. A part the
+ * edit changed from an older copy's value (one that differs from `base` and was not set here, not
+ * yet put back to the base's) is not recorded: the edit would vouch for that copy's entries too.
+ */
+function recordOwnParts(own: OwnParts, before: JanttData, after: JanttData, base: JanttData | null): void {
   if (!otherPartsDiffer(before, after)) return;
   for (const key of otherPartKeys(before, after)) {
     const value = partHash(after, key);
-    if (value !== partHash(before, key)) own.set(key, value);
+    const prior = partHash(before, key);
+    if (value === prior) continue;
+    if (base && prior !== partHash(base, key) && own.get(key) !== prior) continue;
+    own.set(key, value);
   }
 }
 
@@ -598,16 +605,23 @@ export function useRoomSync(options: UseRoomSyncOptions) {
    * after leaving the room), with the other parts this device set since (`own`), so a reload
    * merges them 3-way. Best effort: without it a reload keeps only the copy's task edits, or asks
    * (see reconcileIncoming).
+   *
+   * Every tab of this browser stores the room's base under the same key, and the plan list keeps
+   * whichever tab's copy was saved last: a base stored for the same room state keeps the parts the
+   * other tab set too (this tab's value wins on a part both set). So the stored entry is read
+   * each time, never assumed to be the one this tab wrote.
    */
   const persistBase = useCallback((ctx: RoomSyncContext) => {
     if (ctx.base === null || ctx.baseHash === null) return;
-    const own = Object.fromEntries(ctx.own);
+    const stored = loadRoomBase(ctx.projectId);
+    const sameState = stored !== null && stored.format === ROOM_BASE_FORMAT && stored.hash === ctx.baseHash;
+    const own = { ...(sameState ? stored.own : undefined), ...Object.fromEntries(ctx.own) };
     const ownJson = JSON.stringify(own);
-    const stored = storedBaseRef.current.get(ctx.projectId);
-    if (stored?.hash === ctx.baseHash && stored.own === ownJson) return;
-    if (saveRoomBase(ctx.projectId, { hash: ctx.baseHash, revision: ctx.revision, data: ctx.base, format: ROOM_BASE_FORMAT, own })) {
-      storedBaseRef.current.set(ctx.projectId, { hash: ctx.baseHash, own: ownJson });
+    if (!sameState || JSON.stringify(stored.own ?? {}) !== ownJson) {
+      const revision = sameState ? Math.max(ctx.revision, stored.revision) : ctx.revision;
+      if (!saveRoomBase(ctx.projectId, { hash: ctx.baseHash, revision, data: ctx.base, format: ROOM_BASE_FORMAT, own })) return;
     }
+    storedBaseRef.current.set(ctx.projectId, { hash: ctx.baseHash, own: ownJson });
   }, []);
 
   /** Lists edits of this user that a merge replaced, so they can be reviewed and restored. */
@@ -830,8 +844,17 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   // ─── Outbound: push local edits ────────────────────────────────────────────
   runSaveRef.current = async (ctx: RoomSyncContext, requested: JanttData) => {
     const user = userProfileRef.current;
-    if (!user || !isValidRoomId(ctx.roomId)) return;
+    if (!isValidRoomId(ctx.roomId)) return;
     const active = isActiveCtx(ctx);
+    // Edits of a room left meanwhile that are not sent now stay in its cached copy: their merge
+    // base is stored for when the room is opened again.
+    const keepForLater = () => {
+      if (!active) persistBase(ctx);
+    };
+    if (!user) {
+      keepForLater();
+      return;
+    }
     if (active && roleRef.current !== "collaborator") return;
     if (holdRef.current?.ctx === ctx) {
       // Held back until the person chooses in the stale-copy prompt.
@@ -840,6 +863,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     }
     if (ENABLE_GITHUB_VERIFICATION_GATE && !isVerifiedUser(user, optionsRef.current.isCloudVerified)) {
       if (active) report("error", "Verify your GitHub account to sync edits to this room.");
+      keepForLater();
       return;
     }
     // Unknown base: the next room snapshot establishes it and pushes or merges these edits.
@@ -850,6 +874,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     if (data !== requested && active && parsedDataRef.current === requested) applyToEditor(data, true);
     if (connectedRef.current === false) {
       if (active) report("offline", "Offline – your edits will sync when you reconnect.");
+      keepForLater();
       return;
     }
     const sentHash = calculatePlanHash(data);
@@ -1252,14 +1277,23 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     };
   }, [activeRoomId, clearLostEdits, clearRetry, flushCloudSave, releaseHold, report]);
 
-  // Debounced push of local edits.
+  // Debounced push of local edits. Other parts of the plan this device did not set (an older
+  // copy's, see withOwnPartsOnly) go back to the base's as soon as they reach the editor, not
+  // only at the push: an edit of the same part made meanwhile would vouch for them (see
+  // recordOwnParts). This device's own edits are recorded when made, before this runs.
   useEffect(() => {
     if (!parsedData || activeRoomRole !== "collaborator") return;
     const ctx = ctxRef.current;
     if (!ctx || ctx.roomId !== activeRoomId) return;
-    if (skipPushRef.current === parsedData) return; // Data that just came from the room.
-    schedulePush(ctx, parsedData);
-  }, [parsedData, activeRoomId, activeRoomRole, schedulePush]);
+    const fromRoom = skipPushRef.current === parsedData; // Data that just came from the room.
+    let data = parsedData;
+    // A held copy is left as it is: the person's choice in the prompt decides its other parts.
+    if (ctx.base !== null && holdRef.current?.ctx !== ctx && parsedDataRef.current === parsedData) {
+      data = keepOwnParts(ctx, parsedData, ctx.base);
+      if (data !== parsedData) applyToEditor(data, true);
+    }
+    if (!fromRoom) schedulePush(ctx, data);
+  }, [parsedData, activeRoomId, activeRoomRole, applyToEditor, keepOwnParts, schedulePush]);
 
   // Other parts of the plan set by this device's edits of the open room (see RoomSyncContext.own):
   // commits and other edits made in this tab, never loads, merges or this hook's undo steps.
@@ -1267,7 +1301,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     const record = ({ before, after }: { before: JanttData; after: JanttData }) => {
       const ctx = ctxRef.current;
       if (selfCommitRef.current || !ctx || !isActiveCtx(ctx)) return;
-      recordOwnParts(ctx.own, before, after);
+      recordOwnParts(ctx.own, before, after, ctx.base);
     };
     const offCommit = commandBus.on("LOCAL_COMMIT", record);
     const offEdit = commandBus.on("LOCAL_EDIT", record);
@@ -1325,9 +1359,10 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   }, [userUid]);
 
   // Flush on plan switch requests, when the tab is hidden or closed, and on unmount. A page that
-  // goes away may never see those saves settle: their merge base is stored for the next load.
+  // goes away, or a room left (offline, or with a save that failed), may never see those edits
+  // saved: their merge base is stored for the next load or the next time the room is opened.
   useEffect(() => {
-    const onHide = () => {
+    const flushAndKeepBase = () => {
       flushCloudSave();
       const ctx = ctxRef.current;
       const local = parsedDataRef.current;
@@ -1337,16 +1372,16 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (inFlight && inFlight !== ctx) persistBase(inFlight);
     };
     const onVisibility = () => {
-      if (document.visibilityState === "hidden") onHide();
+      if (document.visibilityState === "hidden") flushAndKeepBase();
     };
-    window.addEventListener("pagehide", onHide);
+    window.addEventListener("pagehide", flushAndKeepBase);
     document.addEventListener("visibilitychange", onVisibility);
-    const unsubscribeFlush = commandBus.on("FLUSH_SAVE", flushCloudSave);
+    const unsubscribeFlush = commandBus.on("FLUSH_SAVE", flushAndKeepBase);
     return () => {
-      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("pagehide", flushAndKeepBase);
       document.removeEventListener("visibilitychange", onVisibility);
       unsubscribeFlush();
-      onHide();
+      flushAndKeepBase();
     };
   }, [flushCloudSave, persistBase]);
 
