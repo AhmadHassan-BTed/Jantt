@@ -14,6 +14,9 @@ ExecStart=/home/leech/coldimail-work/wt-jantt-local/apps/cloud-api/local/run-pro
 # Active only once /health answers (up to 3 minutes for the first bundle).
 ExecStartPost=/usr/bin/bash -c 'for i in $(seq 180); do curl -fsS -m 2 http://127.0.0.1:8787/health >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'
 Environment=JANTT_LOCAL_PORT=8787
+# Required before the first start: the keyId of the engine's API key (user_api_keys/<uid>/<keyId>, not
+# the key itself). Only that key may change engine-owned rooms; without it the server exits 78.
+# Environment=ENGINE_API_KEY_IDS=<keyId>
 Restart=on-failure
 RestartSec=10
 RestartSteps=6

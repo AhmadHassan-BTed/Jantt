@@ -335,13 +335,12 @@ async function loadAuthorizedRoomMeta(
   requireEdit: boolean,
   caller?: Caller
 ): Promise<{ meta: Omit<RoomMetadata, "secretKey">; role: RoomMemberRole; members: Record<string, RoomMember> }> {
-  const [meta, members] = await Promise.all([
-    rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`),
-    rtdb.get<Record<string, RoomMember>>(`rooms/${roomId}/members`)
-  ]);
+  const meta = await rtdb.get<RoomMetadata>(`rooms/${roomId}/meta`);
   if (!meta) {
     throw new HttpError(404, "ROOM_NOT_FOUND", `Cloud plan '${roomId}' was not found.`);
   }
+  // The owner's role is in the meta: the members are read only for anyone else.
+  const members = meta.ownerUid === uid ? null : await rtdb.get<Record<string, RoomMember>>(`rooms/${roomId}/members`);
   const role = resolveMemberRole(uid, meta, members);
   if (!role) {
     throw new HttpError(403, "FORBIDDEN", `You do not have access to cloud plan '${roomId}'.`);

@@ -14,6 +14,7 @@ import type { Env, FetchLike } from "../src/types";
 
 const DB = "http://127.0.0.1:9400";
 const API_KEY = "jnt_live_traffictesttraffictest00";
+const OTHER_KEY = "jnt_live_otherkeyotherkeyotherkey0";
 const UID = "uid-traffic";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -148,9 +149,9 @@ class FakeRtdb {
   };
 }
 
-function plan(title: string, labels: string[]) {
+function plan(title: string, labels: string[], notesOf: (i: number) => number = () => 400) {
   return {
-    meta: { title, coldimailBoard: "k1" },
+    meta: { title, coldimailBoard: "k1" } as Record<string, unknown>,
     categories: { a: { label: "A", color: "#112233" } },
     tasks: labels.map((label, i) => ({
       id: `cm-${i}`,
@@ -160,9 +161,16 @@ function plan(title: string, labels: string[]) {
       end: "2026-12-20",
       status: "in-progress",
       progress: 0.5,
-      notes: "x".repeat(400)
-    }))
+      notes: "x".repeat(notesOf(i))
+    })) as Array<Record<string, unknown>>
   };
+}
+
+/** A board the engine owns: the plan carries meta.engineOwned (its room is marked on create). */
+function enginePlan(labels: string[], notesOf?: (i: number) => number) {
+  const p = plan("Board", labels, notesOf);
+  p.meta = { ...p.meta, engineOwned: true };
+  return p;
 }
 
 describe("database traffic of the local server", () => {
@@ -170,11 +178,11 @@ describe("database traffic of the local server", () => {
   let handler: ReturnType<typeof createCloudApiHandler>;
   let env: Env;
 
-  const call = async (method: string, path: string, body?: unknown) => {
+  const call = async (method: string, path: string, body?: unknown, key: string = API_KEY) => {
     const res = await handler(
       new Request(`http://127.0.0.1:8787${path}`, {
         method,
-        headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body)
       }),
       env
@@ -187,6 +195,8 @@ describe("database traffic of the local server", () => {
   beforeEach(async () => {
     db = new FakeRtdb();
     db.write(`api_keys/hashes/${await sha256Hex(API_KEY)}`, { uid: UID, keyId: "key_t", prefix: "p", createdAt: "2026-12-05" });
+    // the same account's second key, not the engine's (the owner's own key, say)
+    db.write(`api_keys/hashes/${await sha256Hex(OTHER_KEY)}`, { uid: UID, keyId: "key_other", prefix: "p", createdAt: "2026-12-05" });
     db.write(`api_entitlements/${UID}`, { uid: UID, enabled: true, tier: "admin", grantedAt: "x", grantedBy: "x", updatedAt: "x" });
     db.write(`users/${UID}`, { uid: UID, username: "traffic" });
     // a fresh cache per test (the shared isolate cache would carry rooms between tests)
@@ -394,6 +404,277 @@ describe("database traffic of the local server", () => {
     });
     expect(batch.status).toBe(200);
     expect((db.read(`rooms/${plainId}/meta`) as Record<string, unknown>).engineOwned).toBe(true);
+  });
+
+  // -- engine-owned rooms: a revision lock, then one row-sized write ---------------------------------
+  const engineRoom = async (labels: string[], notesOf?: (i: number) => number) => {
+    const desired = enginePlan(labels, notesOf);
+    const created = await call("POST", "/v1/plans", { title: "Board", plan: desired });
+    expect(created.status).toBe(201);
+    const roomId = created.json.roomId as string;
+    const check = await call("GET", `/v1/plans/${roomId}/manifest`); // the server now holds the room
+    return { roomId, revision: check.json.revision as number, desired };
+  };
+  const withRow = (p: ReturnType<typeof enginePlan>, index: number, changes: Record<string, unknown>) => ({
+    ...p,
+    tasks: p.tasks.map((t, i) => (i === index ? { ...t, ...changes } : t))
+  });
+  const storedHash = async (roomId: string) => canonicalPlanHash(db.read(`rooms/${roomId}/data`));
+  const labels = (n: number) => Array.from({ length: n }, (_, i) => `University ${i}`);
+  const writesSince = (u0: number) => db.uploads.slice(u0).filter((u) => !u.path.startsWith("user_api_keys"));
+
+  it.each([
+    ["a 17 KB board", 36, () => 400],
+    ["a 450 KB board", 161, (i: number) => (i === 7 ? 400 : 2800)]
+  ])("on %s one changed row costs one lock and one PATCH of that row, and the data is only revalidated", async (_name, count, notesOf) => {
+    const { roomId, revision, desired } = await engineRoom(labels(count), notesOf);
+    const size = JSON.stringify(db.read(`rooms/${roomId}/data`)).length;
+    expect(size).toBeGreaterThan(count > 100 ? 440_000 : 16_000);
+    const next = withRow(desired, 7, { status: "completed", progress: 1 });
+    const d0 = db.downloads.length;
+    const u0 = db.uploads.length;
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [next.tasks[7]], expectedRevision: revision, expectedKey: "k1" });
+    expect(done.status).toBe(200);
+    expect(done.json.revision).toBe(revision + 1);
+    // fingerprints and the manifest as before: of what is saved
+    expect(done.json.manifest).toEqual(await planManifest(next));
+    expect(done.json.savedHash).toBe(await canonicalPlanHash(next));
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(next));
+
+    const down = db.downloads.slice(d0);
+    expect(down.filter((d) => d.path === `rooms/${roomId}/data`).map((d) => `${d.method} ${d.status} ${d.bytes}`)).toEqual(["GET 304 0"]);
+    // the API key, the account's access, the room meta, the user handle and the lock's answer (a number)
+    expect(down.reduce((sum, d) => sum + d.bytes, 0)).toBeLessThan(800);
+    const writes = writesSince(u0);
+    expect(writes.map((u) => `${u.method} ${u.path}`)).toEqual([`PUT rooms/${roomId}/meta/revision`, "PATCH "]);
+    const patch = JSON.parse(writes[1].body) as Record<string, unknown>;
+    expect(Object.keys(patch).sort()).toEqual(
+      [
+        `rooms/${roomId}/data/tasks/7`,
+        `rooms/${roomId}/meta/contentHash`,
+        `rooms/${roomId}/meta/noteCount`,
+        `rooms/${roomId}/meta/taskCount`,
+        `rooms/${roomId}/meta/updatedAt`,
+        `user_rooms/${UID}/owned/${roomId}/noteCount`,
+        `user_rooms/${UID}/owned/${roomId}/taskCount`,
+        `user_rooms/${UID}/owned/${roomId}/updatedAt`
+      ].sort()
+    );
+    expect(writes[1].bytes).toBeLessThan(JSON.stringify(next.tasks[7]).length + 700);
+    const meta = db.read(`rooms/${roomId}/meta`) as Record<string, unknown>;
+    expect(meta.revision).toBe(revision + 1);
+    expect(meta.taskCount).toBe(count);
+
+    // the next manifest check is a 304: the server kept the new data under the ETag it has
+    const d1 = db.downloads.length;
+    const check = await call("GET", `/v1/plans/${roomId}/manifest`);
+    expect(check.json.manifest).toEqual(await planManifest(next));
+    expect(db.downloads.slice(d1).filter((d) => d.path === `rooms/${roomId}/data`).map((d) => `${d.status} ${d.bytes}`)).toEqual(["304 0"]);
+  });
+
+  it("a write killed between the lock and the PATCH leaves the room as it was; the next check sees it and the next pass repairs it", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(20));
+    const before = JSON.parse(JSON.stringify(db.read(`rooms/${roomId}`))) as { data: Json; meta: Record<string, Json> };
+    const next = withRow(desired, 3, { label: "University 3, moved on", status: "completed", progress: 1 });
+    db.beforeRequest = (method, path) => {
+      if (method === "PATCH" && path === "") {
+        db.beforeRequest = null;
+        throw new TypeError("fetch failed: the process was killed"); // the lock landed, the row write never left
+      }
+    };
+    const killed = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [next.tasks[3]], expectedRevision: revision, expectedKey: "k1" });
+    expect(killed.status).toBe(500);
+
+    // nothing half written: the data and every stamp as before, only the revision one higher
+    const after = db.read(`rooms/${roomId}`) as { data: Json; meta: Record<string, Json> };
+    expect(after.data).toEqual(before.data);
+    expect(after.meta).toEqual({ ...before.meta, revision: revision + 1 });
+
+    // the next manifest check shows the rows as stored: the change is missing, not hidden
+    const check = await call("GET", `/v1/plans/${roomId}/manifest`);
+    expect(check.json.revision).toBe(revision + 1);
+    expect(check.json.manifest).toEqual(await planManifest(desired));
+    expect(check.json.manifest.rows["cm-3"]).not.toBe((await planManifest(next)).rows["cm-3"]);
+
+    // the writer's retry with its old revision is refused; with the checked one it is written
+    const stale = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [next.tasks[3]], expectedRevision: revision, expectedKey: "k1" });
+    expect(stale.json.error.code).toBe("REVISION_MISMATCH");
+    const repaired = await call("POST", `/v1/plans/${roomId}/batch`, {
+      upserts: [next.tasks[3]],
+      expectedRevision: check.json.revision,
+      expectedKey: "k1"
+    });
+    expect(repaired.status).toBe(200);
+    expect(repaired.json.revision).toBe(revision + 2);
+    expect(repaired.json.manifest).toEqual(await planManifest(next));
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(next));
+    expect((await call("GET", `/v1/plans/${roomId}/manifest`)).json.manifest).toEqual(await planManifest(next));
+  });
+
+  it("a write whose PATCH landed but whose answer was lost: the next check shows it saved", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(20));
+    const next = withRow(desired, 5, { status: "completed", progress: 1 });
+    db.beforeRequest = (method, path, body) => {
+      if (method === "PATCH" && path === "") {
+        db.beforeRequest = null;
+        for (const [sub, value] of Object.entries(body as Record<string, Json>)) db.write(sub, value);
+        throw new TypeError("fetch failed: the answer was lost");
+      }
+    };
+    const lost = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [next.tasks[5]], expectedRevision: revision, expectedKey: "k1" });
+    expect(lost.status).toBe(500);
+    const check = await call("GET", `/v1/plans/${roomId}/manifest`);
+    expect(check.json.revision).toBe(revision + 1);
+    expect(check.json.manifest).toEqual(await planManifest(next));
+  });
+
+  it("a write the server did not make (a late row write, a hand edit) shows in the next read and the next answer", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(10));
+    const next = withRow(desired, 1, { status: "completed", progress: 1 });
+    expect((await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [next.tasks[1]], expectedRevision: revision })).status).toBe(200);
+    // straight into the database, no revision change: what a row write landing late would do
+    db.write(`rooms/${roomId}/data/tasks/4/label`, "written late");
+    const check = await call("GET", `/v1/plans/${roomId}/manifest`);
+    const truth = withRow(next, 4, { label: "written late" });
+    expect(check.json.manifest).toEqual(await planManifest(truth));
+    // a write on top starts from the room as stored, and says so in its answer
+    const more = withRow(truth, 6, { status: "completed", progress: 1 });
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [more.tasks[6]], expectedRevision: revision + 1 });
+    expect(done.json.manifest).toEqual(await planManifest(more));
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(more));
+  });
+
+  it("another writer who took the lock first: one 412, a fresh read, and both changes kept", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(10));
+    const next = withRow(desired, 7, { status: "completed", progress: 1 });
+    db.beforeRequest = (method, path) => {
+      if (method === "PUT" && path === `rooms/${roomId}/meta/revision`) {
+        db.beforeRequest = null; // another server instance locks and writes its row first
+        db.write(`rooms/${roomId}/meta/revision`, revision + 1);
+        db.write(`rooms/${roomId}/data/tasks/2/label`, "the other writer's row");
+      }
+    };
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [next.tasks[7]] });
+    expect(done.status).toBe(200);
+    expect(done.json.revision).toBe(revision + 2);
+    const both = withRow(next, 2, { label: "the other writer's row" });
+    expect(done.json.manifest).toEqual(await planManifest(both));
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(both));
+  });
+
+  it("with ETags this server cannot compute, writes still land and reads stay right (they only cost a full answer)", async () => {
+    db.etagSalt = "-other-form";
+    const { roomId, revision, desired } = await engineRoom(labels(12));
+    const next = withRow(desired, 2, { status: "completed", progress: 1 });
+    const u0 = db.uploads.length;
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [next.tasks[2]], expectedRevision: revision });
+    expect(done.status).toBe(200);
+    // the first lock is refused showing the same number and its real ETag; the second takes it
+    expect(writesSince(u0).map((u) => `${u.method} ${u.path}`)).toEqual([
+      `PUT rooms/${roomId}/meta/revision`,
+      `PUT rooms/${roomId}/meta/revision`,
+      "PATCH "
+    ]);
+    expect(db.read(`rooms/${roomId}/meta/revision`)).toBe(revision + 1);
+    const check = await call("GET", `/v1/plans/${roomId}/manifest`);
+    expect(check.json.manifest).toEqual(await planManifest(next));
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(next));
+  });
+
+  it("the plan's meta is written by its changed leaves: a new tombstone, not the whole meta", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(6));
+    const meta1 = { ...desired.meta, tombstones: { old: { deletedAt: "2026-12-01T00:00:00.000Z", entityType: "task" } } };
+    expect((await call("POST", `/v1/plans/${roomId}/batch`, { meta: meta1, expectedRevision: revision })).status).toBe(200);
+    const meta2 = { ...meta1, tombstones: { ...meta1.tombstones, gone: { deletedAt: "2026-12-05T00:00:00.000Z", entityType: "task" } } };
+    const u0 = db.uploads.length;
+    expect((await call("POST", `/v1/plans/${roomId}/batch`, { meta: meta2, expectedRevision: revision + 1 })).status).toBe(200);
+    const patch = JSON.parse(writesSince(u0)[1].body) as Record<string, unknown>;
+    expect(Object.keys(patch).filter((k) => k.includes("/data/"))).toEqual([`rooms/${roomId}/data/meta/tombstones/gone`]);
+    expect((db.read(`rooms/${roomId}/data/meta/tombstones`) as Record<string, unknown>).old).toBeDefined();
+  });
+
+  it("rows removed at the end, added, and reordered all land as stored by the whole-room path", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(8));
+    const extra = plan("x", ["New A", "New B"]).tasks.map((t, i) => ({ ...t, id: `new-${i}` }));
+    const added = await call("POST", `/v1/plans/${roomId}/batch`, {
+      upserts: extra,
+      deletes: ["cm-2"],
+      order: ["new-1", "cm-0", "cm-1", "cm-3", "cm-4", "cm-5", "cm-6", "cm-7", "new-0"],
+      expectedRevision: revision
+    });
+    expect(added.status).toBe(200);
+    const stored = (db.read(`rooms/${roomId}/data`) as { tasks: Array<{ id: string; _deleted?: boolean }> }).tasks;
+    expect(stored.filter((t) => !t._deleted).map((t) => t.id)).toEqual(["new-1", "cm-0", "cm-1", "cm-3", "cm-4", "cm-5", "cm-6", "cm-7", "new-0"]);
+    expect(stored.find((t) => t.id === "cm-2")?._deleted).toBe(true);
+    expect(added.json.manifest).toEqual((await call("GET", `/v1/plans/${roomId}/manifest`)).json.manifest);
+    // a replace that drops rows (removal allowed) shortens the stored list, with no hole
+    const replaced = await call("PUT", `/v1/plans/${roomId}`, { plan: enginePlan(labels(3)), allowTaskRemoval: true });
+    expect(replaced.status).toBe(200);
+    const list = (db.read(`rooms/${roomId}/data`) as { tasks: unknown[] }).tasks;
+    expect(Array.isArray(list) && list.every((t) => t !== null && t !== undefined)).toBe(true);
+    expect((await call("GET", `/v1/plans/${roomId}`)).json.plan.tasks.map((t: { id: string }) => t.id)).toEqual(["cm-0", "cm-1", "cm-2"]);
+    expect(await storedHash(roomId)).toBe(await canonicalPlanHash(enginePlan(labels(3))));
+  });
+
+  it("a room people edit keeps the whole-room compare-and-set (no revision lock)", async () => {
+    const { roomId, revision } = await cachedRoom(["York", "UIUC"]);
+    const u0 = db.uploads.length;
+    const done = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [plan("Board", ["York", "UIUC 2"]).tasks[1]], expectedRevision: revision });
+    expect(done.status).toBe(200);
+    const writes = writesSince(u0).map((u) => `${u.method} ${u.path}`);
+    expect(writes).toContain(`PUT rooms/${roomId}/data`);
+    expect(writes).not.toContain(`PUT rooms/${roomId}/meta/revision`);
+  });
+
+  it("any key but the engine's gets 403 ENGINE_OWNED_ROOM on every write to an engine-owned room; reads stay allowed", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(4));
+    const before = JSON.stringify(db.read(`rooms/${roomId}`));
+    const task = { ...desired.tasks[1], label: "changed by another key" };
+    const attempts: Array<[string, string, unknown]> = [
+      ["POST", `/v1/plans/${roomId}/batch`, { upserts: [task], expectedRevision: revision }],
+      ["PUT", `/v1/plans/${roomId}`, { plan: desired }],
+      ["PATCH", `/v1/plans/${roomId}`, { title: "Renamed" }],
+      ["DELETE", `/v1/plans/${roomId}`, undefined],
+      ["POST", `/v1/plans/${roomId}/tasks`, { ...task, id: "new-one" }],
+      ["PATCH", `/v1/plans/${roomId}/tasks/cm-1`, { label: "x" }],
+      ["DELETE", `/v1/plans/${roomId}/tasks/cm-1`, undefined]
+    ];
+    for (const [method, path, body] of attempts) {
+      const refused = await call(method, path, body, OTHER_KEY);
+      expect([method, path, refused.status, refused.json.error?.code]).toEqual([method, path, 403, "ENGINE_OWNED_ROOM"]);
+    }
+    const mcp = await call(
+      "POST",
+      "/v1/mcp",
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "jantt_cloud_update_task", arguments: { roomId, taskId: "cm-1", patch: { label: "x" } } } },
+      OTHER_KEY
+    );
+    expect(mcp.json.result.isError).toBe(true);
+    expect(mcp.json.result.content[0].text).toContain("kept by the Coldimail engine");
+    expect(JSON.stringify(db.read(`rooms/${roomId}`))).toBe(before);
+
+    expect((await call("GET", `/v1/plans/${roomId}`, undefined, OTHER_KEY)).status).toBe(200);
+    expect((await call("GET", `/v1/plans/${roomId}/manifest`, undefined, OTHER_KEY)).status).toBe(200);
+    expect((await call("GET", "/v1/plans", undefined, OTHER_KEY)).json.plans.map((p: { roomId: string }) => p.roomId)).toContain(roomId);
+    // the engine's own key still writes
+    expect((await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [task], expectedRevision: revision })).status).toBe(200);
+  });
+
+  it("no other key may make a room engine-owned, by create or by a write carrying the flag", async () => {
+    const created = await call("POST", "/v1/plans", { title: "Board", plan: enginePlan(labels(2)) }, OTHER_KEY);
+    expect([created.status, created.json.error?.code]).toEqual([403, "ENGINE_OWNED_ROOM"]);
+    const plain = await call("POST", "/v1/plans", { title: "Plain", plan: plan("Plain", ["Duke"]) }, OTHER_KEY);
+    const roomId = plain.json.roomId as string;
+    const marked = await call("POST", `/v1/plans/${roomId}/batch`, { meta: { title: "Plain", engineOwned: true } }, OTHER_KEY);
+    expect([marked.status, marked.json.error?.code]).toEqual([403, "ENGINE_OWNED_ROOM"]);
+    expect((db.read(`rooms/${roomId}/meta`) as Record<string, unknown>).engineOwned).toBeUndefined();
+  });
+
+  it("with no engine key configured, no key may change an engine-owned room", async () => {
+    const { roomId, revision, desired } = await engineRoom(labels(3));
+    env = { FIREBASE_DATABASE_URL: DB };
+    const refused = await call("POST", `/v1/plans/${roomId}/batch`, { upserts: [desired.tasks[0]], expectedRevision: revision });
+    expect([refused.status, refused.json.error?.code]).toEqual([403, "ENGINE_OWNED_ROOM"]);
   });
 
   it("the room cache counts the memory a text takes, two bytes per character in any alphabet", () => {
