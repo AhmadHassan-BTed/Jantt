@@ -104,9 +104,9 @@ describe("StaleCopyDialog", () => {
     const dialog = document.querySelector('[role="alertdialog"]')!;
     expect(dialog.textContent).toContain("Your copy is older than the cloud copy");
     expect(dialog.textContent).toContain("so it was not saved");
-    // The list is measured from the cloud copy this copy started from (its merge base): say so.
-    expect(dialog.textContent).toContain("Tasks that differ from the cloud copy yours started from");
-    expect(dialog.textContent).toContain("different from the cloud copy it started from");
+    // The list is measured from the last cloud copy this device synced (its merge base): say so.
+    expect(dialog.textContent).toContain("Tasks that differ from the last cloud copy this device synced");
+    expect(dialog.textContent).toContain("different from the last cloud copy this device synced");
     const groups = Array.from(dialog.querySelectorAll(".copilot-diff-group-label")).map((g) => g.textContent);
     expect(groups).toEqual(["Missing from your copy (1)", "Different in your copy (1)", "Only in your copy (1)"]);
     const items = Array.from(dialog.querySelectorAll(".copilot-diff-item")).map((li) => li.textContent);
@@ -141,7 +141,7 @@ describe("StaleCopyDialog", () => {
     const dialog = document.querySelector('[role="alertdialog"]')!;
     expect(dialog.textContent).toContain("Your copy is older than the cloud copy");
     expect(dialog.textContent).toContain("Tasks that differ from the cloud");
-    expect(dialog.textContent).not.toContain("started from");
+    expect(dialog.textContent).not.toContain("this device synced");
     expect(dialog.textContent).not.toContain("—");
   });
 

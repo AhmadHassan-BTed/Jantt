@@ -15,8 +15,8 @@ const COPY: Record<StaleCopyReason, { title: string; intro: string; listTitle: s
   "older-copy": {
     title: "Your copy is older than the cloud copy",
     intro:
-      "Saving the copy on this device would undo work that is already in the cloud, so it was not saved. These are the tasks where your copy is different from the cloud copy it started from:",
-    listTitle: "Tasks that differ from the cloud copy yours started from",
+      "Saving the copy on this device would undo work that is already in the cloud, so it was not saved. These are the tasks where your copy is different from the last cloud copy this device synced:",
+    listTitle: "Tasks that differ from the last cloud copy this device synced",
     keep: KEEP_LISTED
   },
   "both-changed": {
@@ -55,8 +55,8 @@ const LABELS: Record<StaleCopyReason, { added: string; modified: string; removed
  * the tasks that differ, then offers to use the cloud copy, keep these changes, or decide later.
  */
 export const StaleCopyDialog: React.FC<StaleCopyDialogProps> = ({ prompt, onChoose }) => {
-  // An older copy is listed against the cloud copy it started from (its merge base) when that is
-  // known, else against the cloud copy: say which, so the list reads true.
+  // An older copy is listed against the last cloud copy this device synced (its merge base) when
+  // that is known, else against the cloud copy: say which, so the list reads true.
   const copy = prompt.reason === "older-copy" && prompt.listedFrom === "cloud" ? OLDER_COPY_FROM_CLOUD : COPY[prompt.reason];
   return (
     <PlanDiffDialog
