@@ -452,7 +452,8 @@ export function App() {
   readOnlyRef.current = { isViewer, isPendingLoginEditor };
   // meta.hideCounts: view-only viewers see no task count, so the Health view (its totals are task
   // counts) is not offered to them and dialogs leave the counts out.
-  const hideCountsForViewer = shouldHideCounts(editor.parsedData?.meta, isReadOnly);
+  // An owner or editor of an engine-owned room is view only, yet keeps an editor's counts.
+  const hideCountsForViewer = shouldHideCounts(editor.parsedData?.meta, isReadOnly && !roomSync.isEngineLockedEditor);
   const isRoomOwner = Boolean(roomSync.activeRoomId && ownedRooms.some((r) => r.roomId === roomSync.activeRoomId));
   const activeRoomTitle =
     ownedRooms.find((r) => r.roomId === roomSync.activeRoomId)?.title ||

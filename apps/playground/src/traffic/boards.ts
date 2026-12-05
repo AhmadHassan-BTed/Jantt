@@ -4,11 +4,14 @@ import type { JanttData } from "@jantt/core";
  * Synthetic boards of a given JSON size, shaped like the real ones: the team board (about 450 KB,
  * about 150 tasks with long notes) and a client board (about 60 KB, about 60 universities).
  */
-export function makeBoard(targetBytes: number, bytesPerTask: number, title = "Board"): JanttData {
+export function makeBoard(targetBytes: number, bytesPerTask: number, title = "Board", tombstones = 0): JanttData {
   const filler = "Professor replied about the funding call; documents listed in the portal; follow up after the interview. ";
   const tasks: JanttData["tasks"] = [];
+  // A real board's meta keeps a tombstone per deleted task (up to 1000, never purged yet).
+  const stones: Record<string, { deletedAt: string; entityType: string }> = {};
+  for (let i = 0; i < tombstones; i++) stones[`gone-${String(i).padStart(4, "0")}`] = { deletedAt: "2026-11-30T10:00:00.000Z", entityType: "task" };
   const plan = {
-    meta: { title, autoCascade: false, scale: "week" },
+    meta: { title, autoCascade: false, scale: "week", ...(tombstones ? { tombstones: stones } : {}) },
     categories: {
       apply: { label: "Applying", color: "#0EA5E9" },
       wait: { label: "Awaiting", color: "#6366F1" },

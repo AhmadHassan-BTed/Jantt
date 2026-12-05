@@ -759,18 +759,17 @@ function isFreshTaskEdit(base: Record<string, unknown>, next: Record<string, unk
   if (base._deleted && !next._deleted) return false;
   const nextStamps = (next.fieldTimestamps ?? {}) as Record<string, unknown>;
   const baseStamps = (base.fieldTimestamps ?? {}) as Record<string, unknown>;
-  const baseUpdated = stampTime(base.updatedAt);
-  // No stamp goes back or goes away (a copy with older stamps would lose later edits in merges).
-  if (stampTime(next.updatedAt) < baseUpdated) return false;
+  // No field stamp goes back or goes away (a copy with older stamps would lose later edits in merges).
   for (const [key, stamp] of Object.entries(baseStamps)) {
     if (!(stampTime(nextStamps[key]) >= stampTime(stamp))) return false;
   }
+  // Field stamps only: a task's `updatedAt` is filled in at save time when missing, so it is no clock.
   for (const key of new Set([...Object.keys(base), ...Object.keys(next)])) {
     if (TASK_BOOKKEEPING_KEYS.has(key) || isSamePlanData(base[key], next[key])) continue;
     const mine = stampTime(nextStamps[key]);
     if (!Number.isFinite(mine)) return false;
     const theirs = stampTime(baseStamps[key]);
-    if (Number.isFinite(theirs) ? mine <= theirs : Number.isFinite(baseUpdated) && mine <= baseUpdated) return false;
+    if (Number.isFinite(theirs) && mine <= theirs) return false;
   }
   return true;
 }

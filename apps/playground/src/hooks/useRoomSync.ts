@@ -193,14 +193,19 @@ function restoreLocalValues(plan: JanttData, conflicts: ConflictRecord[]): { dat
  * Access as the database rules grant it: only `meta.ownerUid` is the owner, members with role
  * "editor" may edit, and any other member record is read-only.
  */
-function deriveAccess(room: FullRoomPayload, user: UserProfile | null | undefined): { isMember: boolean; role: RoomRole } {
-  if (!user) return { isMember: false, role: "viewer" };
+function deriveAccess(
+  room: FullRoomPayload,
+  user: UserProfile | null | undefined
+): { isMember: boolean; role: RoomRole; engineLocked: boolean } {
+  if (!user) return { isMember: false, role: "viewer", engineLocked: false };
   // Only the server writes an engine-owned room's plan (the rules refuse everyone else): view only,
-  // so nothing is ever saved or retried from here, owner included.
+  // so nothing is ever saved or retried from here, owner included. `engineLocked` marks an owner or
+  // editor held to view only by that lock (they keep what editors see, such as task counts).
   const engineOwned = room.meta?.engineOwned === true;
-  if (room.meta?.ownerUid === user.uid) return { isMember: true, role: engineOwned ? "viewer" : "collaborator" };
+  if (room.meta?.ownerUid === user.uid) return { isMember: true, role: engineOwned ? "viewer" : "collaborator", engineLocked: engineOwned };
   const member = room.members?.[user.uid];
-  return { isMember: Boolean(member), role: member?.role === "editor" && !engineOwned ? "collaborator" : "viewer" };
+  const editor = member?.role === "editor";
+  return { isMember: Boolean(member), role: editor && !engineOwned ? "collaborator" : "viewer", engineLocked: editor && engineOwned };
 }
 
 function removeRoomParams(url: URL): boolean {
@@ -258,6 +263,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const [lastSyncTime, setLastSyncTime] = useState<Date>(() => new Date());
   const [onlineUsers, setOnlineUsers] = useState<RoomPresence[]>([]);
   const [isActiveRoomMember, setIsActiveRoomMember] = useState(false);
+  /** The owner or an editor of the active room, held to view only because the room is engine-owned. */
+  const [isEngineLockedEditor, setIsEngineLockedEditor] = useState(false);
   /** Edits of this user that merges with teammates' changes replaced, until restored or dismissed. */
   const [syncConflicts, setSyncConflicts] = useState<ConflictRecord[]>([]);
   /** True while the tab has been hidden long enough to stop listening to the room (see roomStreamTiming). */
@@ -466,10 +473,12 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const proj = getActiveProject();
       if (!user || !proj || proj.source !== "room" || proj.roomId !== ctx.roomId) {
         setIsActiveRoomMember(false);
+        setIsEngineLockedEditor(false);
         return;
       }
-      const { isMember, role } = deriveAccess(room, user);
+      const { isMember, role, engineLocked } = deriveAccess(room, user);
       setIsActiveRoomMember(isMember);
+      setIsEngineLockedEditor(engineLocked);
       const lostMembership = !isMember && memberSeenRef.current === ctx.roomId;
       memberSeenRef.current = isMember ? ctx.roomId : null;
       if (proj.role === role && !lostMembership) return;
@@ -960,7 +969,11 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   // Re-apply the latest snapshot when the signed-in account changes (sign-in, sign-out,
   // profile load): access is re-evaluated and edits held while signed out get merged.
   const userUid = userProfile?.uid ?? null;
+  const streamPausedRef = useRef(streamPaused);
+  streamPausedRef.current = streamPaused;
   useEffect(() => {
+    // A paused hidden tab holds an old snapshot: it is applied again from the fresh one on resume.
+    if (streamPausedRef.current) return;
     const ctx = ctxRef.current;
     const snap = lastSnapshotRef.current;
     if (ctx && snap && snap.roomId === ctx.roomId) handleSnapshotRef.current(snap.roomId, snap.room);
@@ -1317,6 +1330,8 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     isPendingLoginEditor,
     /** True when the signed-in user is the owner or on the active room's member list. */
     isActiveRoomMember,
+    /** True when the owner or an editor views an engine-owned room (view only for everyone). */
+    isEngineLockedEditor: Boolean(activeRoomId) && isEngineLockedEditor,
     activeSecretKey,
     onlineUsers,
     allowViewerForks: !activeRoomId || activeProj?.allowViewerForks !== false,

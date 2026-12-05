@@ -28,6 +28,10 @@ JSON
 # The traffic cases measure bytes, not rules: they connect with the emulator's admin token. The
 # rules cases load database.rules.json into their own namespace.
 echo '{"rules": {".read": false, ".write": false}}' > "$dir/database.rules.json"
+# Never measure (and wipe) another process's emulator: the ports must be free.
+for p in "$port" $((port + 1)) $((port + 2)); do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then echo "port $p is in use; set TRAFFIC_EMULATOR_PORT to a free port" >&2; exit 1; fi
+done
 node="$(find_node)"; fb="$(find_firebase_bin)"
 export PATH="$(dirname "$node"):$PATH"
 emu_pid=""
@@ -43,10 +47,12 @@ trap cleanup EXIT
   else exec setsid nice -n 15 npx --yes "firebase-tools@$FIREBASE_TOOLS_VERSION" emulators:start --only database --project demo-traffic; fi
 ) > "$dir/emulator.log" 2>&1 &
 emu_pid=$!
+ready=""
 for _ in $(seq 1 120); do
-  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then break; fi
   kill -0 "$emu_pid" 2>/dev/null || { cat "$dir/emulator.log" >&2; exit 1; }
+  if grep -q "All emulators ready" "$dir/emulator.log" && (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then ready=1; break; fi
   sleep 1
 done
+[ -n "$ready" ] || { echo "the emulator did not start in 120 s" >&2; cat "$dir/emulator.log" >&2; exit 1; }
 cd "$here/.."
 TRAFFIC_EMULATOR_PORT="$port" nice -n 15 npx vitest run --config vitest.traffic.config.ts "$@"

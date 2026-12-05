@@ -51,12 +51,20 @@ const LIMITS: Record<string, number | Record<string, number>> = {
   "c edit 450 KB, 1 tab": 24 * KB,
   "c edit 450 KB, 3 tabs": 72 * KB,
   "c edit 60 KB, 3 tabs": 48 * KB,
+  // Only the commit's meta stamps travel with an edit, not the rest of meta.
+  "c edit 450 KB with 600 tombstones, 3 tabs": 72 * KB,
   // The API's side is the cloud API's own (its conditional PUT is answered with the whole plan).
   "d api replace 450 KB, 1 tab": { tab1: 560 * KB, api: 560 * KB },
   "d api update 450 KB, 1 tab": { tab1: 560 * KB, api: 560 * KB },
   "d api replace 60 KB, 1 tab": { tab1: 80 * KB, api: 80 * KB },
   "d api update 60 KB, 1 tab": { tab1: 80 * KB, api: 80 * KB },
-  "e stale + fresh tab, 450 KB": 2400 * KB,
+  "d api replace 450 KB, 1 tab (no server cache)": { tab1: 560 * KB, api: 1100 * KB },
+  "d api update 450 KB, 1 tab (no server cache)": { tab1: 560 * KB, api: 1100 * KB },
+  "d api replace 60 KB, 1 tab (no server cache)": { tab1: 80 * KB, api: 160 * KB },
+  "d api update 60 KB, 1 tab (no server cache)": { tab1: 80 * KB, api: 160 * KB },
+  // The stale tab's unstamped edit and its edit racing the fresh tab's both take the whole-plan
+  // merge (2 x 3 plan downloads); the fresh tab's edit is written alone.
+  "e stale + fresh tab, 450 KB": 3600 * KB,
   "f page load 450 KB (cached copy)": 560 * KB,
   "f page load 450 KB (link)": 560 * KB,
   "g concurrent edits of one task, 450 KB": { tab1: 1500 * KB, tab2: 1500 * KB },
@@ -344,6 +352,7 @@ async function measure(name: string, roomId: string | null, action: () => Promis
   rows.push(row);
   console.log(`[traffic] ${name}: ${(row.bytes / KB).toFixed(1)} KB ${JSON.stringify(perClient)} saves=${row.saves}`);
   const limit = LIMITS[name];
+  if (CHECK) expect(limit, `${name} has no byte limit in LIMITS`).toBeDefined();
   if (CHECK && typeof limit === "number") expect(row.bytes, name).toBeLessThanOrEqual(limit);
   if (CHECK && limit && typeof limit === "object") {
     for (const [label, max] of Object.entries(limit)) expect(perClient[label] ?? 0, `${name}: ${label}`).toBeLessThanOrEqual(max);
@@ -385,6 +394,7 @@ async function apiClient(cacheBytes: number) {
 describe.skipIf(!EMU_PORT)("database download per case (emulator)", () => {
   const big = makeBoard(450 * KB, 3000, "Team board");
   const small = makeBoard(60 * KB, 1000, "Client board");
+  const heavyMeta = makeBoard(450 * KB, 3000, "Team board, 600 tombstones", 600);
 
   beforeAll(async () => {
     proxy = new ByteProxy(EMU_PORT);
@@ -429,7 +439,8 @@ describe.skipIf(!EMU_PORT)("database download per case (emulator)", () => {
   it("(c) one human edit with 1 and with 3 tabs open", async () => {
     for (const [board, size, counts] of [
       [big, "450 KB", [1, 3]],
-      [small, "60 KB", [3]]
+      [small, "60 KB", [3]],
+      [heavyMeta, "450 KB with 600 tombstones", [3]]
     ] as const) {
       for (const count of counts) {
         const room = await seedRoom(board);

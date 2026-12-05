@@ -712,6 +712,15 @@ describe("rooms: creation, reads, saves", () => {
     expect(db.set(alice.auth, `rooms/${ROOM}/meta/title`, "Renamed")).toBe(true);
   });
 
+  it("lets members use an engine-owned room that has no plan yet (presence, rename)", () => {
+    db.seed(`rooms/${ROOM}/meta/engineOwned`, true);
+    db.seed(`rooms/${ROOM}/data`, null);
+    expect(db.set(carol.auth, `rooms/${ROOM}/presence/${carol.uid}`, presence(carol))).toBe(true);
+    expect(db.set(carol.auth, `rooms/${ROOM}/presence/${carol.uid}`, null)).toBe(true);
+    expect(db.set(alice.auth, `rooms/${ROOM}/meta/title`, "Renamed")).toBe(true);
+    expect(db.set(alice.auth, `rooms/${ROOM}/data`, PLAN)).toBe(false);
+  });
+
   it("lets no client turn the engine lock on; rooms without it are unchanged", () => {
     expect(db.set(alice.auth, `rooms/${ROOM}/meta/engineOwned`, true)).toBe(false);
     expect(db.set(bob.auth, `rooms/${ROOM}/data`, { ...PLAN, meta: { title: "edited" } })).toBe(true);

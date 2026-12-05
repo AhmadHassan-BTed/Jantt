@@ -214,6 +214,8 @@ describe("useRoomSync", () => {
     payload.meta.engineOwned = true;
     await emitRoom(payload);
     expect(latest.sync.activeRoomRole).toBe("viewer");
+    // View only, but still the room's owner or editor (who keep the counts a viewer may not see).
+    expect(latest.sync.isEngineLockedEditor).toBe(true);
     expect(toasts.some((t) => /updated automatically/.test(t))).toBe(true);
     await act(async () => latest.setParsed(plan([{ label: "edited here" }])));
     await settle(120000);

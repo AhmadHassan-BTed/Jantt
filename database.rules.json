@@ -84,7 +84,7 @@
       "$roomId": {
         ".read": true,
         ".write": "auth != null && auth.token.firebase.sign_in_provider === 'github.com' && ((!data.exists() && newData.child('meta/ownerUid').val() === auth.uid) || data.child('meta/ownerUid').val() === auth.uid) && (newData.exists() || data.child('meta/engineOwned').val() !== true)",
-        ".validate": "newData.hasChild('meta') && (!data.child('meta/ownerUid').isString() || !data.child('members/' + data.child('meta/ownerUid').val()).exists() || newData.child('members/' + data.child('meta/ownerUid').val()).exists()) && (data.child('meta/engineOwned').val() !== true || newData.child('data').exists())",
+        ".validate": "newData.hasChild('meta') && (!data.child('meta/ownerUid').isString() || !data.child('members/' + data.child('meta/ownerUid').val()).exists() || newData.child('members/' + data.child('meta/ownerUid').val()).exists()) && (data.child('meta/engineOwned').val() !== true || !data.child('data').exists() || newData.child('data').exists())",
         "meta": {
           ".validate": "newData.hasChildren(['roomId', 'ownerUid', 'title']) && (data.child('engineOwned').val() !== true || newData.child('engineOwned').val() === true)",
           "roomId": { ".validate": "newData.val() === $roomId" },
