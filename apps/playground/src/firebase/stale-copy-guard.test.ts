@@ -323,6 +323,28 @@ describe("plan settings and other parts both sides changed (withRoomOtherPartVal
     expect(conflicts.find((c) => c.entityId === "meta" && c.field === "title")?.resolvedValue).toBe("Room title");
   });
 
+  it("keeps the room's value of a note field both edited without field stamps, not of a stamped one", () => {
+    const note = (extra: Record<string, unknown>) => ({ id: "n1", title: "Note", content: "Text", ...extra });
+    const notes = (n: Record<string, unknown>) => ({ ...planOf([]), notes: [n] }) as unknown as JanttData;
+    const start = notes(note({ updatedAt: "2026-01-01T10:00:00.000Z" }));
+    // The copy's note was edited last (its text), so the merge takes its title too.
+    const copyNote = notes(note({ title: "Copy title", content: "Copy text", updatedAt: "2026-01-03T10:00:00.000Z" }));
+    const roomNote = notes(note({ title: "Room title", updatedAt: "2026-01-02T10:00:00.000Z" }));
+    const merge = reconcilePlans(start, copyNote, roomNote, { clientId: "@x" });
+    expect((merge.mergedData.notes as Array<Record<string, unknown>>)[0].title).toBe("Copy title");
+    const { data, conflicts } = withRoomOtherPartValues(merge, roomNote);
+    const merged = (data.notes as Array<Record<string, unknown>>)[0];
+    expect([merged.title, merged.content]).toEqual(["Room title", "Copy text"]);
+    expect(conflicts.find((c) => c.type === "note" && c.field === "title")?.resolution).toBe("remote");
+    // Stamped titles are ordered by their stamps, as the merge did.
+    const stamped = (n: JanttData, at: string) =>
+      notes({ ...(n.notes as Array<Record<string, unknown>>)[0], fieldTimestamps: { title: at } });
+    const stampedCopy = stamped(copyNote, "2026-01-03T10:00:00.000Z#x");
+    const stampedRoom = stamped(roomNote, "2026-01-02T10:00:00.000Z#r");
+    const stampedMerge = reconcilePlans(start, stampedCopy, stampedRoom, { clientId: "@x" });
+    expect(withRoomOtherPartValues(stampedMerge, stampedRoom).data).toBe(stampedMerge.mergedData);
+  });
+
   it("leaves parts only one side changed, and a merge without such conflicts as it is", () => {
     const renamed = plan({ meta: { title: "Copy title" } }, "2026-01-03T10:00:00.000Z");
     const rescaled = plan({ meta: { scale: "month" } }, "2026-01-02T10:00:00.000Z");

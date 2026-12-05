@@ -351,7 +351,58 @@ function dayOldNoteEditVsDeletion(form: "stamps" | "notes-view") {
   return { base, project: roomProject(copy, base), deletedHourAgo };
 }
 
+/**
+ * X's pending edit of note n1 (`patch`, the note last edited at `copyAt`), stored with its base and
+ * the notes listed as X's own. Notes made in the app carry `updatedAt`, no field stamps (NotesView).
+ */
+function pendingNoteEdit(patch: Record<string, unknown>, copyAt: string) {
+  const base = { ...B, notes: [{ id: "n1", title: "Note 1", content: "Base text", updatedAt: iso(-48 * 60) }] } as unknown as JanttData;
+  const notes = [{ ...(base.notes as unknown as Array<Record<string, unknown>>)[0], ...patch, updatedAt: copyAt }];
+  const copy = {
+    ...base,
+    notes,
+    meta: { ...base.meta, updatedAt: copyAt, sync: { updatedAt: copyAt, clientId: "peer-x", revision: 8 } }
+  } as unknown as JanttData;
+  saveRoomBase(PROJECT_ID, {
+    hash: calculatePlanHash(base),
+    revision: 7,
+    data: base,
+    format: ROOM_BASE_FORMAT,
+    own: { notes: calculatePlanHash({ tasks: [], notes } as unknown as JanttData) }
+  });
+  return { base, project: roomProject(copy, base) };
+}
+/** The room after a teammate retitled note n1 at `at` (by the teammate's clock). */
+const teammateNoteTitle = (base: JanttData, at: string) =>
+  ({ ...base, notes: [{ ...(base.notes as unknown as Array<Record<string, unknown>>)[0], title: "Team title", updatedAt: at }] }) as unknown as JanttData;
+const noteOf = (plan: JanttData, id: string) => (plan.notes as unknown as Array<Record<string, unknown>>).find((n) => n.id === id);
+
 describe("newer cloud data a merge must not replace silently", { timeout: 30000 }, () => {
+  it("N1 correct clocks: X retitled note n1 yesterday and edited its text 5 min ago; a teammate retitled it 10 min ago", async () => {
+    const { base, project } = pendingNoteEdit({ title: "X title", content: "X text" }, iso(-5));
+    seedRoom(base);
+    await openTab(project);
+    fake.setAt(ROOM_DATA, teammateNoteTitle(base, iso(-10)));
+    await wait(1500);
+    const n1 = noteOf(roomData(), "n1");
+    const s = JSON.stringify(state({ n1 }));
+    expect(n1?.title, s).toBe("Team title");
+    expect(n1?.content, s).toBe("X text");
+    expect(told(), s).toBe(true);
+    expect(tab.sync.staleCopyPrompt, s).toBeNull();
+  });
+
+  it("N2 a teammate 2 h fast retitled note n1 today vs X's day-old pending retitle (client-side merge)", async () => {
+    const { base, project } = pendingNoteEdit({ title: "X title" }, iso(-24 * 60));
+    seedRoom(teammateNoteTitle(base, iso(120)));
+    await openTab(project);
+    await wait(1500);
+    const n1 = noteOf(roomData(), "n1");
+    const s = JSON.stringify(state({ n1 }));
+    expect(n1?.title, s).toBe("Team title");
+    expect(told(), s).toBe(true);
+  });
+
   it("G1 a teammate's edit made through the API today vs X's day-old pending edit (server-side merge): kept, X is asked", async () => {
     await asleepTabSavesOver(apiEdit());
     const s = JSON.stringify(state({ room: roomLabels() }));

@@ -570,6 +570,20 @@ function withEntry(container: unknown, id: string, entry: unknown, isList: boole
 }
 
 /**
+ * Whether `conflict` is a field of a note that both the merge result and the room hold live and
+ * that carries no field stamp on either side (the merge ordered it by the notes' `updatedAt`).
+ */
+function isUnstampedNoteField(conflict: ConflictRecord, merged: JanttData, room: JanttData): boolean {
+  if (conflict.type !== "note" || typeof conflict.field !== "string") return false;
+  const mergedNote = entryOf(merged.notes, conflict.entityId, true);
+  const roomNote = entryOf(room.notes, conflict.entityId, true);
+  if (!isPlainRecord(mergedNote) || !isPlainRecord(roomNote) || mergedNote._deleted || roomNote._deleted) return false;
+  const stamped = (note: Record<string, unknown>) =>
+    isPlainRecord(note.fieldTimestamps) && readTimestamp(note.fieldTimestamps[conflict.field as string]) !== undefined;
+  return !stamped(mergedNote) && !stamped(roomNote);
+}
+
+/**
  * Plan settings, categories, people, teams, documents and calendars carry no stamps of their own.
  * When a copy and the room both changed one since the copy's base, `reconcilePlans` takes the value
  * of the plan saved last (`meta.sync.updatedAt`), which says nothing about when that value changed
@@ -578,6 +592,11 @@ function withEntry(container: unknown, id: string, entry: unknown, isList: boole
  * room's stays: `merge`'s plan with the room's value back wherever it took the copy's (its "meta"
  * conflicts resolved "local"), and its conflicts with those resolved "remote", so this device
  * lists them among its edits that newer ones replaced (Version History and a toast).
+ *
+ * Notes edited in the app carry no field stamps either (only `updatedAt`, the note's last edit): a
+ * note field both changed is ordered by those, with the same flaw (a title edited yesterday and a
+ * text edited today count as today). The room's value of such a field stays too. A note field
+ * that carries a stamp on either side was ordered by it and is left as the merge decided.
  */
 export function withRoomOtherPartValues(
   merge: { mergedData: JanttData; conflicts: ConflictRecord[] },
@@ -587,7 +606,7 @@ export function withRoomOtherPartValues(
   let data: Record<string, unknown> | null = null;
   const conflicts: ConflictRecord[] = [];
   for (const conflict of merge.conflicts) {
-    if (conflict.type !== "meta" || conflict.resolution !== "local") {
+    if (conflict.resolution !== "local" || (conflict.type !== "meta" && !isUnstampedNoteField(conflict, merge.mergedData, room))) {
       conflicts.push(conflict);
       continue;
     }
@@ -595,7 +614,16 @@ export function withRoomOtherPartValues(
     const slash = conflict.entityId.indexOf("/");
     const part = slash > 0 ? conflict.entityId.slice(0, slash) : conflict.entityId;
     let value: unknown;
-    if (conflict.entityId === "meta" && typeof conflict.field === "string") {
+    if (conflict.type === "note") {
+      // A field of a note both sides edited (see isUnstampedNoteField).
+      const field = conflict.field as string;
+      const roomNote = entryOf(room.notes, conflict.entityId, true) as Record<string, unknown>;
+      const current = entryOf(target.notes, conflict.entityId, true) as Record<string, unknown>;
+      value = roomNote[field];
+      const next = { ...current };
+      putKey(next, field, cloneValue(value));
+      target.notes = withEntry(target.notes, conflict.entityId, next, true);
+    } else if (conflict.entityId === "meta" && typeof conflict.field === "string") {
       // A plan setting.
       value = isPlainRecord(room.meta) ? room.meta[conflict.field] : undefined;
       const meta = { ...(isPlainRecord(target.meta) ? target.meta : {}) };
