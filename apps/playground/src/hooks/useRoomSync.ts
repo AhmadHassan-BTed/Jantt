@@ -841,6 +841,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     if (!activeRoomId) {
       ctxRef.current = null;
       setIsActiveRoomMember(false);
+      setIsEngineLockedEditor(false);
       clearLostEdits();
       report("idle", "");
       return;
@@ -873,6 +874,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     lastSnapshotRef.current = null;
     stashedSnapshotRef.current = null;
     setIsActiveRoomMember(false);
+    setIsEngineLockedEditor(false);
     clearLostEdits();
     report("syncing", "Connecting to room…");
 

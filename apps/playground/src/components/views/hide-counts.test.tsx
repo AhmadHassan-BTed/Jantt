@@ -56,9 +56,11 @@ interface Scenario {
   /** A member's own local filter settings (an active date and person filter). */
   memberFilters?: boolean;
   setActiveView?: (view: ActiveView) => void;
+  /** The app's decision (an engine-locked owner or editor is view only and keeps the counts). */
+  hideCounts?: boolean;
 }
 
-const routerProps = ({ data, isViewer, activeView = "kanban", isMobile = false, memberFilters = false, setActiveView = vi.fn() }: Scenario): ViewRouterProps => {
+const routerProps = ({ data, isViewer, activeView = "kanban", isMobile = false, memberFilters = false, setActiveView = vi.fn(), hideCounts }: Scenario): ViewRouterProps => {
   const liveTasks = data.tasks.filter((t) => !t._deleted);
   const dateFilter = {
     dateFilterMode: memberFilters ? "week" : "all",
@@ -137,6 +139,7 @@ const routerProps = ({ data, isViewer, activeView = "kanban", isMobile = false, 
     project: { activeProjectId: "p", fileInputRef: { current: null }, handleCreateLocalCopyFromData: vi.fn() } as unknown as ViewRouterProps["project"],
     isMobile,
     isViewer,
+    hideCounts,
     onPromptFork: vi.fn()
   };
 };
@@ -245,6 +248,15 @@ describe("hideCounts: editors and plans without the switch keep their counts", (
     expect(searchPlaceholder()).toBe("Search 3 tasks...");
     openFilters();
     expect(assigneeOptions()).toContain("Ana (2 tasks)");
+  });
+
+  it("an owner or editor of an engine-owned room (view only) still sees Kanban totals and the Health view", async () => {
+    await renderRouter({ data: plan(), isViewer: true, hideCounts: false }, ".kanban-column");
+    const totals = texts(".kanban-col-count");
+    expect(totals.length).toBe(5);
+    expect(totals[0]).toMatch(/^2/);
+    expect(viewTabs().some((t) => t.includes("Health"))).toBe(true);
+    expect(searchPlaceholder()).toBe("Search 3 tasks...");
   });
 
   it("an editor is offered the summary view with its totals", { timeout: 30000 }, async () => {

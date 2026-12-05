@@ -40,6 +40,8 @@ interface EditorPaneProps {
   handleExportCsv?: () => void;
   isMobile?: boolean;
   isViewer?: boolean;
+  /** Whether task counts are hidden (meta.hideCounts for a viewer); defaults to deciding from `isViewer`. */
+  hideCounts?: boolean;
   onPromptFork?: () => void;
   isPendingLoginEditor?: boolean;
   onOpenEditorLogin?: () => void;
@@ -72,6 +74,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   handleExportCsv,
   isMobile,
   isViewer = false,
+  hideCounts,
   onPromptFork,
   isPendingLoginEditor = false,
   onOpenEditorLogin
@@ -411,7 +414,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
               <CheckCircle2 size={16} className="diag-valid" />
               <span className="diag-valid">
                 {/* A plan with meta.hideCounts shows view-only viewers no task count. */}
-                {shouldHideCounts(parsedData?.meta, isViewer)
+                {(hideCounts ?? shouldHideCounts(parsedData?.meta, isViewer))
                   ? "Valid Jantt Plan"
                   : `Valid Jantt Plan (${parsedData?.tasks?.length || 0} tasks)`}
               </span>

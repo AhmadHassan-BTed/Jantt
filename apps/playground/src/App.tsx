@@ -1461,6 +1461,7 @@ export function App() {
           handleExportCsv={editor.handleExportCsv}
           isMobile={mobile.isMobile}
           isViewer={isReadOnly}
+          hideCounts={hideCountsForViewer}
           isPendingLoginEditor={isPendingLoginEditor}
           onOpenEditorLogin={() => setShowEditorLoginModal(true)}
           onPromptFork={handlePromptRestrictedAction}
@@ -1509,6 +1510,7 @@ export function App() {
                 project={project}
                 isMobile={mobile.isMobile}
                 isViewer={isReadOnly}
+                hideCounts={hideCountsForViewer}
                 onPromptFork={handlePromptRestrictedAction}
               />
             </ErrorBoundary>

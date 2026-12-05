@@ -460,6 +460,42 @@ describe("saveRoomDataAtomic: an open room saves only what the edit changed", ()
     stop();
   });
 
+  it("takes the whole-plan save for a dependency link (the merge prunes links to tasks deleted meanwhile)", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    const linked = edited(base, "Build", T2);
+    (linked.tasks[1] as Record<string, unknown>).dependsOn = "t1";
+    (linked.tasks[1].fieldTimestamps as Record<string, string>).dependsOn = `${T2}#alice`;
+    await saveRoomDataAtomic(ROOM, linked, alice, base);
+    expect(fake.state.transactions).toEqual([`rooms/${ROOM}/data`]);
+    stop();
+  });
+
+  it("takes the whole-plan save for an edit of two tasks, so a failed save writes none of it", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    const one = edited(base, "Build v2", T2);
+    const both = { ...one, tasks: [{ ...one.tasks[0], label: "Design v2", fieldTimestamps: { label: `${T2}#alice` } }, one.tasks[1]] } as JanttData;
+    await saveRoomDataAtomic(ROOM, both, alice, base);
+    expect(fake.state.transactions).toEqual([`rooms/${ROOM}/data`]);
+    stop();
+  });
+
+  it("writes nothing of the edit when its task changed in the room meanwhile", async () => {
+    const base = roomPlan();
+    const stop = await openRoom(base);
+    fake.setAt(`rooms/${ROOM}/data/tasks/1/label`, "Build by a teammate");
+    const next = edited(base, "Build v2", T2);
+    const writes: string[] = [];
+    const before = JSON.stringify(fake.getAt(`rooms/${ROOM}/data/meta`));
+    await saveRoomDataAtomic(ROOM, next, alice, base).catch(() => undefined);
+    for (const p of fake.state.transactions) if (p !== `rooms/${ROOM}/data`) writes.push(p);
+    // Only the task's compare-and-set ran (and refused); no commit meta was written before the merge.
+    expect(writes).toEqual([`rooms/${ROOM}/data/tasks/1`]);
+    expect(before).not.toBe("");
+    stop();
+  });
+
   it("takes the whole-plan save when the edit changes meta beyond the commit stamps (tombstones)", async () => {
     const base = roomPlan();
     const stop = await openRoom(base);

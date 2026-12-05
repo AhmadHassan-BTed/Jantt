@@ -70,6 +70,8 @@ export interface ViewRouterProps {
   project: ReturnType<typeof useProjectState>;
   isMobile?: boolean;
   isViewer?: boolean;
+  /** Whether task counts are hidden (meta.hideCounts for a viewer); defaults to deciding from `isViewer`. */
+  hideCounts?: boolean;
   onPromptFork?: () => void;
 }
 
@@ -144,6 +146,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
   project,
   isMobile,
   isViewer = false,
+  hideCounts: hideCountsProp,
   onPromptFork
 }) => {
   const [jumpToTodayCount, setJumpToTodayCount] = React.useState(0);
@@ -168,7 +171,8 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
 
   // A plan with meta.hideCounts shows view-only viewers no task count: the summary view (task
   // totals, schedule-health card) is not offered to them, and a request for it opens the timeline.
-  const hideCounts = shouldHideCounts(parsedData?.meta, isViewer);
+  // The app decides (an owner or editor of an engine-owned room is view only yet keeps the counts).
+  const hideCounts = hideCountsProp ?? shouldHideCounts(parsedData?.meta, isViewer);
   const activeView: ActiveView = hideCounts && requestedView === "summary" ? "gantt" : requestedView;
   React.useEffect(() => {
     if (activeView !== requestedView) setActiveView?.(activeView);
