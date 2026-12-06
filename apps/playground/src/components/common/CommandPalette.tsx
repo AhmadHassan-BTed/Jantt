@@ -48,6 +48,8 @@ export interface CommandPaletteProps {
   onDownloadJson?: () => void;
   onJumpToday?: () => void;
   onFilterWeek?: () => void;
+  /** Leaves out the Health view (the plan hides task counts from this view-only viewer). */
+  hideSummaryView?: boolean;
 }
 
 type CommandCategory = "Views" | "Actions" | "Tasks" | "Export & Interop" | "Themes" | "Help";
@@ -92,7 +94,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = (props) => {
 };
 
 const CommandPaletteDialog: React.FC<CommandPaletteProps> = (props) => {
-  const { parsedData, selectedThemeId, showCriticalPath, showBaselines } = props;
+  const { parsedData, selectedThemeId, showCriticalPath, showBaselines, hideSummaryView = false } = props;
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -146,7 +148,9 @@ const CommandPaletteDialog: React.FC<CommandPaletteProps> = (props) => {
     view("canvas", "Canvas 60 FPS Engine", "Hardware-accelerated viewport for 100k+ tasks", <Zap size={15} style={{ color: "#A855F7" }} />, "2");
     view("kanban", "Kanban Board", "Status-based card workflow and drag management", <Kanban size={15} style={{ color: "#F59E0B" }} />, "3");
     view("tasks", "Task Checklist & Grid", "Detailed tabular task manager with completion checks", <CheckSquare size={15} style={{ color: "#10B981" }} />, "4");
-    view("summary", "Health & EVM Analytics", "DCMA 14-point audit, S-Curve, Earned Value Performance", <Activity size={15} style={{ color: "#F43F5E" }} />, "5");
+    if (!hideSummaryView) {
+      view("summary", "Health & EVM Analytics", "DCMA 14-point audit, S-Curve, Earned Value Performance", <Activity size={15} style={{ color: "#F43F5E" }} />, "5");
+    }
     view("notes", "Project Notes & Docs", "Markdown documentation linked to schedule activities", <StickyNote size={15} style={{ color: "#06B6D4" }} />, "6");
 
     list.push({
@@ -307,6 +311,7 @@ const CommandPaletteDialog: React.FC<CommandPaletteProps> = (props) => {
     return list;
     // `has` is a fresh object each render; its individual flags are the real dependencies.
   }, [
+    hideSummaryView,
     showCriticalPath,
     showBaselines,
     selectedThemeId,

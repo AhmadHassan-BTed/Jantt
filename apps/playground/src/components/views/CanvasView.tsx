@@ -73,6 +73,8 @@ export interface CanvasViewProps {
   dimmedTaskIds?: ReadonlySet<string>;
   /** Read-only room viewers get no mutating controls. */
   isViewer?: boolean;
+  /** The plan hides task counts from this view-only viewer (meta.hideCounts). */
+  hideCounts?: boolean;
   /**
    * Opens `data` as a new local plan. The debug benchmark only ever uses this, so it can never
    * overwrite (or sync into) the active plan or room. Without it the benchmark is not offered.
@@ -159,6 +161,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   taskSort,
   dimmedTaskIds,
   isViewer = false,
+  hideCounts = false,
   onOpenScratchPlan,
   scrollToTodayTrigger
 }) => {
@@ -711,7 +714,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const canvasLabel =
     taskCount === 0
       ? "Canvas timeline: no tasks"
-      : `Canvas timeline of ${taskCount.toLocaleString()} tasks from ${rangeStart} to ${rangeEnd}. Arrow keys pan, plus and minus zoom, 0 resets.`;
+      : `Canvas timeline of ${hideCounts ? "" : `${taskCount.toLocaleString()} `}tasks from ${rangeStart} to ${rangeEnd}. Arrow keys pan, plus and minus zoom, 0 resets.`;
 
   const containerWidth = containerRef.current?.clientWidth ?? 0;
   const containerHeight = containerRef.current?.clientHeight ?? 0;
@@ -781,8 +784,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             }}
           >
             <Layers size={13} style={{ color: "#38BDF8" }} />
-            <span>{taskCount.toLocaleString()} tasks</span>
-            <span>&bull;</span>
+            {!hideCounts && <><span>{taskCount.toLocaleString()} tasks</span>
+            <span>&bull;</span></>}
             <span style={{ fontSize: "11px", color: "var(--jantt-text-muted, #64748B)" }}>
               Drag or scroll to pan &bull; Ctrl+scroll to zoom
             </span>
@@ -869,7 +872,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             style={{ fontSize: "11px", padding: "0 9px", height: "28px" }}
             onClick={() => setShowCritical((prev) => !prev)}
             aria-pressed={showCritical}
-            title={`Highlight the critical path (${criticalTaskIds.size} task${criticalTaskIds.size === 1 ? "" : "s"} with no float)`}
+            title={hideCounts ? "Highlight the critical path (tasks with no float)" : `Highlight the critical path (${criticalTaskIds.size} task${criticalTaskIds.size === 1 ? "" : "s"} with no float)`}
           >
             <Activity size={12} style={{ color: "#EF4444" }} />
             <span>Critical Path</span>

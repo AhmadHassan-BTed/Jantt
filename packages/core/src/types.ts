@@ -56,6 +56,12 @@ export interface JanttMeta {
   useWorkingDays?: boolean;
   /** Contractual completion deadline (YYYY-MM-DD) used for float and on-time probability. */
   targetDate?: string;
+  /**
+   * When true, view-only viewers (signed out, or members with the viewer role) see no count of
+   * tasks anywhere: no column totals, task-count badges, per-group filter counts or summary
+   * figures. Editors and owners still see every count. Absent means counts are shown.
+   */
+  hideCounts?: boolean;
   baselines?: ProjectBaselineSnapshot[];
   activeBaselineId?: string;
   generatedAt?: string;

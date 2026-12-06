@@ -12,6 +12,15 @@ import { getTabInstanceId } from "../room-storage";
 
 const CHANNEL_NAME = "jantt_cross_tab_sync";
 
+/**
+ * Cloud rooms (`room-<roomId>`) are never synced between tabs: each tab converges through the
+ * room itself, with its own merge base. A copy from another tab carries no base and no ordering,
+ * so applying it here could push an older plan to everyone (a frozen or asleep tab saving late).
+ */
+export function isRoomProjectId(projectId: unknown): boolean {
+  return typeof projectId === "string" && projectId.startsWith("room-");
+}
+
 interface PlanMutatedMessage {
   type: "PLAN_MUTATED";
   senderId: string;
@@ -57,7 +66,8 @@ function isPlanMutatedMessage(value: unknown): value is PlanMutatedMessage {
  * one tab are applied in the others through a BroadcastChannel. Every tab has its own sender id,
  * copies that already match the open plan are ignored, and a plan applied from another tab is
  * not broadcast again when this tab autosaves it, so a change travels exactly once.
- * (Collaboration between users goes through Firebase cloud rooms, see useRoomSync.)
+ * Cloud rooms are left out in both directions (see `isRoomProjectId`): collaboration, including
+ * between tabs of one browser, goes through Firebase (see useRoomSync).
  */
 export function useDynamicSync({
   activeProjectId,
@@ -89,6 +99,7 @@ export function useDynamicSync({
       const msg: unknown = evt.data;
       if (!isPlanMutatedMessage(msg)) return;
       if (msg.senderId === senderId || msg.projectId !== activeProjectIdRef.current) return;
+      if (isRoomProjectId(msg.projectId)) return;
 
       const current = parsedDataRef.current;
       if (current && calculatePlanHash(current) === calculatePlanHash(msg.data)) return;
@@ -115,7 +126,7 @@ export function useDynamicSync({
     (projectId: string, data: JanttData) => {
       const channel = channelRef.current;
       // Autosave of a plan that came from another tab: re-sending it would only echo back.
-      if (!channel || data === lastAppliedRef.current) return;
+      if (!channel || data === lastAppliedRef.current || isRoomProjectId(projectId)) return;
       const message: PlanMutatedMessage = {
         type: "PLAN_MUTATED",
         senderId,

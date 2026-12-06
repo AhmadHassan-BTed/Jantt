@@ -45,6 +45,8 @@ interface ShareRoomModalProps {
   /** Included in the copied room link when provided. */
   activeView?: string;
   selectedThemeId?: string;
+  /** The room's plan hides task counts from this view-only member (meta.hideCounts): no task count. */
+  hideTaskCount?: boolean;
   /** @deprecated Teams and people are read from the shared room itself (the active plan may be another one). */
   planTeams?: Team[];
   /** @deprecated See `planTeams`. */
@@ -206,7 +208,8 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
   currentUserProfile,
   showToast,
   activeView,
-  selectedThemeId
+  selectedThemeId,
+  hideTaskCount = false
 }) => {
   const baseId = useId();
   const [savingForkSetting, setSavingForkSetting] = useState(false);
@@ -544,7 +547,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
 
   const counts = [
     `${members.length} member${members.length === 1 ? "" : "s"}`,
-    typeof meta?.taskCount === "number" ? `${meta.taskCount} task${meta.taskCount === 1 ? "" : "s"}` : null,
+    typeof meta?.taskCount === "number" && !hideTaskCount ? `${meta.taskCount} task${meta.taskCount === 1 ? "" : "s"}` : null,
     typeof meta?.noteCount === "number" ? `${meta.noteCount} note${meta.noteCount === 1 ? "" : "s"}` : null
   ].filter(Boolean);
 

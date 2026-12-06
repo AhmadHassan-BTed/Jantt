@@ -7,6 +7,8 @@ interface MobileBottomNavProps {
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
   notesCount?: number;
+  /** Leaves out the Health tab (the plan hides task counts from this view-only viewer). */
+  hideSummaryView?: boolean;
 }
 
 /** Five primary mobile destinations; Canvas stays one tap away in the Tools & Settings sheet. */
@@ -26,12 +28,14 @@ const PRIMARY_TABS: Array<{
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   activeView,
   setActiveView,
-  notesCount = 0
+  notesCount = 0,
+  hideSummaryView = false
 }) => {
+  const tabs = hideSummaryView ? PRIMARY_TABS.filter((tab) => tab.id !== "summary") : PRIMARY_TABS;
   return (
     <nav className="mobile-bottom-nav" aria-label="Main View Navigation">
       <div className="mobile-bottom-nav-inner">
-        {PRIMARY_TABS.map((tab) => {
+        {tabs.map((tab) => {
           // Canvas is a renderer of the timeline, so the Timeline tab stays lit and names it.
           const isCanvasOnTimeline = tab.id === "gantt" && activeView === "canvas";
           const isActive = activeView === tab.id || isCanvasOnTimeline;

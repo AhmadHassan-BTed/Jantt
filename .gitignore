@@ -69,3 +69,7 @@ apps/android-twa/build.gradle
 apps/android-twa/settings.gradle
 apps/android-twa/gradle.properties
 apps/playground/test-results/
+
+# Wrangler local state (wrangler dev)
+.wrangler/
+**/.wrangler/

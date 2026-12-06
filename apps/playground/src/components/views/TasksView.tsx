@@ -78,6 +78,11 @@ interface TasksViewProps {
   /** Must be the guarded plan commit (viewer / pending-login checks + undo snapshot). */
   handleChartCommit: (data: JanttData) => void;
   isViewer?: boolean;
+  /**
+   * The plan hides task counts from this view-only viewer (meta.hideCounts): no task totals and
+   * no resource-leveling panel (its overload and moved-task figures are counts).
+   */
+  hideCounts?: boolean;
   onPromptFork?: () => void;
 }
 
@@ -133,6 +138,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   selectedMobileTaskId = null,
   handleChartCommit,
   isViewer = false,
+  hideCounts = false,
   onPromptFork
 }) => {
   const page = usePhoneListPage(JSON.stringify([tasksViewMode, tasksSearchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, attributeFilter, exclusions, exclusionBehavior, completedFilterMode, taskSort]), isMobile);
@@ -316,7 +322,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <CheckCircle2 size={48} style={{ color: "#10B981" }} />
         <h3>No matching tasks</h3>
         <p>
-          None of the {activeTasks.length} task{activeTasks.length === 1 ? "" : "s"} match the active filters and search.
+          {hideCounts
+            ? "No task matches the active filters and search."
+            : `None of the ${activeTasks.length} task${activeTasks.length === 1 ? "" : "s"} match the active filters and search.`}
         </p>
         {hasActiveConstraint && (
           <div className="chart-empty-filter-actions">
@@ -347,13 +355,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {/* Header with Title, Stats, Search, View Mode, Add Task (person filter lives in the filter bar) */}
       {isMobile ? (
         <div className="tasks-view-header is-mobile-compact">
-          <span className="tasks-mobile-stats">
+          {!hideCounts && <span className="tasks-mobile-stats">
             {hasActiveConstraint
               ? `${matchingFilteredTasks.length} of ${activeTasks.length} tasks`
               : `${matchingFilteredTasks.length} tasks`}
             {" • "}
             {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} done
-          </span>
+          </span>}
           <div className="tasks-mobile-controls">
             <div className="tasks-mode-group" role="group" aria-label="Task layout">
               <button type="button" className={`tasks-mode-btn ${tasksViewMode === "cards" ? "is-active" : ""}`} onClick={() => setTasksViewMode("cards")} aria-pressed={tasksViewMode === "cards"}>Cards</button>
@@ -362,7 +370,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             {tasksViewMode === "todo" && !isViewer && <button type="button" className="btn-nav" aria-label={selecting ? "Finish selection" : "Select tasks"} aria-pressed={selecting} onClick={toggleSelection}>
               {selecting ? "Done" : "Select"}
             </button>}
-            <button type="button" className="btn-nav" onClick={() => setShowResourceLeveling((shown) => !shown)} aria-expanded={showResourceLeveling}>Level</button>
+            {!hideCounts && <button type="button" className="btn-nav" onClick={() => setShowResourceLeveling((shown) => !shown)} aria-expanded={showResourceLeveling}>Level</button>}
           </div>
         </div>
       ) : <div className="tasks-view-header">
@@ -370,19 +378,19 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <CheckSquare size={22} style={{ color: "var(--jantt-accent)" }} />
           <div>
             <h2 className="tasks-view-title">Tasks &amp; Detailed Todo</h2>
-            <span className="tasks-view-subtitle">
+            {!hideCounts && <span className="tasks-view-subtitle">
               {matchingFilteredTasks.length} task{matchingFilteredTasks.length === 1 ? "" : "s"}
               {hasActiveConstraint ? ` of ${activeTasks.length} matching active filters` : " in project"}
               {" • "}
               {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} completed
               {" • "}
               {matchingFilteredTasks.filter((t) => !isTaskDone(t) && t.status === "in-progress").length} in progress
-            </span>
+            </span>}
           </div>
         </div>
 
         <div className="tasks-view-toolbar">
-          <button type="button" className="btn-nav" onClick={() => setShowResourceLeveling((shown) => !shown)} aria-expanded={showResourceLeveling}>Resource leveling</button>
+          {!hideCounts && <button type="button" className="btn-nav" onClick={() => setShowResourceLeveling((shown) => !shown)} aria-expanded={showResourceLeveling}>Resource leveling</button>}
           {/* Search Filter */}
           <div className="tasks-search-wrap">
             <input
@@ -447,7 +455,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       </div>}
 
-      {showResourceLeveling && <ResourceLevelingPanel data={parsedData} onCommit={handleChartCommit} readOnly={isViewer} onPromptFork={onPromptFork} />}
+      {showResourceLeveling && !hideCounts && <ResourceLevelingPanel data={parsedData} onCommit={handleChartCommit} readOnly={isViewer} onPromptFork={onPromptFork} />}
 
       {/* Tasks Content: Checklist or Cards */}
       {(() => {
@@ -456,7 +464,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         }
 
         const pageTasks = tasksToDisplay.length > page.limit ? tasksToDisplay.slice(0, page.limit) : tasksToDisplay;
-        const moreRows = <MoreTaskRows count={tasksToDisplay.length} limit={page.limit} onMore={page.loadMore} />;
+        const moreRows = <MoreTaskRows count={tasksToDisplay.length} limit={page.limit} onMore={page.loadMore} hideCount={hideCounts} />;
         const describeDim = (t: Task) => {
           const isCompleted = isTaskDone(t);
           const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);

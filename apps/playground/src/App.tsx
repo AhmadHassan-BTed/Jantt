@@ -4,6 +4,7 @@ import React, { useMemo, useRef, useState, useCallback, useEffect, useLayoutEffe
 import { RefreshCw, WifiOff, X } from "lucide-react";
 import {
   calculateCriticalPath,
+  shouldHideCounts,
   sortTasks,
   themeManager,
   validate,
@@ -18,6 +19,7 @@ import {
   loadInitialState,
   updateStoredProjects,
   deleteTasks,
+  prepareVersionRestore,
   generateId,
   getPeerId,
   importSharedPlan,
@@ -95,6 +97,7 @@ import {
   CopilotDrawer,
   type ConfirmDialogProps
 } from "./components";
+import { StaleCopyDialog } from "./components/cloud/StaleCopyDialog";
 
 /* -------------------------------------------------------------------------- */
 /* Shell helpers                                                               */
@@ -197,6 +200,8 @@ export function App() {
   const onCreateCloudRoomRef = useRef<((title: string, data: JanttData) => Promise<string | null>) | undefined>();
   /** Read-only state for callbacks created before the room hook exists. */
   const readOnlyRef = useRef({ isViewer: false, isPendingLoginEditor: false });
+  /** useRoomSync `getAcknowledgedState`, for plan saves wired up before the room hook exists. */
+  const roomAckStateRef = useRef<((projectId: string) => { etag: string | null; revision: number } | null) | null>(null);
   const promptRestrictedRef = useRef<() => void>(() => {});
 
   // Real-time synchronization of user's personal hub (owned & shared rooms)
@@ -340,7 +345,9 @@ export function App() {
     showToast: toast.showToast,
     flushPendingSave: () => commandBus.emit("FLUSH_SAVE", undefined),
     onCreateCloudRoom: (title, data) =>
-      onCreateCloudRoomRef.current ? onCreateCloudRoomRef.current(title, data) : Promise.resolve(null)
+      onCreateCloudRoomRef.current ? onCreateCloudRoomRef.current(title, data) : Promise.resolve(null),
+    // Room plans are stored with this tab's own acknowledged room state (never another tab's).
+    getRoomSyncState: (projectId) => roomAckStateRef.current?.(projectId) ?? null
   });
   /** Latest active plan id, for handlers that resume after a network await. */
   const activeProjectIdRef = useRef(project.activeProjectId);
@@ -446,12 +453,27 @@ export function App() {
     }
   });
 
+  roomAckStateRef.current = roomSync.getAcknowledgedState;
+
+  // The editor's Reset: a cloud room reloads its cloud copy (read now). The copy kept on this
+  // device may be another tab's or older than the room, and loading it would get it uploaded.
+  const { activeRoomId: resetRoomId, resetActiveRoomToServer } = roomSync;
+  const { handleResetActiveProject } = project;
+  const handleResetEditor = useCallback(() => {
+    if (resetRoomId) void resetActiveRoomToServer();
+    else handleResetActiveProject();
+  }, [resetRoomId, resetActiveRoomToServer, handleResetActiveProject]);
+
   const isPendingLoginEditor = roomSync.isPendingLoginEditor;
   const isViewer = roomSync.activeRoomRole === "viewer";
   // Invited editors who have not signed in yet cannot save either: every view treats them as
   // read-only and routes edit attempts to the sign-in prompt (handlePromptRestrictedAction).
   const isReadOnly = isViewer || isPendingLoginEditor;
   readOnlyRef.current = { isViewer, isPendingLoginEditor };
+  // meta.hideCounts: view-only viewers see no task count, so the Health view (its totals are task
+  // counts) is not offered to them and dialogs leave the counts out.
+  // An owner or editor of an engine-owned room is view only, yet keeps an editor's counts.
+  const hideCountsForViewer = shouldHideCounts(editor.parsedData?.meta, isReadOnly && !roomSync.isEngineLockedEditor);
 
   // Per-worksheet non-destructive Auto-Color sheet property (stored in data.meta.autoColor, or per-project viewer override)
   const worksheetAutoColor = useWorksheetAutoColor(
@@ -748,6 +770,17 @@ export function App() {
       }
       // The plan being replaced stays recoverable (the vault skips an identical latest snapshot).
       if (editor.parsedData) vault.captureSnapshot(project.activeProjectId, editor.parsedData, "Pre-Restore Backup");
+      if (roomSync.activeRoomId && editor.parsedData) {
+        // Shared room (confirmed with the task changes for everyone in Version History): applied
+        // as one ordinary edit, with fresh field stamps and tombstones for the tasks it removes,
+        // so it reaches collaborators through the room's merge like any other change.
+        const deletedAt = `${new Date().toISOString()}#${getPeerId()}`;
+        const restored = commitPlan(prepareVersionRestore(editor.parsedData, snapshotData, deletedAt));
+        if (!restored) return;
+        vault.captureSnapshot(project.activeProjectId, restored, reason);
+        toast.showToast(`Restored for everyone: ${reason}.`);
+        return;
+      }
       editor.setParsedData(snapshotData);
       people.setPeople(snapshotData.people || []);
       people.setTeams(snapshotData.teams || []);
@@ -760,7 +793,7 @@ export function App() {
       dynamicSync.broadcastLocalChange(project.activeProjectId, snapshotData);
       toast.showToast(`Restored snapshot: ${reason}!`);
     },
-    [editor, people, project, vault, dynamicSync, toast]
+    [editor, people, project, vault, dynamicSync, toast, roomSync.activeRoomId, commitPlan]
   );
 
   // Share links opened in an already-running app (same-document hash / history navigation).
@@ -1231,6 +1264,14 @@ export function App() {
   /* Layout                                                                    */
   /* ------------------------------------------------------------------------ */
 
+  // The Sync button: commit a half-typed JSON edit first, so the comparison sees it.
+  const { flushEditorDraft } = editor;
+  const { syncNow } = roomSync;
+  const handleSyncNow = useCallback(() => {
+    flushEditorDraft();
+    void syncNow();
+  }, [flushEditorDraft, syncNow]);
+
   // Cloud collaboration panel, shown in the Navbar "Cloud" popover and the mobile menu. The host
   // passes `close`, called after an action that opens another surface (dialog, sign-in...).
   const renderCloudPanel = (close: () => void) => (
@@ -1244,6 +1285,8 @@ export function App() {
       isProcessing={roomSync.isProcessing}
       lastSyncTime={roomSync.lastSyncTime}
       onRetrySync={roomSync.retryCloudSave}
+      onSyncNow={handleSyncNow}
+      cloudCheck={roomSync.cloudCheck}
       onStartCloudRoom={handleStartCloudRoom}
       onOpenShareRoom={handleOpenShareRoom}
       onOpenRoomModal={() => roomSync.setShowRoomModal(true)}
@@ -1308,6 +1351,7 @@ export function App() {
     autoSave.showAutoSaveModal ||
     vault.showVersionHistoryModal ||
     roomSync.showRoomModal ||
+    roomSync.staleCopyPrompt !== null ||
     auth.showVerificationModal;
 
   const backNavigationOverlays: BackNavigationOverlay[] = [
@@ -1435,6 +1479,7 @@ export function App() {
           onOpenWebAccess={() => setShowWebAccessModal(true)}
           onOpenRateApp={() => setShowRateAppModal(true)}
           appModeLabel={platform.isTwa ? "Android App" : platform.isStandalone ? "Standalone App" : "Web"}
+          hideSummaryView={hideCountsForViewer}
         />
       ) : (
         <Navbar
@@ -1488,6 +1533,8 @@ export function App() {
           syncMessage={roomSync.syncMessage}
           onlineCount={roomSync.onlineUsers.length}
           cloudPanel={renderCloudPanel}
+          onSyncNow={handleSyncNow}
+          cloudCheck={roomSync.cloudCheck}
           onDeleteRoom={isRoomOwner && auth.userProfile ? handleDeleteActiveRoom : undefined}
           canInstall={platform.canInstall}
           isStandalone={platform.isStandalone}
@@ -1548,7 +1595,7 @@ export function App() {
           parsedData={editor.parsedData}
           validationResult={editor.validationResult}
           formatJson={editor.formatJson}
-          handleResetActiveProject={project.handleResetActiveProject}
+          handleResetActiveProject={handleResetEditor}
           handleCopyJson={editor.handleCopyJson}
           copiedJson={editor.copiedJson}
           handleEditorChange={editor.handleEditorChange}
@@ -1557,6 +1604,7 @@ export function App() {
           handleExportCsv={editor.handleExportCsv}
           isMobile={mobile.isMobile}
           isViewer={isReadOnly}
+          hideCounts={hideCountsForViewer}
           isPendingLoginEditor={isPendingLoginEditor}
           onOpenEditorLogin={() => setShowEditorLoginModal(true)}
           onPromptFork={handlePromptRestrictedAction}
@@ -1610,6 +1658,7 @@ export function App() {
                 project={project}
                 isMobile={mobile.isMobile}
                 isViewer={isReadOnly}
+                hideCounts={hideCountsForViewer}
                 onPromptFork={handlePromptRestrictedAction}
               />
             </ErrorBoundary>
@@ -1631,6 +1680,7 @@ export function App() {
           activeView={viewport.activeView}
           setActiveView={viewport.setActiveView}
           notesCount={notesCount}
+          hideSummaryView={hideCountsForViewer}
         />
       )}
 
@@ -1686,6 +1736,7 @@ export function App() {
         showAgentApiModal={showAgentApiModal}
         setShowAgentApiModal={setShowAgentApiModal}
         apiAccess={apiAccess}
+        hideCounts={hideCountsForViewer}
       />
 
       <ReadOnlyForkModal
@@ -1730,6 +1781,7 @@ export function App() {
         onDownloadJson={editor.handleDownloadJson}
         onJumpToday={() => dateFilter.setDateFilterMode("today")}
         onFilterWeek={() => dateFilter.setDateFilterMode("week")}
+        hideSummaryView={hideCountsForViewer}
       />
 
       {showRisk && editor.parsedData && <React.Suspense fallback={null}>
@@ -1757,6 +1809,11 @@ export function App() {
       />
 
       {pendingConfirm && <ConfirmDialog {...pendingConfirm} onCancel={() => setPendingConfirm(null)} />}
+
+      {/* This device's copy of the room was held back from the cloud: ask what to keep (editors only). */}
+      {roomSync.staleCopyPrompt && roomSync.activeRoomRole === "collaborator" && (
+        <StaleCopyDialog prompt={roomSync.staleCopyPrompt} onChoose={roomSync.resolveStaleCopy} />
+      )}
 
       <Toast toasts={toast.toasts} onDismiss={toast.dismissToast} />
     </div>

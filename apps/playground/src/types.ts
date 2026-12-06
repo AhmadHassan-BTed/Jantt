@@ -12,6 +12,11 @@ export interface SavedProject {
   secretKey?: string;
   role?: "collaborator" | "viewer";
   /**
+   * The owner or an editor of an engine-owned room, held to view only by the engine lock (`role` is
+   * then "viewer"): they keep what editors see, such as task counts. Kept by room sync with `role`.
+   */
+  engineLocked?: boolean;
+  /**
    * Sync base of a room copy: `calculatePlanHash` of the last state the room acknowledged.
    * Written by room sync together with `revision` and the data, so after a reload it tells
    * unsynced local edits apart from the acknowledged room state.

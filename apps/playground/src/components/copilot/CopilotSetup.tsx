@@ -359,6 +359,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? "apikey-..."
                 : selectedProvider === "opendesign-go"
                 ? "sk-..."
+                : selectedProvider === "worldrouter"
+                ? "sk-..."
                 : selectedProvider === "ollama"
                 ? "No key required for local Ollama"
                 : "API Key (if required)"
@@ -414,6 +416,9 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
               <span>Uses the OpenAI-compatible gateway endpoint.</span>
             )}
             {selectedProvider === "opendesign-go" && (
+              <span>Uses the OpenAI-compatible gateway endpoint.</span>
+            )}
+            {selectedProvider === "worldrouter" && (
               <span>Uses the OpenAI-compatible gateway endpoint.</span>
             )}
             {selectedProvider === "ollama" && (
