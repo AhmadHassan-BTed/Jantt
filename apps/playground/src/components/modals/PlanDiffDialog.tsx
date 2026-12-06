@@ -3,6 +3,8 @@ import { AlertTriangle, GitCompare } from "lucide-react";
 import { Modal, ModalHeader } from "./ModalHost";
 import { PlanDiffTaskList, type PlanDiffGroup } from "../common/PlanDiffTaskList";
 import type { PlanDiff } from "../../services/ai/types";
+import { useI18n } from "../../i18n/I18nProvider";
+import { translateNotice } from "../../i18n/notices";
 
 export interface PlanDiffDialogAction {
   /** Stable id, used for focus and tests. */
@@ -51,9 +53,13 @@ export const PlanDiffDialog: React.FC<PlanDiffDialogProps> = ({
   initialActionId,
   tone = "accent"
 }) => {
+  const { t } = useI18n();
   const introId = useId();
   const initialRef = useRef<HTMLButtonElement>(null);
   const focusId = initialActionId ?? actions[0]?.id;
+  const summaryText = Array.isArray(diff.summary)
+    ? diff.summary.map((item) => translateNotice(item, t)).join(" • ")
+    : translateNotice(diff.summary, t);
 
   return (
     <Modal onClose={onClose} maxWidth={560} role="alertdialog" ariaDescribedBy={introId} initialFocusRef={initialRef}>
@@ -71,7 +77,7 @@ export const PlanDiffDialog: React.FC<PlanDiffDialogProps> = ({
           <div className="copilot-diff-header">
             <span className="copilot-diff-title">{listTitle}</span>
           </div>
-          <p className="copilot-diff-summary-text">{diff.summary}</p>
+          <p className="copilot-diff-summary-text">{summaryText}</p>
           <PlanDiffTaskList diff={diff} labels={labels} order={order} emptyText={emptyText} />
         </section>
       </div>

@@ -1,3 +1,5 @@
+import { taskPriorityLabel, taskStatusLabel } from "../../i18n/status";
+import { useI18n } from "../../i18n/I18nProvider";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -109,6 +111,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
   attributes,
   hideCounts = false
 }) => {
+  const { t, locale } = useI18n();
   const isExclude = mode === "exclude";
   const iconColor = isExclude ? "var(--jantt-icon-exclude, #FB7185)" : "var(--jantt-icon-attr, #C4B5FD)";
 
@@ -195,26 +198,29 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
     );
     return buildPickerOptions(
       ordered,
-      (st) => ({ key: st.id, label: st.label, color: st.color, count: st.count }),
+      (st) => ({ key: st.id, label: taskStatusLabel(t, st.id), color: st.color, count: st.count }),
       selectedStatusesLower,
       oppositeStatusesLower
     );
-  }, [summary, selectedStatusesLower, oppositeStatusesLower, buildPickerOptions]);
+  }, [summary, selectedStatusesLower, oppositeStatusesLower, buildPickerOptions, t]);
 
   const priorityOptions = useMemo(() => {
     if (!summary) return [];
     return buildPickerOptions(
       summary.priorities,
-      (prio) => ({
-        key: prio.id,
-        label: prio.id === NO_PRIORITY_KEY ? "No Priority" : prio.label,
-        color: prio.color,
-        count: prio.count
-      }),
+      (prio) => {
+        const label = prio.id === NO_PRIORITY_KEY ? t("kanban.noPriority") : taskPriorityLabel(t, prio.id);
+        return {
+          key: prio.id,
+          label: label.charAt(0).toLocaleUpperCase(locale) + label.slice(1),
+          color: prio.color,
+          count: prio.count
+        };
+      },
       selectedPrioritiesLower,
       oppositePrioritiesLower
     );
-  }, [summary, selectedPrioritiesLower, oppositePrioritiesLower, buildPickerOptions]);
+  }, [summary, selectedPrioritiesLower, oppositePrioritiesLower, buildPickerOptions, t, locale]);
 
   const flagOptions = useMemo(() => {
     if (!summary) return [];
@@ -290,7 +296,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
     return [
       {
         key: CUSTOM_FIELD_ANY_KEY,
-        label: "Any value",
+        label: t("rules.anyValue"),
         count: activeCustomFieldMeta.count,
         oppositeBadge: anyOpposite ? (isExclude ? "Included" : "Excluded") : null,
         conflict: anyActive && anyOpposite
@@ -554,7 +560,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
       hasPeopleAvailable && !isDimensionVisible("people")
         ? {
             id: "people" as const,
-            label: "People",
+            label: t("rules.groupsPeople"),
             icon: <Users size={11} strokeWidth={2.1} aria-hidden="true" />,
             ariaLabel: isExclude ? "Add people exclusion" : "Add people filter"
           }
@@ -562,7 +568,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
       hasCategoryAvailable && !isDimensionVisible("category")
         ? {
             id: "category" as const,
-            label: "Category",
+            label: t("rules.categoryTitle"),
             icon: <Tag size={11} strokeWidth={2.1} aria-hidden="true" />,
             ariaLabel: isExclude ? "Add category exclusion" : "Add category filter"
           }
@@ -570,7 +576,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
       hasStatusAvailable && !isDimensionVisible("status")
         ? {
             id: "status" as const,
-            label: "Status",
+            label: t("rules.statusTitle"),
             icon: <CircleDot size={11} strokeWidth={2.1} aria-hidden="true" />,
             ariaLabel: isExclude ? "Add status exclusion" : "Add status filter"
           }
@@ -578,7 +584,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
       hasPriorityAvailable && !isDimensionVisible("priority")
         ? {
             id: "priority" as const,
-            label: "Priority",
+            label: t("rules.priorityTitle"),
             icon: <Flag size={11} strokeWidth={2.1} aria-hidden="true" />,
             ariaLabel: isExclude ? "Add priority exclusion" : "Add priority filter"
           }
@@ -595,7 +601,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
     hasFlagsAvailable && !isDimensionVisible("flags")
       ? {
           id: "flags" as const,
-          label: "Traits & Flags",
+          label: t("rules.flagTitle"),
           hint: "Milestones, Locked, Critical…",
           count: summary?.flags.filter((f) => f.count > 0).length || flagOptions.length,
           icon: <SlidersHorizontal size={12} strokeWidth={2} style={{ color: iconColor }} aria-hidden="true" />
@@ -604,7 +610,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
     hasTagsAvailable && !isDimensionVisible("tags")
       ? {
           id: "tags" as const,
-          label: "Tags",
+          label: t("rules.tagPlural"),
           hint: "#labels attached to tasks",
           count: summary?.tags.length || 0,
           icon: <Tag size={12} strokeWidth={2} style={{ color: iconColor }} aria-hidden="true" />
@@ -613,7 +619,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
     hasPhasesAvailable && !isDimensionVisible("phases")
       ? {
           id: "phases" as const,
-          label: "Phase",
+          label: t("rules.phaseTitle"),
           hint: "Project phases",
           count: summary?.phases.length || 0,
           icon: <Layers size={12} strokeWidth={2} style={{ color: iconColor }} aria-hidden="true" />
@@ -622,7 +628,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
     hasCustomFieldsAvailable && !isDimensionVisible("customFields")
       ? {
           id: "customFields" as const,
-          label: "Custom Fields",
+          label: t("rules.customFields"),
           hint: (summary?.customFields || [])
             .slice(0, 2)
             .map((f) => f.key)
@@ -650,8 +656,8 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
           type="button"
           className="toolbar-rule-remove-btn"
           onClick={() => clearDimension(dim)}
-          aria-label={isExclude ? `Remove ${title.toLowerCase()} exclusion` : `Remove ${title.toLowerCase()} filter`}
-          title={isExclude ? `Clear & remove ${title} exclusion` : `Clear & remove ${title} filter`}
+          aria-label={t(isExclude ? "rules.removeRuleExclusion" : "rules.removeRuleFilter", { title: title.toLowerCase() })}
+          title={t(isExclude ? "rules.clearRuleExclusion" : "rules.clearRuleFilter", { title })}
         >
           <X size={11} />
         </button>
@@ -670,96 +676,96 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
         {
           id: "status" as const,
           visible: hasStatusAvailable && isDimensionVisible("status"),
-          title: "Status",
+          title: t("rules.statusTitle"),
           icon: <CircleDot size={11} strokeWidth={2.1} style={{ color: iconColor }} aria-hidden="true" />,
           options: statusOptions,
           selectedKeys: attributes.value.statuses,
           onToggleKey: attributes.onToggleStatus,
-          placeholder: isExclude ? "Exclude statuses..." : "All Statuses",
-          pluralLabel: "Statuses",
-          searchPlaceholder: "Search statuses...",
-          emptySearchText: "No matching statuses",
-          resetRowLabel: isExclude ? "No Status Exclusions" : "All Statuses",
-          triggerAriaLabel: isExclude ? "Exclude statuses" : "Filter by status",
-          searchAriaLabel: isExclude ? "Search statuses to exclude" : "Search statuses",
-          listAriaLabel: isExclude ? "Exclude statuses list" : "Statuses list",
-          selectedPillsAriaLabel: isExclude ? "Selected excluded statuses" : "Selected statuses",
+          placeholder: isExclude ? t("rules.statusExcludePlaceholder") : t("rules.statusAll"),
+          pluralLabel: t("rules.statusPlural"),
+          searchPlaceholder: t("rules.statusSearch"),
+          emptySearchText: t("rules.statusNoMatches"),
+          resetRowLabel: isExclude ? t("rules.statusNoExclusions") : t("rules.statusAll"),
+          triggerAriaLabel: isExclude ? t("rules.statusExcludeAria") : t("rules.statusFilterAria"),
+          searchAriaLabel: isExclude ? t("rules.statusSearchExcludeAria") : t("rules.statusSearchAria"),
+          listAriaLabel: isExclude ? t("rules.statusExcludeListAria") : t("rules.statusListAria"),
+          selectedPillsAriaLabel: isExclude ? t("rules.statusExcludedPills") : t("rules.statusIncludedPills"),
           keyEquals: caseInsensitiveEquals
         },
         {
           id: "priority" as const,
           visible: hasPriorityAvailable && isDimensionVisible("priority"),
-          title: "Priority",
+          title: t("rules.priorityTitle"),
           icon: <Flag size={11} strokeWidth={2.1} style={{ color: iconColor }} aria-hidden="true" />,
           options: priorityOptions,
           selectedKeys: attributes.value.priorities,
           onToggleKey: attributes.onTogglePriority,
-          placeholder: isExclude ? "Exclude priorities..." : "All Priorities",
-          pluralLabel: "Priorities",
-          searchPlaceholder: "Search priorities...",
-          emptySearchText: "No matching priorities",
-          resetRowLabel: isExclude ? "No Priority Exclusions" : "All Priorities",
-          triggerAriaLabel: isExclude ? "Exclude priorities" : "Filter by priority",
-          searchAriaLabel: isExclude ? "Search priorities to exclude" : "Search priorities",
-          listAriaLabel: isExclude ? "Exclude priorities list" : "Priorities list",
-          selectedPillsAriaLabel: isExclude ? "Selected excluded priorities" : "Selected priorities",
+          placeholder: isExclude ? t("rules.priorityExcludePlaceholder") : t("rules.priorityAll"),
+          pluralLabel: t("rules.priorityPlural"),
+          searchPlaceholder: t("rules.prioritySearch"),
+          emptySearchText: t("rules.priorityNoMatches"),
+          resetRowLabel: isExclude ? t("rules.priorityNoExclusions") : t("rules.priorityAll"),
+          triggerAriaLabel: isExclude ? t("rules.priorityExcludeAria") : t("rules.priorityFilterAria"),
+          searchAriaLabel: isExclude ? t("rules.prioritySearchExcludeAria") : t("rules.prioritySearchAria"),
+          listAriaLabel: isExclude ? t("rules.priorityExcludeListAria") : t("rules.priorityListAria"),
+          selectedPillsAriaLabel: isExclude ? t("rules.priorityExcludedPills") : t("rules.priorityIncludedPills"),
           keyEquals: caseInsensitiveEquals
         },
         {
           id: "flags" as const,
           visible: hasFlagsAvailable && isDimensionVisible("flags"),
-          title: "Traits & Flags",
+          title: t("rules.flagTitle"),
           icon: <SlidersHorizontal size={11} strokeWidth={2.1} style={{ color: iconColor }} aria-hidden="true" />,
           options: flagOptions,
           selectedKeys: attributes.value.flags,
           onToggleKey: (key: string) => attributes.onToggleFlag(key as TaskFlagKey),
-          placeholder: isExclude ? "Exclude traits & flags..." : "All Traits & Flags",
-          pluralLabel: "Traits",
-          searchPlaceholder: "Search traits & flags...",
-          emptySearchText: "No matching traits & flags",
-          resetRowLabel: isExclude ? "No Trait Exclusions" : "All Traits & Flags",
-          triggerAriaLabel: isExclude ? "Exclude task traits and flags" : "Filter by task traits and flags",
-          searchAriaLabel: isExclude ? "Search traits and flags to exclude" : "Search traits and flags",
-          listAriaLabel: isExclude ? "Exclude traits and flags list" : "Traits and flags list",
-          selectedPillsAriaLabel: isExclude ? "Selected excluded traits and flags" : "Selected traits and flags",
+          placeholder: isExclude ? t("rules.flagExcludePlaceholder") : t("rules.flagAll"),
+          pluralLabel: t("rules.flagPlural"),
+          searchPlaceholder: t("rules.flagSearch"),
+          emptySearchText: t("rules.flagNoMatches"),
+          resetRowLabel: isExclude ? t("rules.flagNoExclusions") : t("rules.flagAll"),
+          triggerAriaLabel: isExclude ? t("rules.flagExcludeAria") : t("rules.flagFilterAria"),
+          searchAriaLabel: isExclude ? t("rules.flagSearchExcludeAria") : t("rules.flagSearchAria"),
+          listAriaLabel: isExclude ? t("rules.flagExcludeListAria") : t("rules.flagListAria"),
+          selectedPillsAriaLabel: isExclude ? t("rules.flagExcludedPills") : t("rules.flagIncludedPills"),
           keyEquals: undefined
         },
         {
           id: "tags" as const,
           visible: hasTagsAvailable && isDimensionVisible("tags"),
-          title: "Tags",
+          title: t("rules.tagPlural"),
           icon: <Tag size={11} strokeWidth={2.1} style={{ color: iconColor }} aria-hidden="true" />,
           options: tagOptions,
           selectedKeys: attributes.value.tags,
           onToggleKey: attributes.onToggleTag,
-          placeholder: isExclude ? "Exclude tags..." : "All Tags",
-          pluralLabel: "Tags",
-          searchPlaceholder: "Search tags...",
-          emptySearchText: "No matching tags",
-          resetRowLabel: isExclude ? "No Tag Exclusions" : "All Tags",
-          triggerAriaLabel: isExclude ? "Exclude tags" : "Filter by tags",
-          searchAriaLabel: isExclude ? "Search tags to exclude" : "Search tags",
-          listAriaLabel: isExclude ? "Exclude tags list" : "Tags list",
-          selectedPillsAriaLabel: isExclude ? "Selected excluded tags" : "Selected tags",
+          placeholder: isExclude ? t("rules.tagExcludePlaceholder") : t("rules.tagAll"),
+          pluralLabel: t("rules.tagPlural"),
+          searchPlaceholder: t("rules.tagSearch"),
+          emptySearchText: t("rules.tagNoMatches"),
+          resetRowLabel: isExclude ? t("rules.tagNoExclusions") : t("rules.tagAll"),
+          triggerAriaLabel: isExclude ? t("rules.tagExcludeAria") : t("rules.tagFilterAria"),
+          searchAriaLabel: isExclude ? t("rules.tagSearchExcludeAria") : t("rules.tagSearchAria"),
+          listAriaLabel: isExclude ? t("rules.tagExcludeListAria") : t("rules.tagListAria"),
+          selectedPillsAriaLabel: isExclude ? t("rules.tagExcludedPills") : t("rules.tagIncludedPills"),
           keyEquals: caseInsensitiveEquals
         },
         {
           id: "phases" as const,
           visible: hasPhasesAvailable && isDimensionVisible("phases"),
-          title: "Phase",
+          title: t("rules.phaseTitle"),
           icon: <Layers size={11} strokeWidth={2.1} style={{ color: iconColor }} aria-hidden="true" />,
           options: phaseOptions,
           selectedKeys: attributes.value.phases,
           onToggleKey: attributes.onTogglePhase,
-          placeholder: isExclude ? "Exclude phases..." : "All Phases",
-          pluralLabel: "Phases",
-          searchPlaceholder: "Search phases...",
-          emptySearchText: "No matching phases",
-          resetRowLabel: isExclude ? "No Phase Exclusions" : "All Phases",
-          triggerAriaLabel: isExclude ? "Exclude phases" : "Filter by phase",
-          searchAriaLabel: isExclude ? "Search phases to exclude" : "Search phases",
-          listAriaLabel: isExclude ? "Exclude phases list" : "Phases list",
-          selectedPillsAriaLabel: isExclude ? "Selected excluded phases" : "Selected phases",
+          placeholder: isExclude ? t("rules.phaseExcludePlaceholder") : t("rules.phaseAll"),
+          pluralLabel: t("rules.phasePlural"),
+          searchPlaceholder: t("rules.phaseSearch"),
+          emptySearchText: t("rules.phaseNoMatches"),
+          resetRowLabel: isExclude ? t("rules.phaseNoExclusions") : t("rules.phaseAll"),
+          triggerAriaLabel: isExclude ? t("rules.phaseExcludeAria") : t("rules.phaseFilterAria"),
+          searchAriaLabel: isExclude ? t("rules.phaseSearchExcludeAria") : t("rules.phaseSearchAria"),
+          listAriaLabel: isExclude ? t("rules.phaseExcludeListAria") : t("rules.phaseListAria"),
+          selectedPillsAriaLabel: isExclude ? t("rules.phaseExcludedPills") : t("rules.phaseIncludedPills"),
           keyEquals: caseInsensitiveEquals
         }
       ].filter((cfg) => cfg.visible)
@@ -828,7 +834,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
               }}
               title={isExclude ? "Clear field exclusions" : "Clear field filters"}
             >
-              Clear
+              {t("health.budget.clear")}
             </button>
           </>
         )}
@@ -867,7 +873,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                 aria-label={isExclude ? "More exclusions" : "More filters"}
               >
                 <Plus size={10} strokeWidth={2.5} aria-hidden="true" />
-                <span>More</span>
+                <span>{t("rules.more")}</span>
                 <ChevronDown size={10} strokeWidth={2.4} className={`toolbar-picker-chevron${moreOpen ? " is-open" : ""}`} aria-hidden="true" />
               </button>
               {morePopupContent && (morePortalHost ? createPortal(morePopupContent, morePortalHost) : morePopupContent)}
@@ -878,7 +884,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
 
       {hasAttributeOverlap && (
         <div className="toolbar-conflict-hint" role="note">
-          Overlapping rules detected — Exclusions take priority over Filters.
+          {t("rules.ruleOverlap")}
         </div>
       )}
 
@@ -903,22 +909,22 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                           includePeople.people.setSelectedPersonFilter(val);
                           if (val === "sort:assignee") includePeople.onSelectSortAssignee?.();
                         }}
-                        aria-label="Select assignee or team filter"
+                        aria-label={t("toolbar.assigneeTeamAria")}
                       >
-                        <option value="all">All People &amp; Teams</option>
-                        <option value="sort:assignee">Sort by Assignee (A-Z)</option>
+                        <option value="all">{t("toolbar.allPeopleTeams")}</option>
+                        <option value="sort:assignee">{t("toolbar.sortByAssignee")}</option>
                         {includePeople.unassignedCount > 0 && (
                           <option value={UNASSIGNED_PERSON_KEY}>
-                            {hideCounts ? "Unassigned" : `Unassigned (${includePeople.unassignedCount} tasks)`}
+                            {hideCounts ? t("rules.unassigned") : t("rules.peopleCount", { count: includePeople.unassignedCount })}
                           </option>
                         )}
                         {includePeople.people.teams && includePeople.people.teams.length > 0 && (
-                          <optgroup label="Teams / Squads">
+                          <optgroup label={t("toolbar.teamsSquads")}>
                             {includePeople.people.teams.map((tm) => {
                               const count = includePeople.assigneeCounts.get(`team:${tm.id}`) || 0;
                               return (
                                 <option key={tm.id} value={`team:${tm.id}`}>
-                                  Team: {tm.name}
+                                  {t("rules.teamPrefix")} {tm.name}
                                   {count > 0 && !hideCounts ? ` (${count} tasks)` : ""}
                                 </option>
                               );
@@ -926,7 +932,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                           </optgroup>
                         )}
                         {includePeople.people.effectivePeople && includePeople.people.effectivePeople.length > 0 && (
-                          <optgroup label="Team Members">
+                          <optgroup label={t("toolbar.teamMembers")}>
                             {includePeople.people.effectivePeople.map((p) => {
                               const count = includePeople.assigneeCounts.get(p.id) || 0;
                               return (
@@ -956,7 +962,7 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                       selectedKeys={excludePeople.selectedKeys}
                       onToggleKey={excludePeople.onToggle}
                       onClearAll={excludePeople.onClear}
-                      placeholder="Exclude people or teams..."
+                      placeholder={t("rules.excludePeopleSearch")}
                       pluralLabel="People & Teams"
                       searchPlaceholder="Search people & teams..."
                       emptySearchText="No matching people or teams"
@@ -989,16 +995,16 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
                 selectedKeys={category.selectedKeys}
                 onToggleKey={category.onToggle}
                 onClearAll={category.onClear}
-                placeholder={isExclude ? "Exclude categories..." : "All Categories"}
+                placeholder={isExclude ? t("rules.categoryExcludePlaceholder") : t("rules.categoryAll")}
                 pluralLabel="Categories"
                 searchPlaceholder="Search categories..."
                 emptySearchText="No matching categories"
-                resetRowLabel={isExclude ? "No Category Exclusions" : "All Categories"}
+                resetRowLabel={isExclude ? t("rules.categoryNoExclusions") : t("rules.categoryAll")}
                 resetRowCount={category.liveTaskCount}
-                triggerAriaLabel={isExclude ? "Exclude categories" : "Filter by category"}
-                searchAriaLabel={isExclude ? "Search categories to exclude" : "Search categories"}
-                listAriaLabel={isExclude ? "Exclude worksheet categories" : "Worksheet categories"}
-                selectedPillsAriaLabel={isExclude ? "Excluded categories" : "Selected categories"}
+                triggerAriaLabel={isExclude ? t("rules.categoryExcludeAria") : t("rules.categoryFilterAria")}
+                searchAriaLabel={isExclude ? t("rules.categorySearchExcludeAria") : t("rules.categorySearchAria")}
+                listAriaLabel={isExclude ? t("rules.categoryExcludedListAria") : t("rules.categoryWorksheetCategories")}
+                selectedPillsAriaLabel={isExclude ? t("rules.categoryExcludedCategoryPills") : t("rules.categoryIncludedPills")}
                 defaultOpen={autoOpenField === "category"}
                 onOpenChange={(open) => handlePickerOpenChange("category", open)}
               />,

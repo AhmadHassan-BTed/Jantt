@@ -1,4 +1,5 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "../../i18n/I18nProvider";
 
 const PAGE_SIZE = 48;
 
@@ -21,6 +22,7 @@ export function MoreTaskRows({ count, limit, onMore, hideCount = false }: {
   /** Leaves out "(shown of total)" when the plan hides task counts from this viewer. */
   hideCount?: boolean;
 }) {
+  const { t } = useI18n();
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const target = button.current;
@@ -36,7 +38,7 @@ export function MoreTaskRows({ count, limit, onMore, hideCount = false }: {
   }, [count, limit, onMore]);
   if (count <= limit) return null;
   return <button ref={button} type="button" className="load-task-page" onClick={onMore}>
-    Show more tasks{!hideCount && <> <span>({limit} of {count})</span></>}
+    {t("list.showMore")}{!hideCount && <> <span>{t("list.showMoreCount", { shown: limit, total: count })}</span></>}
   </button>;
 }
 

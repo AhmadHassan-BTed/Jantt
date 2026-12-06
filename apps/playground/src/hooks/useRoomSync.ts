@@ -44,6 +44,9 @@ import {
 } from "../firebase/stale-copy-guard";
 import { trackRoomPresence, listenToRoomPresence } from "../firebase/presenceService";
 import { ENABLE_GITHUB_VERIFICATION_GATE } from "../firebase/githubVerificationService";
+import { translateEnglish, type MessageKey } from "../i18n";
+import { translateNotice } from "../i18n/notices";
+import { AppIssue, errorNotice, notice, type Notice, type NoticeDetail } from "../notices";
 import { computeTaskChanges } from "../services/ai/plan-differ";
 import type { PlanDiff } from "../services/ai/types";
 
@@ -106,7 +109,7 @@ interface UseRoomSyncOptions {
   setPeople: (people: Person[]) => void;
   setTeams: (teams: Team[]) => void;
   setValidationResult: (res: ValidationResult) => void;
-  showToast: (msg: string, isErr?: boolean) => void;
+  showToast: (msg: Notice, isErr?: boolean) => void;
   captureSnapshot: (projectId: string, data: JanttData, reason: string) => void;
   userProfile?: UserProfile | null;
   /** While true, room links in the URL wait so signed-in users open them with their account. */
@@ -164,9 +167,6 @@ interface StaleHold {
   reason: StaleCopyReason;
 }
 
-const HOLD_MESSAGE = "Not saved: your copy differs from the cloud copy. Choose what to keep.";
-const HOLD_CANCELLED_MESSAGE = "Your changes are not in the cloud yet. Press Sync when you are ready to choose.";
-
 const SAVE_DEBOUNCE_MS = 1200;
 /** The Sync button reports the cloud as unreachable after this long. */
 const SYNC_CHECK_TIMEOUT_MS = 15000;
@@ -185,12 +185,8 @@ function cloneData<T>(data: T): T {
   return typeof structuredClone === "function" ? structuredClone(data) : (JSON.parse(JSON.stringify(data)) as T);
 }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error && err.message ? err.message : String(err || "Unknown error");
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
+function errorMessage(err: unknown): Notice {
+  return errorNotice(err, notice("sync.unknownError"));
 }
 
 type TombstoneMap = NonNullable<NonNullable<JanttData["meta"]>["tombstones"]>;
@@ -500,7 +496,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   const [showRoomModal, setShowRoomModal] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<RoomSyncStatus>("idle");
-  const [syncMessage, setSyncMessage] = useState<string>("");
+  const [syncDetail, setSyncDetail] = useState<NoticeDetail | null>(null);
   const [lastSyncTime, setLastSyncTime] = useState<Date>(() => new Date());
   const [onlineUsers, setOnlineUsers] = useState<RoomPresence[]>([]);
   const [isActiveRoomMember, setIsActiveRoomMember] = useState(false);
@@ -587,10 +583,10 @@ export function useRoomSync(options: UseRoomSyncOptions) {
   }
 
   const statusRef = useRef<RoomSyncStatus>("idle");
-  const report = useCallback((status: RoomSyncStatus, message: string) => {
+  const report = useCallback((status: RoomSyncStatus, key?: MessageKey, params?: NoticeDetail["params"]) => {
     statusRef.current = status;
     setSyncStatus(status);
-    setSyncMessage(message);
+    setSyncDetail(key ? { key, params } : null);
     if (status === "in-sync" || status === "merged") setLastSyncTime(new Date());
   }, []);
 
@@ -716,9 +712,15 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const o = optionsRef.current;
       o.captureSnapshot(ctx.projectId, before, "Your version before a merge replaced some of your edits");
       recordLostEdits(ctx, lost);
-      const replaced = `${plural(lost.length, "of your edits was", "of your edits were")} replaced by newer ones`;
-      report("conflict", `Merged teammates' changes – ${replaced}`);
-      o.showToast(`Merged teammates' changes: ${replaced}. Your previous version is in Version History.`);
+      const one = lost.length === 1;
+      report(
+        "conflict",
+        one ? "sync.mergedTeammatesStatusOne" : "sync.mergedTeammatesStatusMany",
+        { count: lost.length }
+      );
+      o.showToast(
+        notice(one ? "sync.mergedTeammatesToastOne" : "sync.mergedTeammatesToastMany", { count: lost.length })
+      );
     },
     [recordLostEdits, report]
   );
@@ -804,7 +806,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         const adopted = cloneData(cloud);
         applyToEditor(adopted, true);
         acknowledge(ctx, cloud, cloudHash, cloudRevision, adopted);
-        report("in-sync", "Up to date");
+        report("in-sync", "sync.upToDate");
         return;
       }
       const hold: StaleHold = { ctx, cloud, cloudHash, cloudRevision, reason };
@@ -817,7 +819,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       removeRoomBase(ctx.projectId);
       patchRoomProject(ctx.roomId, { etag: undefined }, true);
       openStalePrompt(hold);
-      report("conflict", HOLD_MESSAGE);
+      report("conflict", "sync.holdStaleCopy");
     },
     [acknowledge, applyToEditor, clearRetry, isActiveCtx, openStalePrompt, patchRoomProject, releaseHold, report]
   );
@@ -860,16 +862,16 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (lostEditing) {
         o.showToast(
           room.meta?.engineOwned === true
-            ? "This room is updated automatically. It is view only."
+            ? notice("sync.engineLockedViewOnly")
             : isMember
-            ? "Your access to this room changed to view only."
-            : "Your edit access was removed. You can still view the shared plan.",
+            ? notice("sync.accessChangedViewOnly")
+            : notice("sync.editAccessRemoved"),
           true
         );
       } else if (role === "collaborator" && previousRole === "viewer") {
-        o.showToast("You can now edit this room.");
+        o.showToast(notice("sync.canEditNow"));
       } else if (lostMembership) {
-        o.showToast("You were removed from this room's members. You can still view it.", true);
+        o.showToast(notice("sync.removedFromMembers"), true);
       }
     },
     [getActiveProject, patchRoomProject]
@@ -935,11 +937,11 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     if (active && roleRef.current !== "collaborator") return;
     if (holdRef.current?.ctx === ctx) {
       // Held back until the person chooses in the stale-copy prompt.
-      if (active && statusRef.current !== "conflict") report("conflict", HOLD_MESSAGE);
+      if (active && statusRef.current !== "conflict") report("conflict", "sync.holdStaleCopy");
       return;
     }
     if (ENABLE_GITHUB_VERIFICATION_GATE && !isVerifiedUser(user, optionsRef.current.isCloudVerified)) {
-      if (active) report("error", "Verify your GitHub account to sync edits to this room.");
+      if (active) report("error", "sync.verifyToSync");
       keepForLater();
       return;
     }
@@ -950,13 +952,13 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     const data = keepOwnParts(ctx, requested, sentBase);
     if (data !== requested && active && parsedDataRef.current === requested) applyToEditor(data, true);
     if (connectedRef.current === false) {
-      if (active) report("offline", "Offline – your edits will sync when you reconnect.");
+      if (active) report("offline", "sync.offlineHeld");
       keepForLater();
       return;
     }
     const sentHash = calculatePlanHash(data);
     if (sentHash === ctx.baseHash) {
-      if (active && !inFlightRef.current) report("in-sync", "All changes saved");
+      if (active && !inFlightRef.current) report("in-sync", "sync.allSaved");
       return;
     }
     if (inFlightRef.current) {
@@ -970,7 +972,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     inFlightPromiseRef.current = new Promise<void>((resolve) => {
       settleInFlight = resolve;
     });
-    if (active) report("syncing", "Saving to room…");
+    if (active) report("syncing", "sync.saving");
     try {
       const result = await saveRoomDataAtomic(ctx.roomId, data, user, sentBase, { baseRevision: ctx.revision });
       retryDelayRef.current = RETRY_MIN_MS;
@@ -998,7 +1000,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const local = parsedDataRef.current ?? data;
       if (committedHash === sentHash) {
         acknowledge(ctx, committed, committedHash, result.revision, local);
-        report("in-sync", "All changes saved");
+        report("in-sync", "sync.allSaved");
         return;
       }
       // The room merged in teammates' edits made while we were saving: bring them into the editor.
@@ -1022,17 +1024,17 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (lost.length > 0) {
         announceLostEdits(ctx, lost, local);
       } else {
-        report("merged", "Saved and merged teammates' changes");
+        report("merged", "sync.savedMerged");
       }
     } catch (err) {
       const message = errorMessage(err);
-      patchRoomProject(ctx.roomId, { syncError: message }, false);
+      patchRoomProject(ctx.roomId, { syncError: typeof message === "string" ? message : err instanceof Error ? err.message : undefined }, false);
       if (isStaleCopyError(err) && isActiveCtx(ctx)) {
         // The room refused an older copy: nothing was written. Ask what to keep.
         const snap = lastSnapshotRef.current;
         const cloud = err.cloud ?? (snap && snap.roomId === ctx.roomId ? snap.room.data : null);
         if (cloud) holdStaleCopy(ctx, cloud, err.cloudRevision || ctx.revision, "older-copy");
-        else report("error", message);
+        else report("error", "sync.rawError", { message });
         return;
       }
       if (!isActiveCtx(ctx)) {
@@ -1040,12 +1042,12 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         persistBase(ctx);
         return;
       }
-      if (isPermissionDeniedError(err) || /no longer exists/i.test(message)) {
-        report("error", message);
+      if (isPermissionDeniedError(err) || (typeof message === "string" && /no longer exists/i.test(message))) {
+        report("error", "sync.rawError", { message });
         const snap = lastSnapshotRef.current;
         if (snap && snap.roomId === ctx.roomId) applyAccess(ctx, snap.room);
       } else {
-        report("error", `${message} Retrying shortly…`);
+        report("error", "sync.retrying", { message });
         scheduleRetry();
       }
     } finally {
@@ -1090,7 +1092,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
             p.id === proj.id
               ? {
                   ...p,
-                  name: `${p.name} (room deleted)`,
+                  name: `${p.name}${" (room deleted)"}`,
                   data: local,
                   updatedAt: new Date().toISOString(),
                   source: "local" as const,
@@ -1113,7 +1115,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       ackStateRef.current.delete(ctx.projectId);
       clearLostEdits();
       releaseHold();
-      o.showToast("This cloud room was deleted by its owner. Your copy was kept as a local plan.", true);
+      o.showToast(notice("sync.roomDeletedToast"), true);
     },
     [clearLostEdits, getActiveProject, isActiveCtx, releaseHold, updateProjects]
   );
@@ -1139,7 +1141,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
           // The room now holds exactly this copy: nothing left to choose.
           releaseHold();
           acknowledge(ctx, incoming, incomingHash, revision, local);
-          report("in-sync", "Up to date");
+          report("in-sync", "sync.upToDate");
           return;
         } else {
           // Still held: follow the cloud copy, leave the editor alone, push nothing.
@@ -1157,7 +1159,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         // Members/meta-only change, or our own save echoing back.
         ctx.revision = Math.max(ctx.revision, revision);
         if (statusRef.current === "syncing" && !inFlightRef.current && !pendingSaveRef.current) {
-          report("in-sync", "Up to date");
+          report("in-sync", "sync.upToDate");
         }
         return;
       }
@@ -1169,7 +1171,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (incomingHash === localHash) {
         acknowledge(ctx, incoming, incomingHash, revision, local);
         if (pendingSaveRef.current?.ctx === ctx) pendingSaveRef.current = null;
-        report("in-sync", "Up to date");
+        report("in-sync", "sync.upToDate");
         return;
       }
 
@@ -1177,7 +1179,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         const proj = getActiveProject();
         if (proj?.role === "collaborator" && !userProfileRef.current) {
           // A signed-out editor: keep their unsaved edits until they sign in and they can be merged.
-          report("error", "Sign in to sync your unsaved changes with the room.");
+          report("error", "sync.signInToSync");
           return;
         }
         if (proj) o.captureSnapshot(proj.id, local, "Unsaved edits replaced by the cloud room version");
@@ -1188,7 +1190,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         const adopted = cloneData(incoming);
         applyToEditor(adopted, true);
         acknowledge(ctx, incoming, incomingHash, revision, adopted);
-        report("in-sync", "Updated with teammates' changes");
+        report("in-sync", "sync.updatedTeammates");
         return;
       }
 
@@ -1220,11 +1222,11 @@ export function useRoomSync(options: UseRoomSyncOptions) {
           if (calculatePlanHash(upload) === incomingHash) {
             // Nothing left to upload: the push of the stored copy queued on open must not run.
             if (pendingSaveRef.current?.ctx === ctx) pendingSaveRef.current = null;
-            report("in-sync", "Up to date");
+            report("in-sync", "sync.upToDate");
             return;
           }
           schedulePush(ctx, upload);
-          report("syncing", "Uploading changes made while you were away…");
+          report("syncing", "sync.uploadingAway");
           return;
         }
         // A copy whose starting point in the room is unknown: kept without sync bookkeeping
@@ -1268,7 +1270,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (lost.length > 0) {
         announceLostEdits(ctx, lost, local);
       } else {
-        report("merged", "Merged teammates' changes with yours");
+        report("merged", "sync.mergedWithYours");
       }
     },
     [
@@ -1315,7 +1317,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       clearLostEdits();
       releaseHold();
       setCloudCheck({ result: null, message: "", at: 0 });
-      report("idle", "");
+      report("idle");
       return;
     }
     const proj = customProjectsRef.current.find((p) => p.id === activeProjectIdRef.current);
@@ -1358,7 +1360,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     clearLostEdits();
     releaseHold();
     setCloudCheck({ result: null, message: "", at: 0 });
-    report("syncing", "Connecting to room…");
+    report("syncing", "sync.connecting");
 
     return () => {
       // Push edits made just before switching away; the save keeps targeting this room.
@@ -1445,7 +1447,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       roomId,
       (room) => handleSnapshotRef.current(roomId, room),
       (error) => {
-        if (ctxRef.current?.roomId === roomId) report("error", `Live updates stopped: ${error.message}`);
+        if (ctxRef.current?.roomId === roomId) report("error", "sync.liveUpdatesStopped", { error: error.message });
       }
     );
     return () => unsubscribe();
@@ -1462,11 +1464,11 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         // Reconnected, or edits were held back while starting offline: push them now. The live
         // listeners resync on their own, so a viewer (nothing to push) is simply back online.
         const wasOffline = statusRef.current === "offline";
-        if (wasOffline) report("in-sync", "Back online");
+        if (wasOffline) report("in-sync", "sync.backOnline");
         if (hasConnected || wasOffline) retryCloudSave();
         hasConnected = true;
       } else if (hasConnected) {
-        report("offline", "Offline – your edits will sync when you reconnect.");
+        report("offline", "sync.offlineHeld");
       }
     });
     return () => {
@@ -1597,17 +1599,17 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     async (title: string, data: JanttData | null): Promise<string | null> => {
       const o = optionsRef.current;
       if (!data) {
-        o.showToast("There is no plan to share yet.", true);
+        o.showToast(notice("sync.noPlanToShare"), true);
         return null;
       }
       const user = userProfileRef.current;
       if (!user) {
-        o.showToast("Sign in with GitHub to create a cloud room.", true);
+        o.showToast(notice("sync.signInToCreate"), true);
         return null;
       }
       if (ENABLE_GITHUB_VERIFICATION_GATE && !isVerifiedUser(user, o.isCloudVerified)) {
         o.onRequireVerification?.();
-        o.showToast("Verify your GitHub account to create cloud rooms.", true);
+        o.showToast(notice("sync.verifyToCreate"), true);
         return null;
       }
       joinSeqRef.current++; // A room opened meanwhile must not replace the new room.
@@ -1615,10 +1617,10 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       try {
         const payload = await createRoom(user, title, data);
         activateRoom(payload, payload.meta.roomId, "collaborator");
-        o.showToast(`Cloud room "${payload.meta.title}" is live. Use Share to invite teammates.`);
+        o.showToast(notice("sync.roomLive", { title: payload.meta.title }));
         return payload.meta.roomId;
       } catch (err) {
-        o.showToast(`Couldn't create the room: ${errorMessage(err)}`, true);
+        o.showToast(notice("sync.createFailed", { error: errorMessage(err) }), true);
         return null;
       } finally {
         setIsProcessing(false);
@@ -1653,7 +1655,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       const o = optionsRef.current;
       const roomId = normalizeRoomId(roomIdInput);
       if (!roomId) {
-        o.showToast("That room link or ID is not valid.", true);
+        o.showToast(notice("sync.invalidRoomRef"), true);
         return false;
       }
       // Already open and live: reloading the cached copy would drop edits not yet autosaved.
@@ -1665,17 +1667,22 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         // A later join (or room creation) superseded this one.
         if (seq !== joinSeqRef.current) return false;
         if (!payload?.meta || !payload.data) {
-          throw new Error(`Room "${roomId}" was not found or has been deleted.`);
+          throw new AppIssue(notice("sync.roomNotFound", { id: roomId }));
         }
         if (payload.meta.roomId && payload.meta.roomId !== roomId) {
-          throw new Error("The room's data does not match its link.");
+          throw new AppIssue(notice("sync.roomLinkMismatch"));
         }
         const { role, engineLocked } = deriveAccess(payload, userProfileRef.current);
         activateRoom(payload, roomId, role, engineLocked);
-        o.showToast(`Opened room "${payload.meta.title || roomId}" (${role === "collaborator" ? "can edit" : "view only"}).`);
+        o.showToast(
+          notice("sync.openedRoom", {
+            title: payload.meta.title || roomId,
+            role: role === "collaborator" ? notice("sync.roleCanEdit") : notice("sync.roleViewOnly")
+          })
+        );
         return true;
       } catch (err) {
-        if (seq === joinSeqRef.current) o.showToast(`Couldn't open the room: ${errorMessage(err)}`, true);
+        if (seq === joinSeqRef.current) o.showToast(notice("sync.openFailed", { error: errorMessage(err) }), true);
         return false;
       } finally {
         if (seq === joinSeqRef.current) setIsProcessing(false);
@@ -1690,7 +1697,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     const user = userProfileRef.current;
     const ctx = ctxRef.current;
     if (!user) {
-      o.showToast("Sign in with GitHub to save rooms to your account.", true);
+      o.showToast(notice("sync.signInToSave"), true);
       return false;
     }
     if (!ctx) return false;
@@ -1698,13 +1705,13 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       // joinRoomViaInvite returns the room read-only when the rules refuse the self-enrollment.
       const room = await joinRoomViaInvite(ctx.roomId, user);
       if (room.meta?.ownerUid !== user.uid && !room.members?.[user.uid]) {
-        o.showToast("This room doesn't accept new members. You can still open it with its link.", true);
+        o.showToast(notice("sync.joinRefused"), true);
         return false;
       }
-      o.showToast("Room saved to your rooms.");
+      o.showToast(notice("sync.roomSaved"));
       return true;
     } catch (err) {
-      o.showToast(`Couldn't save the room: ${errorMessage(err)}`, true);
+      o.showToast(notice("sync.saveRoomFailed", { error: errorMessage(err) }), true);
       return false;
     }
   }, []);
@@ -1722,7 +1729,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     try {
       const payload = await getRoom(ctx.roomId);
       if (!isActiveCtx(ctx)) return false;
-      if (!payload?.meta || !payload.data) throw new Error("The room was not found or has been deleted.");
+      if (!payload?.meta || !payload.data) throw new AppIssue(notice("sync.roomNotFoundShort"));
       // The discarded edits must not be pushed any more.
       if (pendingSaveRef.current?.ctx === ctx) pendingSaveRef.current = null;
       if (rerunRef.current?.ctx === ctx) rerunRef.current = null;
@@ -1739,7 +1746,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       acknowledge(ctx, payload.data, hash, Number(payload.meta.revision) || 0, server);
       clearLostEdits();
       releaseHold();
-      report("in-sync", "Up to date");
+      report("in-sync", "sync.upToDate");
       if (before && calculatePlanHash(before) !== hash) {
         if (wasHeld || !startedFrom || isOlderCopy(before, payload.data, startedFrom)) {
           // An older copy (held back by the stale-copy prompt, or one that would be), or one whose
@@ -1747,7 +1754,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
           // past the prompt, or revert others' changes with it. No undo step; the copy stays
           // recoverable in Version History.
           o.captureSnapshot(ctx.projectId, before, "Your copy before Reset loaded the cloud copy");
-          o.showToast("Reset to the room's saved version. Your copy from this device is in Version History.");
+          o.showToast(notice("sync.resetDoneHistory"));
         } else {
           // This device's changes among the discarded ones: other parts it did not set are an older
           // copy's, never brought back by Ctrl+Z (that copy stays in Version History).
@@ -1755,21 +1762,21 @@ export function useRoomSync(options: UseRoomSyncOptions) {
           if (mine !== before) o.captureSnapshot(ctx.projectId, before, "Your copy before Reset loaded the cloud copy");
           if (calculatePlanHash(mine) === startedBaseHash) {
             // No changes of this device were discarded, only teammates' changes came in: nothing to undo.
-            o.showToast("Reset to the room's saved version.");
+            o.showToast(notice("sync.resetDoneSimple"));
           } else {
             // Recorded like any local edit, so Ctrl+Z brings the discarded changes back: only those,
             // measured from the room state they were made on, so undo never reverts teammates'
             // changes that the reset brought in.
             emitUndoStep({ before: mine, after: startedFrom ?? server, standalone: true });
-            o.showToast("Reset to the room's saved version. Press Ctrl+Z to undo.");
+            o.showToast(notice("sync.resetDone"));
           }
         }
       } else {
-        o.showToast("This plan already matches the room's saved version.");
+        o.showToast(notice("sync.alreadyMatches"));
       }
       return true;
     } catch (err) {
-      if (isActiveCtx(ctx)) o.showToast(`Couldn't reload the room: ${errorMessage(err)}`, true);
+      if (isActiveCtx(ctx)) o.showToast(notice("sync.reloadFailed", { error: errorMessage(err) }), true);
       return false;
     }
   }, [acknowledge, applyToEditor, clearLostEdits, emitUndoStep, isActiveCtx, releaseHold, report]);
@@ -1785,16 +1792,13 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       return 0;
     }
     if (roleRef.current !== "collaborator") {
-      o.showToast("You can't edit this room right now. Your earlier version is in Version History.", true);
+      o.showToast(notice("sync.cannotEditNow"), true);
       return 0;
     }
     const { data, restored } = restoreLocalValues(current, list);
     clearLostEdits();
     if (restored === 0) {
-      o.showToast(
-        "These edits can't be restored automatically (they were changed again or removed). Your earlier version is in Version History.",
-        true
-      );
+      o.showToast(notice("sync.restoreImpossible"), true);
       return 0;
     }
     // Fresh field stamps, so the restored values win the next merge like any new edit.
@@ -1802,11 +1806,12 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     applyToEditor(next, false);
     commandBus.emit("LOCAL_COMMIT", { before: current, after: next });
     const notRestored = list.length - restored;
-    o.showToast(
-      `Restored ${plural(restored, "of your edits", "of your edits")}.${
-        notRestored > 0 ? ` ${plural(notRestored, "other change", "other changes")} can only be recovered from Version History.` : ""
-      }`
-    );
+    const restoredText = notice(restored === 1 ? "sync.restoredOne" : "sync.restoredMany", { count: restored });
+    const otherText =
+      notRestored > 0
+        ? [" ", notice(notRestored === 1 ? "sync.otherChangesOne" : "sync.otherChangesMany", { count: notRestored })]
+        : "";
+    o.showToast([restoredText, otherText]);
     return restored;
   }, [applyToEditor, clearLostEdits]);
 
@@ -1855,7 +1860,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (local && calculatePlanHash(local) === cloudHash) {
         if (held) releaseHold();
         acknowledge(ctx, cloud, cloudHash, cloudRevision, local);
-        report("in-sync", "Up to date");
+        report("in-sync", "sync.upToDate");
         return finish("up-to-date");
       }
 
@@ -1867,7 +1872,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
           const proj = getActiveProject();
           if (proj?.role === "collaborator" && !userProfileRef.current) {
             // A signed-out editor: keep the unsaved edits until sign-in merges them.
-            report("error", "Sign in to sync your unsaved changes with the room.");
+            report("error", "sync.signInToSync");
             return finish("local-changes");
           }
           optionsRef.current.captureSnapshot(ctx.projectId, local, "Unsaved edits replaced by the cloud room version");
@@ -1877,7 +1882,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         const adopted = cloneData(cloud);
         applyToEditor(adopted, true);
         acknowledge(ctx, cloud, cloudHash, cloudRevision, adopted);
-        report("in-sync", "Updated from the cloud");
+        report("in-sync", "sync.updatedFromCloud");
         return finish("cloud-newer");
       }
 
@@ -1901,7 +1906,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       void runSaveRef.current(ctx, local);
       return finish("local-changes", `${CLOUD_CHECK_MESSAGES["local-changes"]}: saving them now`);
     } catch (err) {
-      return finish("unavailable", `${CLOUD_CHECK_MESSAGES.unavailable}: ${errorMessage(err)}`);
+      return finish("unavailable", `${CLOUD_CHECK_MESSAGES.unavailable}: ${translateNotice(errorMessage(err), translateEnglish)}`);
     } finally {
       if (timer !== undefined) window.clearTimeout(timer);
     }
@@ -1931,7 +1936,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       if (choice === "cancel") {
         promptOpenRef.current = false;
         setStaleCopyPrompt(null);
-        report("conflict", HOLD_CANCELLED_MESSAGE);
+        report("conflict", "sync.holdCancelled");
         return;
       }
 
@@ -1946,7 +1951,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
         applyToEditor(adopted, true);
         acknowledge(ctx, hold.cloud, hold.cloudHash, hold.cloudRevision, adopted);
         clearLostEdits();
-        report("in-sync", "Up to date");
+        report("in-sync", "sync.upToDate");
         o.showToast(
           canEdit
             ? "Loaded the cloud copy. Your copy from this device is in Version History."
@@ -1990,7 +1995,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
       // were applied to, never from the held copy (that step would hold the teammates' changes the
       // merge brought in, and undoing it would revert their work for everyone).
       emitUndoStep({ before: hold.cloud, after: merged, standalone: true });
-      report("syncing", "Saving your changes to the cloud…");
+      report("syncing", "sync.savingYourChanges");
       if (otherPartsLeft) {
         o.showToast(
           "Saving your task changes. Other changes in your copy (plan settings, categories, people or notes) were not applied: your copy is in Version History."
@@ -2015,14 +2020,14 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     async (_secretKey?: string): Promise<void> => {
       const o = optionsRef.current;
       if (!userProfileRef.current) {
-        o.showToast("Sign in with GitHub to edit. The room owner grants edit access.", true);
+        o.showToast(notice("sync.signInToEdit"), true);
         return;
       }
       const ctx = ctxRef.current;
       const snap = lastSnapshotRef.current;
       if (ctx && snap && snap.roomId === ctx.roomId) applyAccess(ctx, snap.room);
       if (roleRef.current !== "collaborator") {
-        o.showToast("Ask the room owner to make you an Editor from their Share dialog.");
+        o.showToast(notice("sync.askOwnerEditor"));
       }
     },
     [applyAccess]
@@ -2036,7 +2041,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     deepLinkRef.current = null;
     const activeRoom = getActiveProject()?.roomId ?? null;
     if (!link.roomId) {
-      optionsRef.current.showToast("This room link is not valid.", true);
+      optionsRef.current.showToast(notice("sync.invalidRoomLink"), true);
       syncRoomUrl(activeRoom, false);
       return;
     }
@@ -2062,7 +2067,7 @@ export function useRoomSync(options: UseRoomSyncOptions) {
     setShowRoomModal,
     isProcessing,
     syncStatus,
-    syncMessage,
+    syncDetail,
     lastSyncTime,
     activeRoomId,
     activeRoomRole,

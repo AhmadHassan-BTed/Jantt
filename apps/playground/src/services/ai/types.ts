@@ -1,3 +1,4 @@
+import type { Notice, NoticeDetail } from "../../notices";
 import type { JanttData } from "@jantt/core";
 
 export type ProviderId =
@@ -54,13 +55,13 @@ export interface PlanDiff {
     id: string;
     label: string;
     changedFields: string[];
-    dateChanges?: string[];
+    dateChanges?: NoticeDetail[];
   }>;
   metaChanged: string[];
   categoriesChanged: boolean;
   peopleChanged: boolean;
   notesChanged: boolean;
-  summary: string;
+  summary: NoticeDetail[];
 }
 
 export interface PendingPlanChange {
@@ -80,12 +81,14 @@ export interface CopilotMessage {
   previousPlan?: JanttData | null;
   validationErrors?: string[];
   isStreaming?: boolean;
-  error?: string;
+  stopped?: boolean;
+  fallbackContent?: NoticeDetail;
+  error?: Notice;
 }
 
 export interface ProviderError {
   code: "AUTH" | "RATE_LIMIT" | "NETWORK" | "CORS" | "CONTEXT_TOO_LONG" | "UNKNOWN";
-  message: string;
+  message: Notice;
   retryAfterMs?: number;
 }
 

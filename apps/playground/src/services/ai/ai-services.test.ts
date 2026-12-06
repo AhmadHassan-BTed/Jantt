@@ -1,3 +1,5 @@
+import { translateNotice } from "../../i18n/notices";
+import { translateEnglish } from "../../i18n";
 import { describe, it, expect, beforeEach, beforeAll, vi, afterEach } from "vitest";
 import type { JanttData } from "@jantt/core";
 import { extractJsonFromResponse } from "./json-extractor";
@@ -251,9 +253,9 @@ describe("AI Copilot - plan-differ", () => {
     expect(diff.tasksModified[0].changedFields).toContain("status");
     expect(diff.tasksModified[0].changedFields).toContain("progress");
     expect(diff.metaChanged).toContain("title");
-    expect(diff.summary).toContain("Added 1 task");
-    expect(diff.summary).toContain("Modified 1 task");
-    expect(diff.summary).toContain("Removed 1 task");
+    expect(diff.summary.map(item => translateNotice(item, translateEnglish))).toContain("Added 1 task");
+    expect(diff.summary.map(item => translateNotice(item, translateEnglish))).toContain("Modified 1 task");
+    expect(diff.summary.map(item => translateNotice(item, translateEnglish))).toContain("Removed 1 task");
   });
 });
 
@@ -277,12 +279,19 @@ describe("computeTaskChanges", () => {
 
     const diff = computeTaskChanges(cloud, editor);
 
-    expect(diff.tasksModified).toEqual([
+    expect(
+      diff.tasksModified.map(({ dateChanges, ...rest }) => ({
+        ...rest,
+        dateChanges: dateChanges?.map((item) => translateNotice(item, translateEnglish))
+      }))
+    ).toEqual([
       { id: "t3", label: "Renamed", changedFields: ["label", "end"], dateChanges: ["Finish 2026-11-22 → 2026-11-24 (+2d)"] }
     ]);
     expect(diff.tasksAdded).toEqual(["Task t4"]);
     expect(diff.tasksRemoved).toEqual(["Task t5"]);
-    expect(diff.summary).toBe("Added 1 task • Modified 1 task • Removed 1 task");
+    expect(diff.summary.map((item) => translateNotice(item, translateEnglish)).join(" • ")).toBe(
+      "Added 1 task • Modified 1 task • Removed 1 task"
+    );
     // Tasks only.
     expect(diff.metaChanged).toEqual([]);
     expect(diff.categoriesChanged).toBe(false);

@@ -1,3 +1,5 @@
+import { useI18n } from "../../../i18n/I18nProvider";
+import type { MessageKey } from "../../../i18n";
 import React, { useMemo } from "react";
 import { StickyNote, Plus, Search, Trash2, Pin, Clock, Paperclip, CheckSquare, X } from "lucide-react";
 import {
@@ -35,6 +37,20 @@ const timeOf = (note: NoteItem) => {
   return Number.isFinite(t) ? t : 0;
 };
 
+/** Localized palette color name; unknown palette entries keep their English label. */
+function noteColorLabel(t: (key: MessageKey) => string, id: string, fallback: string): string {
+  switch (id) {
+    case "#3B82F6": return t("notes.color.blue");
+    case "#10B981": return t("notes.color.emerald");
+    case "#F59E0B": return t("notes.color.amber");
+    case "#8B5CF6": return t("notes.color.violet");
+    case "#F43F5E": return t("notes.color.rose");
+    case "#06B6D4": return t("notes.color.cyan");
+    case "#64748B": return t("notes.color.slate");
+    default: return fallback;
+  }
+}
+
 export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   notes,
   activeNoteId,
@@ -52,6 +68,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
   selectedTaskFilterId = null,
   onSelectTaskFilter
 }) => {
+  const { t } = useI18n();
   // Plain-text excerpts depend only on the notes, not on the search or on keystrokes in the
   // open editor (which re-render this list), so they are derived once per notes change.
   const plainTextById = useMemo(
@@ -135,8 +152,8 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
           <input
             type="text"
             className="notes-search-input"
-            placeholder="Search notes or tags..."
-            aria-label="Search notes"
+            placeholder={t("notes.searchPlaceholder")}
+            aria-label={t("notes.searchAria")}
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
           />
@@ -188,9 +205,9 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             className={`notes-color-chip is-all ${selectedColor === "all" ? "is-active" : ""}`}
             onClick={() => onSelectColor("all")}
             aria-pressed={selectedColor === "all"}
-            title="Show all note colors"
+            title={t("notes.showAllColors")}
           >
-            All
+            {t("common.all")}
           </button>
           {NOTE_PALETTE.map((pal) => (
             <button
@@ -200,8 +217,8 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
               style={{ backgroundColor: pal.bg }}
               onClick={() => onSelectColor(selectedColor === pal.id ? "all" : pal.id)}
               aria-pressed={selectedColor === pal.id}
-              aria-label={`Filter by ${pal.label}`}
-              title={`Filter by ${pal.label}`}
+              aria-label={t("notes.filterByColor", { color: noteColorLabel(t, pal.id, pal.label) })}
+              title={t("notes.filterByColor", { color: noteColorLabel(t, pal.id, pal.label) })}
             />
           ))}
         </div>
@@ -234,20 +251,20 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
             ) : notes.length > 0 && hasFilter ? (
               <>
                 <p className="notes-empty-text">
-                  {searchQuery.trim() ? "No notes match your search." : "No notes with this color."}
+                  {searchQuery.trim() ? t("notes.noSearchMatch") : t("notes.noColorMatch")}
                 </p>
                 <button type="button" className="notes-empty-create-btn" onClick={clearFilters}>
-                  Clear filters
+                  {t("notes.clearFilters")}
                 </button>
               </>
             ) : (
               <>
                 <p className="notes-empty-text">
-                  {isViewer ? "No project notes yet in this shared room." : "No project notes yet."}
+                  {isViewer ? t("notes.emptyViewerList") : t("notes.emptyList")}
                 </p>
                 {!isViewer && (
                   <button type="button" className="notes-empty-create-btn" onClick={onCreateNote}>
-                    Create your first note
+                    {t("notes.createFirst")}
                   </button>
                 )}
               </>
@@ -257,7 +274,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
           sortedNotes.map((note) => {
             const isActive = note.id === activeNoteId;
             const attachedCount = countAttached(note);
-            const title = toText(note.title) || "Untitled Note";
+            const title = toText(note.title) || t("notes.untitled");
             const preview = (plainTextById.get(note.id) ?? "").slice(0, 90);
             const noteTags = normalizeTagsList(note.tags);
             return (
@@ -268,16 +285,16 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
               >
                 <div className="note-item-header">
                   <button type="button" className="note-item-title note-open-button" onClick={() => onSelectNote(note.id)}
-                    aria-label={`Open note ${title}`} aria-current={isActive ? "true" : undefined}>{title}</button>
+                    aria-label={t("notes.openNote", { title })} aria-current={isActive ? "true" : undefined}>{title}</button>
                   <div className="note-item-badges">
-                    {note.pinned && <Pin size={11} className="note-pin-badge" aria-label="Pinned" />}
+                    {note.pinned && <Pin size={11} className="note-pin-badge" aria-label={t("notes.pinned")} />}
                     {!isViewer && (
                       <button
                         type="button"
                         className="note-item-del-btn"
                         onClick={(e) => onDeleteNote(note.id, e)}
-                        aria-label={`Delete note ${title}`}
-                        title="Delete note"
+                        aria-label={t("notes.deleteNoteAria", { title })}
+                        title={t("notes.deleteNote")}
                       >
                         <Trash2 size={12} />
                       </button>
@@ -285,7 +302,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                   </div>
                 </div>
 
-                <p className="note-item-preview">{preview || "Empty note..."}</p>
+                <p className="note-item-preview">{preview || t("notes.emptyPreview")}</p>
 
                 {noteTags.length > 0 && (
                   <div className="note-item-tags">
@@ -302,7 +319,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                   {(() => {
                     const primaryIso = toText(note.timestamp || note.updatedAt || note.createdAt) || undefined;
                     const exactStamp = primaryIso ? formatTimestampWithFormat(primaryIso, timeFormat, false) : "";
-                    const relLabel = formatRelativeTime(primaryIso);
+                    const relLabel = formatRelativeTime(primaryIso, t);
                     const createdLabel = note.createdAt ? formatTimestampWithFormat(toText(note.createdAt), timeFormat, true) : "";
                     const updatedLabel = note.updatedAt ? formatTimestampWithFormat(toText(note.updatedAt), timeFormat, true) : "";
                     const tooltipParts = [
@@ -319,7 +336,7 @@ export const NotesSidebar: React.FC<NotesSidebarProps> = ({
                     );
                   })()}
                   {attachedCount > 0 && (
-                    <span className="note-item-attached-count" title={`${attachedCount} linked task(s)`}>
+                    <span className="note-item-attached-count" title={t("notes.linkedTasks", { count: attachedCount })}>
                       <Paperclip size={10} />
                       <span>{attachedCount}</span>
                     </span>

@@ -1,3 +1,5 @@
+import { translateEnglish } from "../i18n";
+import { translateNotice } from "../i18n/notices";
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, useState } from "react";
@@ -150,7 +152,7 @@ function Harness({ projects: initialProjects, activeId: initialActiveId, user }:
     setPeople: noop,
     setTeams: noop,
     setValidationResult: noop,
-    showToast: (msg) => toasts.push(msg),
+    showToast: (msg) => toasts.push(translateNotice(msg, translateEnglish)),
     captureSnapshot: (_id, _data, reason) => snapshots.push(reason),
     userProfile: user
   });

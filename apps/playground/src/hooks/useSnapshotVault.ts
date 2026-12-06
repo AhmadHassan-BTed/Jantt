@@ -50,13 +50,13 @@ function safeSaveSnapshots(key: string, updated: SnapshotEntry[]): boolean {
   for (const keep of [Math.max(5, Math.floor(updated.length / 2)), 3, 1]) {
     if (keep >= updated.length) continue;
     if (storageService.setItem(key, updated.slice(0, keep))) {
-      console.warn(`Browser storage is full: version history of this plan was trimmed to ${keep} entries.`);
+      console.warn(`Snapshot storage reclaimed; kept ${keep} snapshots.`);
       return true;
     }
   }
   // Every attempt failed: keep the full list (not the last trimmed attempt) for this session
   storageService.setItem(key, updated);
-  console.warn("Browser storage is full: this version is kept for the current session only.");
+  console.warn("Snapshots will be kept for this session only.");
   return false;
 }
 

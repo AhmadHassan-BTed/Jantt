@@ -12,6 +12,8 @@ import { calculatePlanHash, type JanttData } from "@jantt/core";
 import type { SavedProject } from "../types";
 import type { UserProfile } from "../firebase/types";
 import { fake } from "../test/fake-rtdb";
+import { translateEnglish } from "../i18n";
+import { translateNotice } from "../i18n/notices";
 
 vi.mock("firebase/database", async () => (await import("../test/fake-rtdb")).fake.sdk);
 vi.mock("../firebase/firebaseConfig", () => ({
@@ -119,7 +121,7 @@ function Harness({ initial }: { initial: SavedProject }) {
     setPeople: () => {},
     setTeams: () => {},
     setValidationResult: editor.setValidationResult,
-    showToast: (msg) => toasts.push(msg),
+    showToast: (msg) => toasts.push(translateNotice(msg, translateEnglish)),
     captureSnapshot: (_id, _data, reason) => snapshots.push(reason),
     userProfile: alice
   });

@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/I18nProvider";
 import React, { useMemo } from "react";
 import { Ban, Calendar, EyeOff, Filter } from "lucide-react";
 import {
@@ -51,6 +52,7 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
   unassignedCount,
   hideCounts = false
 }) => {
+  const { t } = useI18n();
   const excl = exclusions.exclusions;
   const includedCatSet = new Set(categoryFilter?.selectedCategories || []);
   const hasCategories = Boolean(
@@ -140,7 +142,7 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
       );
       opts.push({
         key: UNASSIGNED_PERSON_KEY,
-        label: "Unassigned",
+        label: t("rules.unassigned"),
         color: "#94A3B8",
         count: unassignedCount,
         group: useGroups ? "Other" : undefined,
@@ -150,7 +152,7 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
     }
 
     return opts;
-  }, [people.teams, people.effectivePeople, people.selectedPersonFilter, tasks, excl.assignees, unassignedCount]);
+  }, [people.teams, people.effectivePeople, people.selectedPersonFilter, tasks, excl.assignees, unassignedCount, t]);
 
   return (
     <>
@@ -158,17 +160,12 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
         <div className="toolbar-exclusion-summary-bar" role="status" aria-live="polite">
           <Ban size={12} aria-hidden="true" />
           <span>
-            {exclusions.exclusionBehavior === "hide" ? "Hiding" : "Dimming"}{" "}
-            {hideCounts ? (
-              "excluded tasks"
-            ) : (
-              <>
-                <strong>
-                  {excludedTasksCount} of {liveTaskCount}
-                </strong>{" "}
-                {liveTaskCount === 1 ? "task" : "tasks"}
-              </>
-            )}
+            {hideCounts
+              ? t(exclusions.exclusionBehavior === "hide" ? "rules.hidingExcluded" : "rules.dimmingExcluded")
+              : t(exclusions.exclusionBehavior === "hide" ? "rules.hidingCount" : "rules.dimmingCount", {
+                  count: excludedTasksCount, total: liveTaskCount,
+                  noun: t(liveTaskCount === 1 ? "rules.taskNoun" : "rules.tasksNoun")
+                })}
           </span>
         </div>
       )}
@@ -177,7 +174,7 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
       <div className="toolbar-popover-section">
         <div className="toolbar-popover-label">
           <Calendar size={12} style={{ color: "var(--jantt-icon-exclude, #FB7185)" }} />
-          <span>Exclude Time Scope</span>
+          <span>{t("rules.excludeTimeScope")}</span>
           {dateActive && (
             <button
               type="button"
@@ -185,50 +182,50 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
               style={{ marginLeft: "auto" }}
               onClick={exclusions.clearExcludedDateScope}
             >
-              Clear
+              {t("health.budget.clear")}
             </button>
           )}
         </div>
         {hasDateOverlap && (
           <div className="toolbar-conflict-hint" role="note">
-            Date scope overlaps active Filters — Exclusions take priority.
+            {t("rules.excludeDateConflict")}
           </div>
         )}
-        <div className="toolbar-segmented-control is-grid-3" role="group" aria-label="Exclude date presets">
+        <div className="toolbar-segmented-control is-grid-3" role="group" aria-label={t("rules.excludeDatePresets")}>
           <button
             type="button"
             className={`toolbar-segmented-btn${dateScope.mode === "all" ? " is-active" : ""}`}
             aria-pressed={dateScope.mode === "all"}
             onClick={() => exclusions.clearExcludedDateScope()}
           >
-            None
+            {t("sidebar.noPriority")}
           </button>
           <button
             type="button"
             className={`toolbar-segmented-btn${dateScope.mode === "today" ? ` is-active is-danger${hasDateOverlap ? " has-conflict" : ""}` : ""}`}
             aria-pressed={dateScope.mode === "today"}
             onClick={() => exclusions.setExcludedDateScope({ mode: "today" })}
-            title={`Exclude tasks active today (${getTodayISODate()})`}
+            title={t("rules.excludeToday", { date: getTodayISODate() })}
           >
-            Today
+            {t("timeline.today")}
           </button>
           <button
             type="button"
             className={`toolbar-segmented-btn${dateScope.mode === "week" ? ` is-active is-danger${hasDateOverlap ? " has-conflict" : ""}` : ""}`}
             aria-pressed={dateScope.mode === "week"}
             onClick={() => exclusions.setExcludedDateScope({ mode: "week" })}
-            title="Exclude tasks active this week"
+            title={t("rules.excludeThisWeek")}
           >
-            This Week
+            {t("hooks.dateFilter.thisWeek")}
           </button>
           <button
             type="button"
             className={`toolbar-segmented-btn${dateScope.mode === "overdue" ? ` is-active is-danger${hasDateOverlap ? " has-conflict" : ""}` : ""}`}
             aria-pressed={dateScope.mode === "overdue"}
             onClick={() => exclusions.setExcludedDateScope({ mode: "overdue" })}
-            title="Exclude overdue unfinished tasks"
+            title={t("rules.excludeOverdue")}
           >
-            Overdue
+            {t("rules.overdue")}
           </button>
           <button
             type="button"
@@ -244,9 +241,9 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
                 });
               }
             }}
-            title="Exclude tasks active on a specific date"
+            title={t("rules.excludeActiveDate")}
           >
-            Date
+            {t("toolbar.date")}
           </button>
           <button
             type="button"
@@ -263,9 +260,9 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
                 });
               }
             }}
-            title="Exclude tasks overlapping a custom date range"
+            title={t("rules.excludeCustomRange")}
           >
-            Custom
+            {t("common.custom")}
           </button>
         </div>
 
@@ -281,8 +278,8 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
                   date: e.target.value
                 })
               }
-              title="Exclude Specific Date"
-              aria-label="Exclude specific date"
+              title={t("rules.excludeSpecificDate")}
+              aria-label={t("rules.excludeSpecificDateAria")}
             />
           </div>
         )}
@@ -300,8 +297,8 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
                   rangeEnd: dateScope.rangeEnd
                 })
               }
-              title="Exclude Range Start Date"
-              aria-label="Exclude range start date"
+              title={t("rules.excludeStartDate")}
+              aria-label={t("rules.excludeStartDateAria")}
             />
             <span className="toolbar-date-sep" aria-hidden="true">
               →
@@ -317,8 +314,8 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
                   rangeEnd: e.target.value
                 })
               }
-              title="Exclude Range End Date"
-              aria-label="Exclude range end date"
+              title={t("rules.excludeEndDate")}
+              aria-label={t("rules.excludeEndDateAria")}
             />
           </div>
         )}
@@ -370,7 +367,7 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
                     ? [
                         {
                           key: UNCATEGORIZED_CATEGORY_FILTER,
-                          label: "Uncategorized",
+                          label: t("rules.uncategorized"),
                           color: "#64748B",
                           count: categoryFilter.uncategorizedCount,
                           oppositeBadge: includedCatSet.has(UNCATEGORIZED_CATEGORY_FILTER)
@@ -417,32 +414,32 @@ export const ExclusionsPanel: React.FC<ExclusionsPanelProps> = ({
       <div className="toolbar-popover-section">
         <div className="toolbar-popover-label">
           <EyeOff size={12} style={{ color: "var(--jantt-icon-exclude, #FB7185)" }} />
-          <span>Display</span>
+          <span>{t("rules.display")}</span>
         </div>
         <div className="toolbar-attr-subgroup">
           <div className="toolbar-attr-sublabel">
-            <span>Excluded Tasks</span>
+            <span>{t("rules.excludedTasks")}</span>
           </div>
-          <div className="toolbar-segmented-control" role="group" aria-label="Excluded tasks display mode">
+          <div className="toolbar-segmented-control" role="group" aria-label={t("rules.excludedTasksMode")}>
             <button
               type="button"
               className={`toolbar-segmented-btn${exclusions.exclusionBehavior === "hide" ? " is-active is-danger" : ""}`}
               aria-pressed={exclusions.exclusionBehavior === "hide"}
               onClick={() => exclusions.setExclusionBehavior("hide")}
-              title="Hide: completely remove excluded tasks from view (default)"
+              title={t("rules.hideExcludedHint")}
             >
               <Filter size={11} style={{ color: "var(--jantt-icon-exclude, #FB7185)" }} />
-              <span>Hide</span>
+              <span>{t("common.hide")}</span>
             </button>
             <button
               type="button"
               className={`toolbar-segmented-btn${exclusions.exclusionBehavior === "dim" ? " is-active" : ""}`}
               aria-pressed={exclusions.exclusionBehavior === "dim"}
               onClick={() => exclusions.setExclusionBehavior("dim")}
-              title="Dim: keep excluded tasks visible but faded in context"
+              title={t("rules.dimExcludedHint")}
             >
               <EyeOff size={11} style={{ color: "#F59E0B" }} />
-              <span>Dim in Context</span>
+              <span>{t("toolbar.dimInContext")}</span>
             </button>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import type { ModelDefinition, ProviderAccount, ProviderId } from "./types";
+import { notice, type Notice } from "../../notices";
 import { PROVIDER_CATALOG, getModelsForProvider } from "./provider-registry";
 import { getCustomModels } from "./storage";
 
@@ -16,7 +17,7 @@ export interface ModelDiscoveryResult {
   models: ModelDefinition[];
   source: "live" | "cache" | "fallback";
   fetchedAt: number | null;
-  error?: string;
+  error?: Notice;
 }
 
 function getStorage(): Storage | null {
@@ -372,7 +373,7 @@ export async function fetchLiveModelsForAccount(
     };
   }
 
-  const fallbackResult = (error?: string): ModelDiscoveryResult => {
+  const fallbackResult = (error?: Notice): ModelDiscoveryResult => {
     if (cached && cached.models.length > 0) {
       return {
         models: mergeCustomModels(account.providerId, cached.models),
@@ -402,7 +403,7 @@ export async function fetchLiveModelsForAccount(
         return fallbackResult(`Could not load Gemini models (${msg}).`);
       }
       const models = parseGeminiModelsPayload(res.data);
-      if (models.length === 0) return fallbackResult("Gemini returned no chat-compatible models.");
+      if (models.length === 0) return fallbackResult(notice("services.ai.discovery.geminiEmpty"));
       const now = Date.now();
       setCachedDiscoveredModels(account.id, models, now);
       return { models: mergeCustomModels(providerId, models), source: "live", fetchedAt: now };
@@ -434,7 +435,7 @@ export async function fetchLiveModelsForAccount(
         return fallbackResult(`Ollama not reachable at ${origin} (HTTP ${compatRes.status}).`);
       }
       const models = parseOpenAiStyleModelsPayload("ollama", compatRes.data);
-      if (models.length === 0) return fallbackResult("No locally pulled Ollama models found.");
+      if (models.length === 0) return fallbackResult(notice("services.ai.discovery.ollamaEmpty"));
       const now = Date.now();
       setCachedDiscoveredModels(account.id, models, now);
       return { models: mergeCustomModels(providerId, models), source: "live", fetchedAt: now };
@@ -457,7 +458,7 @@ export async function fetchLiveModelsForAccount(
         return fallbackResult(`Anthropic models unavailable (${msg}).`);
       }
       const models = parseOpenAiStyleModelsPayload("anthropic", res.data);
-      if (models.length === 0) return fallbackResult("Anthropic returned no models.");
+      if (models.length === 0) return fallbackResult(notice("services.ai.discovery.anthropicEmpty"));
       const now = Date.now();
       setCachedDiscoveredModels(account.id, models, now);
       return { models: mergeCustomModels(providerId, models), source: "live", fetchedAt: now };
@@ -465,7 +466,7 @@ export async function fetchLiveModelsForAccount(
 
     // OpenAI, Groq, DeepSeek, OpenRouter, Mistral, xAI, and custom OpenAI-compatible gateways
     const url = resolveDefaultModelsUrl(providerId, account.customBaseUrl, account.proxyUrl);
-    if (!url) return fallbackResult("Enter a Base URL to discover models from this endpoint.");
+    if (!url) return fallbackResult(notice("services.ai.discovery.baseUrlRequired"));
 
     const isLocal = url.includes("localhost") || url.includes("127.0.0.1");
     if (!cleanKey && providerId !== "openrouter" && !isLocal) {
@@ -502,6 +503,6 @@ export async function fetchLiveModelsForAccount(
           : "Network or CORS error while fetching live models; using built-in list."
       );
     }
-    return fallbackResult(msg || "Could not load live models.");
+    return fallbackResult(msg || notice("services.ai.discovery.loadFailed"));
   }
 }

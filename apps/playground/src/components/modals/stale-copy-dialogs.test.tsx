@@ -9,6 +9,8 @@ import { SyncNowButton } from "../cloud/SyncNowButton";
 import { CloudBar } from "../layout/CloudBar";
 import { computePlanDiff, onlyTaskChanges } from "../../services/ai/plan-differ";
 import type { StaleCopyPrompt } from "../../hooks/useRoomSync";
+import { translateEnglish } from "../../i18n";
+import { translateNotice } from "../../i18n/notices";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,8 +62,9 @@ describe("CopilotDiffPreview (shared task list)", () => {
     render(<CopilotDiffPreview diff={diff} onAccept={onAccept} onReject={onReject} />);
 
     expect(container.querySelector(".copilot-diff-title")?.textContent).toBe("Plan Changes Summary");
-    expect(container.querySelector(".copilot-diff-summary-text")?.textContent).toBe(diff.summary);
-    expect(diff.summary).toContain("Updated categories");
+    const summaryText = diff.summary.map((item) => translateNotice(item, translateEnglish)).join(" • ");
+    expect(container.querySelector(".copilot-diff-summary-text")?.textContent).toBe(summaryText);
+    expect(summaryText).toContain("Updated categories");
     const groups = Array.from(container.querySelectorAll(".copilot-diff-group-label")).map((g) => g.textContent);
     expect(groups).toEqual(["Added (1)", "Modified (1)", "Removed (1)"]);
     const items = Array.from(container.querySelectorAll(".copilot-diff-item")).map((li) => li.textContent);

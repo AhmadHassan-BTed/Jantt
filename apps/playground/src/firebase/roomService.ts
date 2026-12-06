@@ -18,6 +18,7 @@ import {
   generateRoomId
 } from "@jantt/core";
 import { getTrustedAvatarUrl, isValidRoomId } from "../room-storage";
+import { AppIssue, notice, type NoticeDetail } from "../notices";
 import { auth, rtdb, isPermissionDeniedError } from "./firebaseConfig";
 import {
   StaleCopyError,
@@ -76,7 +77,8 @@ function isSafeKey(key: unknown): key is string {
  */
 function assertRoomId(roomId: string): void {
   if (!isValidRoomId(roomId)) {
-    throw new Error("Invalid room ID.");
+    // i18n: asserted by tests
+    throw new AppIssue(notice("services.room.invalidRoomId"));
   }
 }
 
@@ -123,7 +125,7 @@ function buildSharedPointer(
 ): UserRoomPointer {
   return {
     roomId,
-    title: clip(meta.title || "Untitled room", MAX_TITLE_LENGTH),
+    title: clip(meta.title || "", MAX_TITLE_LENGTH),
     ownerUid: meta.ownerUid,
     ownerUsername: meta.ownerUsername || "",
     role,
@@ -161,10 +163,10 @@ function isSamePlanData(a: unknown, b: unknown): boolean {
   return true;
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms: number, detail: NoticeDetail): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
+    timer = setTimeout(() => reject(new AppIssue(detail)), ms);
   });
   // The underlying work keeps running after a timeout; keep its late rejection from going unhandled.
   promise.catch(() => {});
@@ -258,12 +260,13 @@ export async function createRoom(
 ): Promise<FullRoomPayload> {
   const userValidation = validateUserProfile(user);
   if (!userValidation.valid) {
-    throw new Error(userValidation.error || "Invalid user profile.");
+    throw new AppIssue(userValidation.error || notice("services.room.invalidUserProfile"));
   }
 
   const validation = validate(initialData);
   if (!validation.valid) {
-    throw new Error(`Invalid plan data: ${validation.errors[0]?.message || "Validation failed"}`);
+    const issue = validation.errors[0];
+    throw new AppIssue(notice("services.room.invalidPlanData", { message: issue ? notice(`editor.diagnostics.${issue.code}`) : notice("services.room.validationFailed") }));
   }
 
   const roomId = generateRoomId();
@@ -288,13 +291,13 @@ export async function createRoom(
 
   const metaValidation = validateRoomMetadata(meta);
   if (!metaValidation.valid) {
-    throw new Error(metaValidation.error || "Invalid room metadata.");
+    throw new AppIssue(metaValidation.error || notice("services.room.invalidRoomMetadata"));
   }
 
   const ownerMember = buildMember(user, "owner", now);
   const ownerMemberValidation = validateRoomMember(ownerMember);
   if (!ownerMemberValidation.valid) {
-    throw new Error(ownerMemberValidation.error || "Invalid owner member.");
+    throw new AppIssue(ownerMemberValidation.error || notice("services.room.invalidOwnerMember"));
   }
 
   const ownerPointer: UserRoomPointer = {
@@ -328,21 +331,21 @@ export async function shareRoomWithUser(
 ): Promise<RoomMember> {
   assertRoomId(roomId);
   if (!isSafeKey(targetUser?.uid)) {
-    throw new Error("Invalid user.");
+    throw new AppIssue(notice("services.room.invalidUser"));
   }
   const meta = await readValue<RoomMetadata>(`rooms/${roomId}/meta`);
   if (!meta) {
-    throw new Error("Room does not exist.");
+    throw new AppIssue(notice("services.room.roomNotExist"));
   }
   if (targetUser.uid === meta.ownerUid) {
-    throw new Error("The room owner already has full access.");
+    throw new AppIssue(notice("services.room.ownerFullAccess"));
   }
 
   const now = new Date().toISOString();
   const newMember = buildMember(targetUser, role, now);
   const newMemberValidation = validateRoomMember(newMember);
   if (!newMemberValidation.valid) {
-    throw new Error(newMemberValidation.error || "Invalid member data.");
+    throw new AppIssue(newMemberValidation.error || notice("services.room.invalidMemberData"));
   }
 
   await update(ref(rtdb), {
@@ -369,7 +372,7 @@ export async function shareRoomWithTeam(
   assertRoomId(roomId);
   // The rules key teams by their id (`teams/{id}.id === id`).
   if (!isSafeKey(team?.id) || !team.name?.trim()) {
-    throw new Error("Invalid team.");
+    throw new AppIssue(notice("services.room.invalidTeam"));
   }
 
   const [meta, existingMembers] = await Promise.all([
@@ -377,7 +380,7 @@ export async function shareRoomWithTeam(
     readValue<Record<string, RoomMember>>(`rooms/${roomId}/members`)
   ]);
   if (!meta) {
-    throw new Error("Room does not exist.");
+    throw new AppIssue(notice("services.room.roomNotExist"));
   }
   const members = existingMembers || {};
 
@@ -401,7 +404,7 @@ export async function shareRoomWithTeam(
     .map((u) => u?.username || u?.displayName || "unknown");
 
   if (resolved.length === 0 && alreadyIn.length === 0) {
-    throw new Error(`Nobody in "${team.name}" has a Jantt account yet. Share the room link with them instead.`);
+    throw new AppIssue(notice("services.room.noTeamAccounts", { name: team.name }));
   }
 
   const now = new Date().toISOString();
@@ -419,7 +422,7 @@ export async function shareRoomWithTeam(
 
   const teamValidation = validateRoomTeam(roomTeam);
   if (!teamValidation.valid) {
-    throw new Error(teamValidation.error || "Invalid room team.");
+    throw new AppIssue(teamValidation.error || notice("services.room.invalidRoomTeam"));
   }
 
   const updates: Record<string, unknown> = {
@@ -445,7 +448,7 @@ export async function removeTeamFromRoom(
 ): Promise<void> {
   assertRoomId(roomId);
   if (!isSafeKey(teamId)) {
-    throw new Error("Invalid team.");
+    throw new AppIssue(notice("services.room.invalidTeam"));
   }
   const [teams, members, meta] = await Promise.all([
     readValue<Record<string, RoomTeam>>(`rooms/${roomId}/teams`),
@@ -495,11 +498,11 @@ export async function removeMemberFromRoom(
 ): Promise<void> {
   assertRoomId(roomId);
   if (!isSafeKey(targetUid)) {
-    throw new Error("Invalid member.");
+    throw new AppIssue(notice("services.room.invalidMember"));
   }
   const ownerUid = await readValue<string>(`rooms/${roomId}/meta/ownerUid`);
   if (ownerUid && ownerUid === targetUid) {
-    throw new Error("The room owner cannot be removed. Delete the room instead.");
+    throw new AppIssue(notice("services.room.ownerCannotBeRemoved"));
   }
   const updates: Record<string, true | null> = {
     [`rooms/${roomId}/members/${targetUid}`]: null,
@@ -522,20 +525,20 @@ export async function updateMemberRole(
 ): Promise<void> {
   assertRoomId(roomId);
   if (!isSafeKey(targetUid)) {
-    throw new Error("Invalid member.");
+    throw new AppIssue(notice("services.room.invalidMember"));
   }
   const [meta, member] = await Promise.all([
     readValue<RoomMetadata>(`rooms/${roomId}/meta`),
     readValue<RoomMember>(`rooms/${roomId}/members/${targetUid}`)
   ]);
   if (!meta) {
-    throw new Error("Room does not exist.");
+    throw new AppIssue(notice("services.room.roomNotExist"));
   }
   if (meta.ownerUid === targetUid) {
-    throw new Error("The room owner's role cannot be changed.");
+    throw new AppIssue(notice("services.room.ownerRoleLocked"));
   }
   if (!member) {
-    throw new Error("This person is no longer a member of the room.");
+    throw new AppIssue(notice("services.room.memberNotFound"));
   }
 
   await update(ref(rtdb), {
@@ -581,7 +584,7 @@ export async function deleteRoom(
 
   if (ownerOfRecord) {
     if (ownerOfRecord !== ownerUid) {
-      throw new Error("Only the room owner can delete this room.");
+      throw new AppIssue(notice("services.room.onlyOwnerDelete"));
     }
     updates[`rooms/${roomId}`] = null;
 
@@ -616,7 +619,7 @@ export async function joinRoomViaInvite(
 ): Promise<FullRoomPayload> {
   const room = await fetchRoom(roomId);
   if (!room) {
-    throw new Error(`Room "${roomId}" was not found or has been deleted by its owner.`);
+    throw new AppIssue(notice("services.room.roomDeleted", { id: roomId }));
   }
 
   const isOwner = room.meta.ownerUid === user.uid;
@@ -659,7 +662,7 @@ export async function renameRoom(
   assertRoomId(roomId);
   const nextTitle = clip(typeof title === "string" ? title.trim() : "", MAX_TITLE_LENGTH);
   if (!nextTitle) {
-    throw new Error("Room name cannot be empty.");
+    throw new AppIssue(notice("services.room.emptyName"));
   }
   const [ownerUid, pointer] = await Promise.all([
     readValue<string>(`rooms/${roomId}/meta/ownerUid`),
@@ -669,7 +672,7 @@ export async function renameRoom(
     throw new Error(ROOM_GONE_MESSAGE);
   }
   if (ownerUid !== user.uid) {
-    throw new Error("Only the room owner can rename this room.");
+    throw new AppIssue(notice("services.room.onlyOwnerRename"));
   }
 
   const updates: Record<string, string> = { [`rooms/${roomId}/meta/title`]: nextTitle };
@@ -1187,7 +1190,7 @@ export async function saveRoomDataAtomic(
         return { success: true, revision: await readRevisionSafely(roomId), data: nextData };
       }
       if (!saved && !unchanged && !whole?.committed) {
-        throw new Error("Failed to save room data atomically. The room may have been deleted or modified.");
+        throw new AppIssue(notice("services.room.saveConflict"));
       }
 
       const committed = saved || unchanged ? null : whole!.snapshot.val();
@@ -1212,7 +1215,7 @@ export async function saveRoomDataAtomic(
         throw new Error(stillExists ? EDIT_DENIED_MESSAGE : ROOM_GONE_MESSAGE);
       }
       if (err instanceof Error && err.message === "maxretry") {
-        throw new Error("The room is busy with other edits right now. Please retry in a moment.");
+        throw new AppIssue(notice("services.room.busy"));
       }
       throw err;
     });
@@ -1220,7 +1223,7 @@ export async function saveRoomDataAtomic(
   return withTimeout(
     commit,
     SAVE_TIMEOUT_MS,
-    "Saving to the cloud room is taking too long. Check your connection; your edits are kept on this device."
+    notice("services.room.saveTakingTooLong")
   );
 }
 

@@ -162,8 +162,8 @@ describe("describeAuthError", () => {
   it("stays silent for popups the user closed and explains real failures", () => {
     expect(describeAuthError({ code: "auth/popup-closed-by-user" })).toBeNull();
     expect(describeAuthError({ code: "auth/cancelled-popup-request" })).toBeNull();
-    expect(describeAuthError({ code: "auth/network-request-failed" })).toMatch(/Network error/);
-    expect(describeAuthError(new Error("boom"))).toMatch(/sign-in failed/);
+    expect(describeAuthError({ code: "auth/network-request-failed" })).toMatchObject({ key: "auth.networkError" });
+    expect(describeAuthError(new Error("boom"))).toMatchObject({ key: "auth.githubFailed" });
   });
 });
 
@@ -231,7 +231,7 @@ describe("signInWithGitHub", () => {
 
 describe("usernames", () => {
   it("rejects reserved and malformed handles before touching the database", async () => {
-    expect(await checkUsernameAvailable("Admin")).toMatchObject({ available: false, error: expect.stringMatching(/reserved/) });
+    expect(await checkUsernameAvailable("Admin")).toMatchObject({ available: false, error: { key: "auth.usernameReserved" } });
     expect((await checkUsernameAvailable("   ")).available).toBe(false);
   });
 
@@ -240,7 +240,7 @@ describe("usernames", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await checkUsernameAvailable("octo");
     expect(result.available).toBe(false);
-    expect(result.error).not.toMatch(/database\.rules/);
+    expect(result.error).toMatchObject({ key: "services.auth.usernameCheckDenied" });
     warn.mockRestore();
   });
 
@@ -271,13 +271,13 @@ describe("usernames", () => {
       db.setAt("usernames/race", "someone-else");
       return true;
     };
-    await expect(claimUsername(firebaseUser("u1"), "race")).rejects.toThrow(/just taken/);
+    await expect(claimUsername(firebaseUser("u1"), "race")).rejects.toThrow("auth.usernameTaken");
   });
 
   it("explains other rule rejections without database jargon", async () => {
     db.state.rejectUpdate = () => true;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    await expect(claimUsername(firebaseUser("u1"), "octo")).rejects.toThrow(/can't be claimed right now/);
+    await expect(claimUsername(firebaseUser("u1"), "octo")).rejects.toThrow("services.auth.cannotClaimUsername");
     warn.mockRestore();
   });
 });

@@ -12,6 +12,8 @@ import { calculatePlanHash, type JanttData } from "@jantt/core";
 import type { SavedProject } from "../types";
 import type { UserProfile } from "../firebase/types";
 import { fake } from "../test/fake-rtdb";
+import { translateEnglish } from "../i18n";
+import { translateNotice } from "../i18n/notices";
 
 vi.mock("firebase/database", async () => (await import("../test/fake-rtdb")).fake.sdk);
 vi.mock("../firebase/firebaseConfig", () => ({
@@ -136,7 +138,7 @@ function Harness({ initial }: { initial: SavedProject }) {
     setCurrentScale: noop,
     setShowCriticalPath: noop,
     setShowBaselines: noop,
-    showToast: (msg) => toasts.push(msg),
+    showToast: (msg) => toasts.push(translateNotice(msg, translateEnglish)),
     flushPendingSave: () => commandBus.emit("FLUSH_SAVE", undefined),
     getRoomSyncState: (id) => syncRef.current?.getAcknowledgedState(id) ?? null
   });
@@ -145,7 +147,7 @@ function Harness({ initial }: { initial: SavedProject }) {
     flushEditorDraft: editor.flushEditorDraft,
     activeProjectId: project.activeProjectId,
     onSaveProject: project.saveProjectData,
-    showToast: (msg) => toasts.push(msg)
+    showToast: (msg) => toasts.push(translateNotice(msg, translateEnglish))
   });
   useEffect(() => commandBus.on("FLUSH_SAVE", () => autoSave.flushSave()), [autoSave.flushSave]);
   const sync = useRoomSync({
@@ -159,7 +161,7 @@ function Harness({ initial }: { initial: SavedProject }) {
     setPeople: noop,
     setTeams: noop,
     setValidationResult: editor.setValidationResult,
-    showToast: (msg) => toasts.push(msg),
+    showToast: (msg) => toasts.push(translateNotice(msg, translateEnglish)),
     captureSnapshot: (_id, _data, reason) => snapshots.push(reason),
     userProfile: alice
   });

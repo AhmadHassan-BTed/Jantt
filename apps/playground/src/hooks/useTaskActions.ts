@@ -1,3 +1,4 @@
+import { notice, type Notice } from "../notices";
 import { useState, useMemo, useEffect, useCallback } from "react";
 import {
   type JanttData,
@@ -21,6 +22,7 @@ import type {
 } from "../types";
 import { PRIORITY_ORDER, STORAGE_KEYS } from "../constants";
 import { generateId, isAutoCascadeEnabled } from "../utils";
+import { useI18n } from "../i18n/I18nProvider";
 import { storageService } from "../services/storage";
 
 interface UseTaskActionsOptions {
@@ -49,7 +51,7 @@ interface UseTaskActionsOptions {
   /** Checks whether a newly created task is hidden by active Hide filters or exclusions. */
   isTaskHidden?: (task: Task) => boolean;
   /** Toast notifier for alerting the user if a newly created task is hidden. */
-  showToast?: (message: string, isError?: boolean) => void;
+  showToast?: (message: Notice, isError?: boolean) => void;
 }
 
 export function useTaskActions({
@@ -72,6 +74,7 @@ export function useTaskActions({
   isTaskHidden,
   showToast
 }: UseTaskActionsOptions) {
+  const { t } = useI18n();
   const [tasksViewMode, setTasksViewMode] = useState<"cards" | "todo">(() => {
     const saved = storageService.getItem<{ tasksViewMode?: string }>(STORAGE_KEYS.TASKS_VIEW_STATE);
     return saved?.tasksViewMode === "cards" || saved?.tasksViewMode === "todo" ? saved.tasksViewMode : compact ? "todo" : "cards";
@@ -216,7 +219,7 @@ export function useTaskActions({
     const newTask: Task = {
       id: generateId("task"),
       wbs: `${nextIdx}.0`,
-      label: draft?.title.trim() || `New Task ${nextIdx}`,
+      label: draft?.title.trim() || t("timeline.newTaskLabel", { number: nextIdx }),
       category: defaultCat,
       start: draft?.start || lastEnd,
       end: draft?.milestone ? draft.start : addDays(draft?.start || lastEnd, 7),
@@ -246,7 +249,7 @@ export function useTaskActions({
     }
     const createdScheduled = scheduled.find((t) => t.id === newTask.id) || newTask;
     if (isTaskHidden?.(createdScheduled)) {
-      showToast?.(`Created "${createdScheduled.label}" — currently hidden by active filters or exclusions.`);
+      showToast?.(notice("rules.createHidden", { task: createdScheduled.label || createdScheduled.id }));
     }
   }, [
     parsedData,

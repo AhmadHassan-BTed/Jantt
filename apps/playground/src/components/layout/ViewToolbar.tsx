@@ -81,6 +81,19 @@ import type { SearchablePickerOption } from "./SearchableMultiSelectPicker";
 import { TaskRuleBuilder } from "./TaskRuleBuilder";
 
 export type ViewportWithAutoColor = ReturnType<typeof useGanttViewport> & Partial<WorksheetAutoColorControls>;
+import { useI18n } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n";
+
+/** Locale keys for the timeline scale presets, shared by the desktop and mobile controls. */
+const SCALE_LABEL_KEYS: Record<TimeScale, MessageKey> = {
+  minute: "scale.minute",
+  hour: "scale.hour",
+  day: "scale.day",
+  week: "scale.week",
+  month: "scale.month",
+  quarter: "scale.quarter",
+  year: "scale.year"
+};
 
 export interface ViewNavBarProps {
   activeView: ActiveView;
@@ -105,16 +118,17 @@ export const ViewNavBar: React.FC<ViewNavBarProps> = ({
   onJumpToToday,
   hideSummaryView = false
 }) => {
+  const { t } = useI18n();
   const allViewTabs: Array<{ id: ActiveView; label: string; title: string; icon: React.ReactNode; badge?: number }> = [
-    { id: "gantt", label: "Gantt", title: "Gantt timeline schedule (1)", icon: <Layers size={14} style={{ color: "#38BDF8" }} /> },
-    { id: "canvas", label: "Canvas", title: "High-performance canvas engine for very large plans (2)", icon: <Zap size={14} style={{ color: "#A855F7" }} /> },
-    { id: "kanban", label: "Kanban", title: "Kanban task board (3)", icon: <Kanban size={14} style={{ color: "#F59E0B" }} /> },
-    { id: "tasks", label: "Tasks", title: "Task checklist and grid (4)", icon: <CheckSquare size={14} style={{ color: "#10B981" }} /> },
-    { id: "summary", label: "Health & PM", title: "Project health, schedule buffers, EVM and budget (5)", icon: <Activity size={14} style={{ color: "#F43F5E" }} /> },
+    { id: "gantt", label: t("view.gantt"), title: t("view.ganttTitle"), icon: <Layers size={14} style={{ color: "#38BDF8" }} /> },
+    { id: "canvas", label: t("view.canvas"), title: t("view.canvasTitle"), icon: <Zap size={14} style={{ color: "#A855F7" }} /> },
+    { id: "kanban", label: t("view.kanban"), title: t("view.kanbanTitle"), icon: <Kanban size={14} style={{ color: "#F59E0B" }} /> },
+    { id: "tasks", label: t("view.tasks"), title: t("view.tasksTitle"), icon: <CheckSquare size={14} style={{ color: "#10B981" }} /> },
+    { id: "summary", label: t("view.summary"), title: t("view.summaryTitle"), icon: <Activity size={14} style={{ color: "#F43F5E" }} /> },
     {
       id: "notes",
-      label: "Notes",
-      title: "Shared project notes, specs and documentation (6)",
+      label: t("view.notes"),
+      title: t("view.notesTitle"),
       icon: <StickyNote size={14} style={{ color: "#06B6D4" }} />,
       badge: typeof notesCount === "number" && notesCount > 0 ? notesCount : undefined
     }
@@ -123,7 +137,7 @@ export const ViewNavBar: React.FC<ViewNavBarProps> = ({
 
   return (
     <div className="view-nav-bar">
-      <nav className="view-nav-tabs" aria-label="Views">
+      <nav className="view-nav-tabs" aria-label={t("view.views")}>
         <div className="jantt-scale-group">
           {viewTabs.map((tab) => {
             const isActive = activeView === tab.id;
@@ -153,14 +167,14 @@ export const ViewNavBar: React.FC<ViewNavBarProps> = ({
               type="button"
               className="toolbar-today-jump-btn"
               onClick={onJumpToToday}
-              title="Scroll timeline directly to the Today line"
+              title={t("view.jumpToTodayTitle")}
             >
               <Crosshair size={12} style={{ color: "#EF4444" }} />
-              <span>Today</span>
+              <span>{t("common.today")}</span>
             </button>
           )}
           {activeView === "gantt" && (
-            <div className="toolbar-scale-group" role="group" aria-label="Timeline scale presets">
+            <div className="toolbar-scale-group" role="group" aria-label={t("view.scalePresets")}>
               {(["minute", "hour", "day", "week", "month", "quarter", "year"] as TimeScale[]).map((s) => (
                 <button
                   key={s}
@@ -171,9 +185,9 @@ export const ViewNavBar: React.FC<ViewNavBarProps> = ({
                     viewport.setCurrentDayWidth(undefined);
                     viewport.setCurrentScale(s);
                   }}
-                  title={`Switch timeline to ${s} scale view`}
+                  title={t("view.switchScale", { scale: t(SCALE_LABEL_KEYS[s]) })}
                 >
-                  {s}
+                  {t(SCALE_LABEL_KEYS[s])}
                 </button>
               ))}
             </div>
@@ -261,6 +275,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   showTaskSidebar = false,
   onToggleTaskSidebar
 }) => {
+  const { t } = useI18n();
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
   const [isExclusionsPopoverOpen, setIsExclusionsPopoverOpen] = useState(false);
   const [mobileFilterTab, setMobileFilterTab] = useState<"include" | "exclude">("include");
@@ -530,12 +545,12 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
     if (people.selectedPersonFilter === UNASSIGNED_PERSON_KEY) return "Assignee: Unassigned";
     if (people.selectedPersonFilter.startsWith("team:")) {
       const teamId = people.selectedPersonFilter.slice(5);
-      const team = people.teams?.find((t) => t.id === teamId);
-      return team ? `Team: ${team.name}` : `Team (${teamId})`;
+      const team = people.teams?.find((item) => item.id === teamId);
+      return team ? t("toolbar.teamLabel", { name: team.name }) : t("toolbar.teamIdLabel", { id: teamId });
     }
     const person = people.effectivePeople?.find((p) => p.id === people.selectedPersonFilter);
-    return person ? `Person: ${person.name}` : `Person: ${people.selectedPersonFilter}`;
-  }, [people.selectedPersonFilter, people.teams, people.effectivePeople]);
+    return t("toolbar.personLabel", { name: person ? person.name : people.selectedPersonFilter });
+  }, [people.selectedPersonFilter, people.teams, people.effectivePeople, t]);
 
   const resolveAssigneeChipLabel = (assigneeKey: string): string => {
     if (assigneeKey === UNASSIGNED_PERSON_KEY) return "Unassigned";
@@ -563,7 +578,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   const activeFilterChips = (
     <>
       {isDateActive && (
-        <div className="toolbar-filter-chip" title="Active date filter - click to clear">
+        <div className="toolbar-filter-chip" title={t("toolbar.activeDateFilterTitle")}>
           <Calendar size={10} style={{ color: "#38BDF8" }} />
           <span>
             {(() => {
@@ -591,7 +606,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
               dateFilter.setDateFilterRangeStart("");
               dateFilter.setDateFilterRangeEnd("");
             }}
-            aria-label="Clear date filter"
+            aria-label={t("toolbar.clearDateFilter")}
           >
             <X size={10} />
           </button>
@@ -622,7 +637,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       {categoryFilter && categoryFilter.activeCategoriesMeta.length > 0 && categoryFilter.activeCategoriesMeta.map((meta) => (
         <div key={meta.key} className="toolbar-filter-chip" title={`Active worksheet category filter (${meta.label}) - click to clear`}>
           <Tag size={10} style={{ color: meta.color }} />
-          <span>Category: {meta.label}</span>
+          <span>{t("rules.categoryPrefix")} {meta.label}</span>
           <button
             type="button"
             onClick={() => categoryFilter.toggleCategoryFilter(meta.key)}
@@ -643,7 +658,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         return (
           <div key={`attr-st-${stId}`} className="toolbar-filter-chip" title={`Active status filter (${meta.label})`}>
             <span className="toolbar-cat-dot" style={{ background: meta.color }} aria-hidden="true" />
-            <span>Status: {meta.label}</span>
+            <span>{t("health.audit.statusBold")} {meta.label}</span>
             <button
               type="button"
               onClick={() => attributeFilter.toggleStatusFilter(stId)}
@@ -660,7 +675,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         return (
           <div key={`attr-pr-${prioId}`} className="toolbar-filter-chip" title={`Active priority filter (${label})`}>
             <span className="toolbar-cat-dot" style={{ background: color }} aria-hidden="true" />
-            <span>Priority: {label}</span>
+            <span>{t("rules.priorityPrefix")} {label}</span>
             <button
               type="button"
               onClick={() => attributeFilter.togglePriorityFilter(prioId)}
@@ -676,7 +691,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         return (
           <div key={`attr-fl-${flagId}`} className="toolbar-filter-chip" title={`Active attribute filter (${label})`}>
             <SlidersHorizontal size={10} style={{ color: "#8B5CF6" }} />
-            <span>Attribute: {label}</span>
+            <span>{t("rules.attributePrefix")} {label}</span>
             <button
               type="button"
               onClick={() => attributeFilter.toggleFlagFilter(flagId)}
@@ -690,7 +705,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       {attributeFilter && attributeFilter.attributeFilter.tags.map((tag) => (
         <div key={`attr-tag-${tag}`} className="toolbar-filter-chip" title={`Active tag filter (#${tag})`}>
           <Tag size={10} style={{ color: "#8B5CF6" }} />
-          <span>Tag: #{tag}</span>
+          <span>{t("rules.tagPrefix")}{tag}</span>
           <button
             type="button"
             onClick={() => attributeFilter.toggleTagFilter(tag)}
@@ -703,7 +718,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       {attributeFilter && attributeFilter.attributeFilter.phases.map((phase) => (
         <div key={`attr-ph-${phase}`} className="toolbar-filter-chip" title={`Active phase filter (${phase})`}>
           <Layers size={10} style={{ color: "#8B5CF6" }} />
-          <span>Phase: {phase}</span>
+          <span>{t("rules.phasePrefix")} {phase}</span>
           <button
             type="button"
             onClick={() => attributeFilter.togglePhaseFilter(phase)}
@@ -736,7 +751,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         return (
           <div key={`excl-cat-${catKey}`} className="toolbar-filter-chip is-exclusion" title={`Excluding category: ${meta.label}`}>
             <Ban size={10} aria-hidden="true" />
-            <span>Exclude Category: {meta.label}</span>
+            <span>{t("rules.excludeCategory")} {meta.label}</span>
             <button
               type="button"
               onClick={() => exclusions.toggleExcludedCategory(catKey)}
@@ -752,7 +767,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         return (
           <div key={`excl-asg-${assigneeKey}`} className="toolbar-filter-chip is-exclusion" title={`Excluding assignee: ${label}`}>
             <Ban size={10} aria-hidden="true" />
-            <span>Exclude: {label}</span>
+            <span>{t("rules.excludePrefix")} {label}</span>
             <button
               type="button"
               onClick={() => exclusions.toggleExcludedAssignee(assigneeKey)}
@@ -768,7 +783,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         return (
           <div key={`excl-st-${stId}`} className="toolbar-filter-chip is-exclusion" title={`Excluding status: ${meta.label}`}>
             <Ban size={10} aria-hidden="true" />
-            <span>Exclude Status: {meta.label}</span>
+            <span>{t("rules.excludeStatus")} {meta.label}</span>
             <button
               type="button"
               onClick={() => exclusions.toggleExcludedStatus(stId)}
@@ -784,7 +799,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         return (
           <div key={`excl-pr-${prioId}`} className="toolbar-filter-chip is-exclusion" title={`Excluding priority: ${label}`}>
             <Ban size={10} aria-hidden="true" />
-            <span>Exclude Priority: {label}</span>
+            <span>{t("rules.excludePriority")} {label}</span>
             <button
               type="button"
               onClick={() => exclusions.toggleExcludedPriority(prioId)}
@@ -800,7 +815,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         return (
           <div key={`excl-fl-${flagId}`} className="toolbar-filter-chip is-exclusion" title={`Excluding attribute: ${label}`}>
             <Ban size={10} aria-hidden="true" />
-            <span>Exclude: {label}</span>
+            <span>{t("rules.excludePrefix")} {label}</span>
             <button
               type="button"
               onClick={() => exclusions.toggleExcludedFlag(flagId)}
@@ -814,7 +829,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       {exclusions && exclusions.exclusions.attributes.tags.map((tag) => (
         <div key={`excl-tag-${tag}`} className="toolbar-filter-chip is-exclusion" title={`Excluding tag: #${tag}`}>
           <Ban size={10} aria-hidden="true" />
-          <span>Exclude Tag: #{tag}</span>
+          <span>{t("rules.excludeTag")}{tag}</span>
           <button
             type="button"
             onClick={() => exclusions.toggleExcludedTag(tag)}
@@ -827,7 +842,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       {exclusions && exclusions.exclusions.attributes.phases.map((phase) => (
         <div key={`excl-ph-${phase}`} className="toolbar-filter-chip is-exclusion" title={`Excluding phase: ${phase}`}>
           <Ban size={10} aria-hidden="true" />
-          <span>Exclude Phase: {phase}</span>
+          <span>{t("rules.excludePhase")} {phase}</span>
           <button
             type="button"
             onClick={() => exclusions.toggleExcludedPhase(phase)}
@@ -841,7 +856,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         <div key={`excl-cf-${rule.key}`} className="toolbar-filter-chip is-exclusion" title={`Excluding custom field: ${rule.key}`}>
           <Ban size={10} aria-hidden="true" />
           <span>
-            Exclude {rule.key}
+            {t("rules.exclude")} {rule.key}
             {rule.values.length > 0 ? `: ${rule.values.join(", ")}` : " (any)"}
           </span>
           <button
@@ -854,10 +869,10 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         </div>
       ))}
       {exclusions && isTaskDateScopeActive(exclusions.exclusions.dateScope) && (
-        <div className="toolbar-filter-chip is-exclusion" title="Excluding tasks in date scope">
+        <div className="toolbar-filter-chip is-exclusion" title={t("rules.excludingDates")}>
           <Ban size={10} aria-hidden="true" />
           <span>
-            Exclude Dates:{" "}
+            {t("rules.excludeDates")}{" "}
             {exclusions.exclusions.dateScope.mode === "today"
               ? "Today"
               : exclusions.exclusions.dateScope.mode === "week"
@@ -871,7 +886,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
           <button
             type="button"
             onClick={exclusions.clearExcludedDateScope}
-            aria-label="Remove date exclusion"
+            aria-label={t("rules.removeDateExclusion")}
           >
             <X size={10} />
           </button>
@@ -879,23 +894,23 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       )}
 
       {activeTaskSortLabel && viewport && (
-        <div className="toolbar-filter-chip is-sort" title="Active row sort — save into plan or clear to return to plan order">
+        <div className="toolbar-filter-chip is-sort" title={t("rules.sortActiveHint")}>
           <ArrowUpDown size={10} style={{ color: "var(--jantt-accent)" }} />
-          <span>Sorted: {activeTaskSortLabel}</span>
+          <span>{t("rules.sortedPrefix")} {activeTaskSortLabel}</span>
           {!readOnly && onApplyTaskSortOrder && (
             <button
               type="button"
               className="toolbar-filter-chip-action"
               onClick={onApplyTaskSortOrder}
-              title="Permanently save this sorted row order into the plan"
+              title={t("rules.applyOrderHint")}
             >
-              Apply order
+              {t("rules.applyOrder")}
             </button>
           )}
           <button
             type="button"
             onClick={() => viewport.setTaskSort(null)}
-            aria-label="Clear row sort"
+            aria-label={t("rules.clearSort")}
           >
             <X size={10} />
           </button>
@@ -903,13 +918,15 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       )}
 
       {isCompletedActive && (
-        <div className="toolbar-filter-chip" title="Completed tasks display mode - click to reset">
+        <div className="toolbar-filter-chip" title={t("toolbar.completedFilterTitle")}>
           <CheckCircle2 size={10} style={{ color: dateFilter.completedFilterMode === "filter" ? "#EF4444" : "#F59E0B" }} />
-          <span>Completed: {dateFilter.completedFilterMode === "filter" ? "Hidden" : "Dimmed"}</span>
+          <span>{t("toolbar.completedChip", {
+            mode: dateFilter.completedFilterMode === "filter" ? t("toolbar.completedHidden") : t("toolbar.completedDimmed")
+          })}</span>
           <button
             type="button"
             onClick={() => dateFilter.setCompletedFilterMode?.("show")}
-            aria-label="Reset completed tasks filter"
+            aria-label={t("toolbar.resetCompleted")}
           >
             <X size={10} />
           </button>
@@ -917,13 +934,13 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
       )}
 
       {isBehaviorActive && (
-        <div className="toolbar-filter-chip" title="Non-matching tasks display mode - click to reset">
+        <div className="toolbar-filter-chip" title={t("toolbar.nonMatchingTitle")}>
           <EyeOff size={10} style={{ color: "#818CF8" }} />
-          <span>Non-matching: Hidden</span>
+          <span>{t("toolbar.nonMatchingHidden")}</span>
           <button
             type="button"
             onClick={() => dateFilter.setDateFilterBehavior("dim")}
-            aria-label="Reset non-matching filter"
+            aria-label={t("toolbar.resetNonMatching")}
           >
             <X size={10} />
           </button>
@@ -935,10 +952,10 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
           type="button"
           className="toolbar-clear-all-btn"
           onClick={clearAllFilters}
-          title="Clear all active filters"
+          title={t("toolbar.clearAllTitle")}
         >
           <RotateCcw size={11} />
-          <span>Clear all</span>
+          <span>{t("toolbar.clearAll")}</span>
         </button>
       )}
     </>
@@ -956,9 +973,9 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     type="button"
                     className={`mobile-toolbar-icon-btn mobile-toolbar-layout-toggle ${showTaskSidebar ? "is-active" : ""}`}
                     onClick={onToggleTaskSidebar}
-                    aria-label={showTaskSidebar ? "Split view active: click for timeline only" : "Timeline only: click for split view"}
+                    aria-label={showTaskSidebar ? t("toolbar.splitViewAria") : t("toolbar.timelineOnlyAria")}
                     aria-pressed={showTaskSidebar}
-                    title={showTaskSidebar ? "Split view active: click for timeline only" : "Timeline only: click for split view"}
+                    title={showTaskSidebar ? t("toolbar.splitViewAria") : t("toolbar.timelineOnlyAria")}
                   >
                     {showTaskSidebar ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
                   </button>
@@ -968,21 +985,21 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     type="button"
                     className="toolbar-today-jump-btn mobile-toolbar-today-btn"
                     onClick={onJumpToToday}
-                    title="Jump to today"
-                    aria-label="Jump to today"
+                    title={t("toolbar.jumpToToday")}
+                    aria-label={t("toolbar.jumpToToday")}
                   >
                     <Crosshair size={16} style={{ color: "#EF4444" }} aria-hidden="true" />
-                    <span className="mobile-today-label">Today</span>
+                    <span className="mobile-today-label">{t("timeline.today")}</span>
                   </button>
                 )}
                 {activeView === "gantt" && viewport && (
-                  <select className="mobile-scale-picker" aria-label="Timeline scale" value={viewport.currentScale}
+                  <select className="mobile-scale-picker" aria-label={t("toolbar.timelineScale")} value={viewport.currentScale}
                     onChange={event => {
                       viewport.setCurrentDayWidth(undefined);
                       viewport.setCurrentScale(event.target.value as TimeScale);
                     }}>
                     {(["minute", "hour", "day", "week", "month", "quarter", "year"] as const).map(scale =>
-                      <option key={scale} value={scale}>{scale[0].toUpperCase() + scale.slice(1)}</option>)}
+                      <option key={scale} value={scale}>{t(SCALE_LABEL_KEYS[scale])}</option>)}
                   </select>
                 )}
                 <div className="mobile-toolbar-actions">
@@ -1001,7 +1018,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                         }
                         triggerHaptic("success");
                       }}
-                      aria-label="Toggle Critical Path"
+                      aria-label={t("toolbar.toggleCriticalPath")}
                       aria-pressed={viewport.showCriticalPath}
                       aria-expanded={isCriticalPopoverOpen}
                       aria-haspopup="dialog"
@@ -1015,11 +1032,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     type="button"
                     className={`mobile-toolbar-icon-btn ${totalMobileFilterBadge ? "is-active" : ""}${isExclusionActive ? " has-exclusions" : ""}`}
                     onClick={() => setIsFilterPopoverOpen((open) => !open)}
-                    aria-label="Filters"
+                    aria-label={t("toolbar.filters")}
                     aria-expanded={isFilterPopoverOpen}
                     aria-haspopup="dialog"
                   >
-                    <Filter size={16} /><span className="phone-toolbar-label">Filter</span>
+                    <Filter size={16} /><span className="phone-toolbar-label">{t("toolbar.filter")}</span>
                     {totalMobileFilterBadge > 0 && <span className="mobile-toolbar-badge">{totalMobileFilterBadge}</span>}
                   </button>
                   {viewport && (
@@ -1028,11 +1045,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       type="button"
                       className={`mobile-toolbar-icon-btn ${isSettingsPopoverOpen ? "is-active" : ""}`}
                       onClick={() => setIsSettingsPopoverOpen((open) => !open)}
-                      aria-label="Chart settings"
+                      aria-label={t("toolbar.chartSettings")}
                       aria-expanded={isSettingsPopoverOpen}
                       aria-haspopup="dialog"
                     >
-                      <SettingsIcon size={16} /><span className="phone-toolbar-label">Settings</span>
+                      <SettingsIcon size={16} /><span className="phone-toolbar-label">{t("toolbar.settings")}</span>
                     </button>
                   )}
                 </div>
@@ -1047,8 +1064,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     <input
                       type="text"
                       className="toolbar-search-input"
-                      placeholder="Search tasks..."
-                      aria-label="Search tasks"
+                      placeholder={t("toolbar.searchTasks")}
+                      aria-label={t("toolbar.searchAriaShort")}
                       value={searchQuery}
                       onChange={(e) => onSearchChange(e.target.value)}
                     />
@@ -1057,8 +1074,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                         type="button"
                         className="toolbar-search-clear"
                         onClick={() => onSearchChange("")}
-                        title="Clear search"
-                        aria-label="Clear search"
+                        title={t("toolbar.clearSearch")}
+                        aria-label={t("toolbar.clearSearch")}
                       >
                         <X size={10} />
                       </button>
@@ -1070,7 +1087,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   type="button"
                   className={`mobile-toolbar-icon-btn ${totalMobileFilterBadge ? "is-active" : ""}${isExclusionActive ? " has-exclusions" : ""}`}
                   onClick={() => setIsFilterPopoverOpen((open) => !open)}
-                  aria-label="Filters"
+                  aria-label={t("toolbar.filters")}
                   aria-expanded={isFilterPopoverOpen}
                   aria-haspopup="dialog"
                 >
@@ -1083,19 +1100,19 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             {activeView === "summary" && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "8px" }}>
                 <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--jantt-text-muted)" }}>
-                  {hideCounts ? "Project Health" : `Project Health (${liveTaskCount} tasks)`}
+                  {hideCounts ? t("view.projectHealthNoCount") : t("view.projectHealth", { count: liveTaskCount })}
                 </span>
                 <button
                   ref={filterTriggerRef}
                   type="button"
                   className={`toolbar-btn ${totalMobileFilterBadge > 0 ? "is-active" : ""}${isExclusionActive ? " is-exclusion-active" : ""}`}
                   onClick={() => setIsFilterPopoverOpen((open) => !open)}
-                  aria-label="Filters"
+                  aria-label={t("toolbar.filters")}
                   aria-expanded={isFilterPopoverOpen}
                   aria-haspopup="dialog"
                 >
                   <Filter size={12} />
-                  <span>Filters</span>
+                  <span>{t("toolbar.filters")}</span>
                   {totalMobileFilterBadge > 0 && (
                     <span className={`toolbar-badge-count${isExclusionActive && totalActiveFiltersCount === 0 ? " is-exclude" : ""}`}>
                       {totalMobileFilterBadge}
@@ -1119,10 +1136,10 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             type="button"
             className="toolbar-add-task-btn"
             onClick={onAddTask}
-            title="Add a new task (A)"
+            title={t("toolbar.addTaskTitle")}
           >
             <Plus size={13} strokeWidth={2.5} />
-            <span>Add Task</span>
+            <span>{t("toolbar.addTask")}</span>
           </button>
         )}
 
@@ -1133,8 +1150,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             <input
               type="text"
               className="toolbar-search-input"
-              placeholder={hideCounts ? "Search tasks..." : `Search ${liveTaskCount} tasks...`}
-              aria-label="Search tasks in current view"
+              placeholder={hideCounts ? t("toolbar.searchNoCount") : t("toolbar.searchCount", { count: liveTaskCount })}
+              aria-label={t("toolbar.searchAria")}
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
             />
@@ -1143,8 +1160,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 type="button"
                 className="toolbar-search-clear"
                 onClick={() => onSearchChange("")}
-                title="Clear search"
-                aria-label="Clear search"
+                title={t("toolbar.clearSearch")}
+                aria-label={t("toolbar.clearSearch")}
               >
                 <X size={10} />
               </button>
@@ -1164,14 +1181,14 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
               type="button"
               className="toolbar-today-jump-btn"
               onClick={onJumpToToday}
-              title="Scroll timeline directly to the Today line"
+              title={t("view.jumpToTodayTitle")}
             >
               <Crosshair size={12} style={{ color: "#EF4444" }} />
-              <span>Today</span>
+              <span>{t("common.today")}</span>
             </button>
           )}
           {activeView === "gantt" && (
-            <div className="toolbar-scale-group" role="group" aria-label="Timeline scale presets">
+            <div className="toolbar-scale-group" role="group" aria-label={t("view.scalePresets")}>
               {(["minute", "hour", "day", "week", "month", "quarter", "year"] as TimeScale[]).map((s) => (
                 <button
                   key={s}
@@ -1182,9 +1199,9 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     viewport.setCurrentDayWidth(undefined);
                     viewport.setCurrentScale(s);
                   }}
-                  title={`Switch timeline to ${s} scale view`}
+                  title={t("view.switchScale", { scale: t(SCALE_LABEL_KEYS[s]) })}
                 >
-                  {s}
+                  {t(SCALE_LABEL_KEYS[s])}
                 </button>
               ))}
             </div>
@@ -1219,13 +1236,17 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     }
                   }}
                   aria-pressed={viewport.showCriticalPath}
-                  aria-label="Toggle Critical Path"
-                  title={`Highlight critical path tasks determining project finish date${criticalCount > 0 && !hideCounts ? ` (${criticalCount} ${criticalCount === 1 ? "task" : "tasks"})` : ""} (C)`}
+                  aria-label={t("toolbar.toggleCriticalPath")}
+                  title={
+                    criticalCount > 0 && !hideCounts
+                      ? t(criticalCount === 1 ? "rules.criticalPathHintCountOne" : "rules.criticalPathHintCount", { count: criticalCount })
+                      : t("rules.criticalPathHint")
+                  }
                 >
                   <Zap size={13} strokeWidth={2.2} className="toolbar-critical-icon" aria-hidden="true" />
-                  <span>Critical Path</span>
+                  <span>{t("canvas.criticalPath")}</span>
                   {viewport.showCriticalPath && viewport.hideNonCriticalTasks && (
-                    <EyeOff size={11} className="toolbar-critical-hide-indicator" aria-label="Non-critical tasks hidden" />
+                    <EyeOff size={11} className="toolbar-critical-hide-indicator" aria-label={t("rules.nonCriticalHidden")} />
                   )}
                   {criticalCount > 0 && !hideCounts && <span className="toolbar-critical-count">{criticalCount}</span>}
                 </button>
@@ -1238,10 +1259,10 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     setIsSettingsPopoverOpen(false);
                     setIsCriticalPopoverOpen((prev) => !prev);
                   }}
-                  aria-label="Critical Path options"
+                  aria-label={t("rules.criticalOptions")}
                   aria-expanded={isCriticalPopoverOpen}
                   aria-haspopup="dialog"
-                  title="Choose whether to keep or hide non-critical tasks"
+                  title={t("rules.criticalOptionsTitle")}
                 >
                   <ChevronDown size={11} className={`toolbar-chevron ${isCriticalPopoverOpen ? "is-open" : ""}`} />
                 </button>
@@ -1249,24 +1270,24 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             )}
 
             {isCriticalPopoverOpen && (
-              <ToolbarPanel mobile={isMobile} title="Critical Path" onClose={() => setIsCriticalPopoverOpen(false)}>
+              <ToolbarPanel mobile={isMobile} title={t("canvas.criticalPath")} onClose={() => setIsCriticalPopoverOpen(false)}>
                 <div
                   ref={criticalPopoverRef}
                   className="toolbar-popover-card toolbar-critical-popover"
                   role={isMobile ? undefined : "dialog"}
-                  aria-label={isMobile ? undefined : "Critical Path Options"}
+                  aria-label={isMobile ? undefined : t("rules.criticalOptions")}
                 >
                   <div className="toolbar-popover-header">
                     <div className="toolbar-popover-title">
                       <Zap size={13} strokeWidth={2.2} className="toolbar-critical-icon" aria-hidden="true" />
-                      <span>Critical Path</span>
+                      <span>{t("canvas.criticalPath")}</span>
                       {criticalCount > 0 && !hideCounts && <span className="toolbar-critical-count">{criticalCount}</span>}
                     </div>
                     <button
                       type="button"
                       className="toolbar-popover-close"
                       onClick={() => setIsCriticalPopoverOpen(false)}
-                      aria-label="Close critical path options"
+                      aria-label={t("rules.closeCriticalOptions")}
                     >
                       <X size={15} />
                     </button>
@@ -1275,12 +1296,12 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   <div className="toolbar-popover-body">
                     <div className="toolbar-popover-section">
                       <div className="toolbar-popover-label">
-                        <span>Other Tasks</span>
+                        <span>{t("rules.otherTasks")}</span>
                       </div>
                       <div
                         className="toolbar-segmented-control"
                         role="group"
-                        aria-label="Non-critical tasks visibility"
+                        aria-label={t("rules.nonCriticalVisibility")}
                       >
                         <Segment
                           active={Boolean(viewport.showCriticalPath && !viewport.hideNonCriticalTasks)}
@@ -1288,10 +1309,10 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                             viewport.setShowCriticalPath(true);
                             viewport.setHideNonCriticalTasks?.(false);
                           }}
-                          title="Highlight critical path while keeping other tasks visible"
+                          title={t("rules.keepTasksHint")}
                         >
                           <Eye size={11} />
-                          <span>Keep Visible</span>
+                          <span>{t("rules.keepTasks")}</span>
                         </Segment>
                         <Segment
                           active={Boolean(viewport.showCriticalPath && viewport.hideNonCriticalTasks)}
@@ -1299,10 +1320,10 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                             viewport.setShowCriticalPath(true);
                             viewport.setHideNonCriticalTasks?.(true);
                           }}
-                          title="Hide all non-critical tasks to isolate the critical path"
+                          title={t("rules.hideOtherTasksHint")}
                         >
                           <EyeOff size={11} />
-                          <span>Hide Others</span>
+                          <span>{t("rules.hideOtherTasks")}</span>
                         </Segment>
                       </div>
                       <p className="toolbar-autocolor-caption">
@@ -1326,7 +1347,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                         }}
                       >
                         <X size={11} />
-                        <span>Turn off Critical Path</span>
+                        <span>{t("rules.disableCriticalPath")}</span>
                       </button>
                     </div>
                   )}
@@ -1351,10 +1372,10 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             }}
             aria-expanded={isFilterPopoverOpen}
             aria-haspopup="dialog"
-            title="Configure task filters (Time scope, People, Category, Status, Priority, Traits, Completed visibility)"
+            title={t("toolbar.filtersConfigureTitle")}
           >
             <Filter size={12} />
-            <span>Filters</span>
+            <span>{t("toolbar.filters")}</span>
             {totalActiveFiltersCount > 0 && (
               <span className="toolbar-badge-count">{totalActiveFiltersCount}</span>
             )}
@@ -1364,24 +1385,24 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
           {/* Grouped Filter Popover Card */}
           {isFilterPopoverOpen && (
-            <ToolbarPanel mobile={isMobile} title={isMobile && mobileFilterTab === "exclude" ? "Exclusions" : "Filters"} onClose={() => setIsFilterPopoverOpen(false)}>
+            <ToolbarPanel mobile={isMobile} title={isMobile && mobileFilterTab === "exclude" ? t("rules.exclusions") : t("toolbar.filters")} onClose={() => setIsFilterPopoverOpen(false)}>
             <div
               ref={filterPopoverRef}
               className="toolbar-popover-card"
               role={isMobile ? undefined : "dialog"}
-              aria-label={isMobile ? undefined : "Filter Settings"}
+              aria-label={isMobile ? undefined : t("toolbar.filterSettingsAria")}
             >
               <div className="toolbar-popover-header">
                 <div className="toolbar-popover-title">
                   {isMobile && mobileFilterTab === "exclude" ? (
                     <>
                       <Ban size={13} style={{ color: "#F43F5E" }} />
-                      <span>Exclusions</span>
+                      <span>{t("rules.exclusions")}</span>
                     </>
                   ) : (
                     <>
                       <SlidersHorizontal size={13} style={{ color: "#0284C7" }} />
-                      <span>Filter Settings</span>
+                      <span>{t("toolbar.filterSettingsAria")}</span>
                     </>
                   )}
                 </div>
@@ -1389,7 +1410,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   type="button"
                   className="toolbar-popover-close"
                   onClick={() => setIsFilterPopoverOpen(false)}
-                  aria-label="Close filters"
+                  aria-label={t("toolbar.closeFilters")}
                 >
                   <X size={16} />
                 </button>
@@ -1397,7 +1418,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
               {isMobile && exclusions && (
                 <div className="toolbar-popover-mode-bar">
-                  <div className="toolbar-segmented-control" role="tablist" aria-label="Filter mode">
+                  <div className="toolbar-segmented-control" role="tablist" aria-label={t("rules.filterMode")}>
                     <button
                       type="button"
                       role="tab"
@@ -1406,7 +1427,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       onClick={() => setMobileFilterTab("include")}
                     >
                       <Filter size={11} />
-                      <span>Include</span>
+                      <span>{t("rules.include")}</span>
                       {totalActiveFiltersCount > 0 && (
                         <span className="toolbar-tab-mini-count">{totalActiveFiltersCount}</span>
                       )}
@@ -1419,7 +1440,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       onClick={() => setMobileFilterTab("exclude")}
                     >
                       <Ban size={11} style={{ color: mobileFilterTab === "exclude" ? "#F43F5E" : undefined }} />
-                      <span>Exclusions</span>
+                      <span>{t("rules.exclusions")}</span>
                       {activeExclusionCount > 0 && (
                         <span className="toolbar-tab-mini-count is-exclude">{activeExclusionCount}</span>
                       )}
@@ -1461,7 +1482,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
               <div className="toolbar-popover-section">
                 <div className="toolbar-popover-label">
                   <Calendar size={12} style={{ color: "#38BDF8" }} />
-                  <span>Time Scope</span>
+                  <span>{t("toolbar.timeScope")}</span>
                   {isDateActive && (
                     <button
                       type="button"
@@ -1473,37 +1494,37 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                         dateFilter.setDateFilterRangeEnd("");
                       }}
                     >
-                      Clear
+                      {t("health.budget.clear")}
                     </button>
                   )}
                 </div>
-                <div className="toolbar-segmented-control is-grid-3" role="group" aria-label="Date presets">
+                <div className="toolbar-segmented-control is-grid-3" role="group" aria-label={t("toolbar.datePresets")}>
                   <Segment active={dateFilter.dateFilterMode === "all"}
                     onClick={() => dateFilter.setDateFilterMode("all")}
-                    title="Show all tasks"
+                    title={t("toolbar.allTasksTitle")}
                   >
-                    All
+                    {t("common.all")}
                   </Segment>
                   <Segment active={dateFilter.dateFilterMode === "today"}
                     conflict={hasDateConflict}
                     onClick={() => dateFilter.setDateFilterMode("today")}
-                    title={`Filter tasks active today (${getTodayISODate()})`}
+                    title={t("toolbar.todayFilterTitle", { date: getTodayISODate() })}
                   >
-                    Today
+                    {t("common.today")}
                   </Segment>
                   <Segment active={dateFilter.dateFilterMode === "week"}
                     conflict={hasDateConflict}
                     onClick={() => dateFilter.setDateFilterMode("week")}
-                    title="Filter tasks active this week"
+                    title={t("toolbar.thisWeekTitle")}
                   >
-                    This Week
+                    {t("common.thisWeek")}
                   </Segment>
                   <Segment active={dateFilter.dateFilterMode === "overdue"}
                     conflict={hasDateConflict}
                     onClick={() => dateFilter.setDateFilterMode("overdue")}
-                    title="Filter overdue unfinished tasks"
+                    title={t("rules.filterOverdue")}
                   >
-                    Overdue
+                    {t("rules.overdue")}
                   </Segment>
                   <Segment active={dateFilter.dateFilterMode === "date"}
                     conflict={hasDateConflict}
@@ -1515,9 +1536,9 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                         if (!dateFilter.dateFilterValue) dateFilter.setDateFilterValue(getTodayISODate());
                       }
                     }}
-                    title="Filter tasks active on a specific date"
+                    title={t("rules.filterActiveDate")}
                   >
-                    Date
+                    {t("toolbar.date")}
                   </Segment>
                   <Segment active={dateFilter.dateFilterMode === "range"}
                     conflict={hasDateConflict}
@@ -1529,14 +1550,14 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                         if (!dateFilter.dateFilterRangeStart) dateFilter.setDateFilterRangeStart(getTodayISODate());
                       }
                     }}
-                    title="Filter custom date range"
+                    title={t("toolbar.customRangeTitle")}
                   >
-                    Custom
+                    {t("common.custom")}
                   </Segment>
                 </div>
                 {hasDateConflict && (
                   <div className="toolbar-conflict-hint" role="note" style={{ marginTop: "6px" }}>
-                    Date scope overlaps Exclusions — Exclusions take priority.
+                    {t("rules.filterDateConflict")}
                   </div>
                 )}
 
@@ -1547,8 +1568,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       className="toolbar-date-input"
                       value={dateFilter.dateFilterValue}
                       onChange={(e) => dateFilter.setDateFilterValue(e.target.value)}
-                      title="Filter Specific Date"
-                      aria-label="Filter specific date"
+                      title={t("rules.specificDate")}
+                      aria-label={t("rules.specificDateAria")}
                     />
                   </div>
                 )}
@@ -1561,8 +1582,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       className="toolbar-date-input"
                       value={dateFilter.dateFilterRangeStart}
                       onChange={(e) => dateFilter.setDateFilterRangeStart(e.target.value)}
-                      title="Range Start Date"
-                      aria-label="Range start date"
+                      title={t("toolbar.rangeStartTitle")}
+                      aria-label={t("toolbar.rangeStart")}
                     />
                     <span className="toolbar-date-sep" aria-hidden="true">→</span>
                     <input
@@ -1570,8 +1591,8 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       className="toolbar-date-input"
                       value={dateFilter.dateFilterRangeEnd}
                       onChange={(e) => dateFilter.setDateFilterRangeEnd(e.target.value)}
-                      title="Range End Date"
-                      aria-label="Range end date"
+                      title={t("toolbar.rangeEndTitle")}
+                      aria-label={t("toolbar.rangeEnd")}
                     />
                   </div>
                 )}
@@ -1694,35 +1715,35 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
               <div className="toolbar-popover-section">
                 <div className="toolbar-popover-label">
                   <Eye size={12} style={{ color: "#10B981" }} />
-                  <span>Display</span>
+                  <span>{t("rules.display")}</span>
                 </div>
 
                 {dateFilter.setCompletedFilterMode && (
                   <div className="toolbar-attr-subgroup">
                     <div className="toolbar-attr-sublabel">
-                      <span>Completed Tasks</span>
+                      <span>{t("toolbar.completedTasks")}</span>
                     </div>
-                    <div className="toolbar-segmented-control" role="group" aria-label="Completed tasks display mode">
+                    <div className="toolbar-segmented-control" role="group" aria-label={t("toolbar.completedModeAria")}>
                       <Segment active={dateFilter.completedFilterMode === "show"}
                         onClick={() => dateFilter.setCompletedFilterMode?.("show")}
-                        title="Show completed tasks normally"
+                        title={t("toolbar.completedShowTitle")}
                       >
                         <Eye size={11} />
-                        <span>Show</span>
+                        <span>{t("common.show")}</span>
                       </Segment>
                       <Segment active={dateFilter.completedFilterMode === "dim"}
                         onClick={() => dateFilter.setCompletedFilterMode?.("dim")}
-                        title="Dim completed tasks to emphasize active work"
+                        title={t("toolbar.completedDimTitle")}
                       >
                         <EyeOff size={11} style={{ color: "#F59E0B" }} />
-                        <span>Dim</span>
+                        <span>{t("common.dim")}</span>
                       </Segment>
                       <Segment active={dateFilter.completedFilterMode === "filter"} danger
                         onClick={() => dateFilter.setCompletedFilterMode?.("filter")}
-                        title="Completely hide completed tasks from view"
+                        title={t("toolbar.completedHideTitle")}
                       >
                         <Filter size={11} style={{ color: "#EF4444" }} />
-                        <span>Hide</span>
+                        <span>{t("common.hide")}</span>
                       </Segment>
                     </div>
                   </div>
@@ -1730,22 +1751,22 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
                 <div className="toolbar-attr-subgroup">
                   <div className="toolbar-attr-sublabel">
-                    <span>Non-Matching Tasks</span>
+                    <span>{t("rules.nonMatching")}</span>
                   </div>
-                  <div className="toolbar-segmented-control" role="group" aria-label="Non-matching tasks display mode">
+                  <div className="toolbar-segmented-control" role="group" aria-label={t("toolbar.nonMatchingAria")}>
                     <Segment active={dateFilter.dateFilterBehavior === "dim"}
                       onClick={() => dateFilter.setDateFilterBehavior("dim")}
-                      title="Dim: keep every task visible in context, fading non-matching ones"
+                      title={t("toolbar.dimInContextTitle")}
                     >
                       <EyeOff size={11} style={{ color: "#F59E0B" }} />
-                      <span>Dim in Context</span>
+                      <span>{t("toolbar.dimInContext")}</span>
                     </Segment>
                     <Segment active={dateFilter.dateFilterBehavior === "hide"}
                       onClick={() => dateFilter.setDateFilterBehavior("hide")}
-                      title="Hide: strictly display only matching tasks"
+                      title={t("toolbar.hideTitle")}
                     >
                       <Filter size={11} style={{ color: "#818CF8" }} />
-                      <span>Hide</span>
+                      <span>{t("common.hide")}</span>
                     </Segment>
                   </div>
                 </div>
@@ -1763,7 +1784,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     onClick={isMobile && mobileFilterTab === "exclude" ? exclusions?.clearExclusions : clearIncludeFilters}
                   >
                     <RotateCcw size={11} />
-                    <span>{isMobile && mobileFilterTab === "exclude" ? "Clear exclusions" : "Reset all filters"}</span>
+                    <span>{isMobile && mobileFilterTab === "exclude" ? t("rules.clearExclusions") : t("toolbar.resetAllFilters")}</span>
                   </button>
                 </div>
               )}
@@ -1787,10 +1808,10 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
               }}
               aria-expanded={isExclusionsPopoverOpen}
               aria-haspopup="dialog"
-              title="Exclude categories, people/teams, dates, or attributes (Status, Priority, Flags, Tags, Custom fields)"
+              title={t("rules.configureExclusions")}
             >
               <Ban size={12} style={isExclusionActive ? { color: "#F43F5E" } : undefined} />
-              <span>Exclusions</span>
+              <span>{t("rules.exclusions")}</span>
               {activeExclusionCount > 0 && (
                 <span className="toolbar-badge-count is-exclude">{activeExclusionCount}</span>
               )}
@@ -1802,12 +1823,12 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 ref={exclusionsPopoverRef}
                 className="toolbar-popover-card toolbar-exclusions-card"
                 role="dialog"
-                aria-label="Exclusions"
+                aria-label={t("rules.exclusions")}
               >
                 <div className="toolbar-popover-header">
                   <div className="toolbar-popover-title">
                     <Ban size={13} style={{ color: "#F43F5E" }} />
-                    <span>Exclusions</span>
+                    <span>{t("rules.exclusions")}</span>
                   </div>
                   <div className="toolbar-popover-header-actions">
                     {isExclusionActive && (
@@ -1815,16 +1836,16 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                         type="button"
                         className="toolbar-popover-clear-btn is-exclude"
                         onClick={exclusions.clearExclusions}
-                        title="Clear all exclusions"
+                        title={t("rules.clearAllExclusions")}
                       >
-                        Clear
+                        {t("health.budget.clear")}
                       </button>
                     )}
                     <button
                       type="button"
                       className="toolbar-popover-close"
                       onClick={() => setIsExclusionsPopoverOpen(false)}
-                      aria-label="Close exclusions"
+                      aria-label={t("rules.closeExclusions")}
                     >
                       <X size={16} />
                     </button>
@@ -1855,7 +1876,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       onClick={exclusions.clearExclusions}
                     >
                       <RotateCcw size={11} />
-                      <span>Clear exclusions</span>
+                      <span>{t("rules.clearExclusions")}</span>
                     </button>
                   </div>
                 )}
@@ -1880,35 +1901,35 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
               }}
               aria-expanded={isSettingsPopoverOpen}
               aria-haspopup="dialog"
-              title="Chart Settings (Task coloring, Zoom, Row height, Link routing, Auto-cascade)"
+              title={t("rules.chartSettingsHint")}
             >
               <SettingsIcon size={13} />
-              <span>Settings</span>
+              <span>{t("toolbar.settings")}</span>
               {isAutoColorActive(viewport.autoColor) && (
-                <span className="toolbar-filter-dot" aria-label="Auto-Color active" />
+                <span className="toolbar-filter-dot" aria-label={t("rules.autoColorActive")} />
               )}
             </button>
             )}
 
             {/* Chart Settings Popover Card */}
             {isSettingsPopoverOpen && (
-              <ToolbarPanel mobile={isMobile} title="Chart settings" onClose={() => setIsSettingsPopoverOpen(false)}>
+              <ToolbarPanel mobile={isMobile} title={t("toolbar.chartSettings")} onClose={() => setIsSettingsPopoverOpen(false)}>
               <div
                 ref={settingsPopoverRef}
                 className="toolbar-popover-card toolbar-settings-card"
                 role={isMobile ? undefined : "dialog"}
-                aria-label={isMobile ? undefined : "Chart Settings"}
+                aria-label={isMobile ? undefined : t("toolbar.chartSettingsAria")}
               >
                 <div className="toolbar-popover-header">
                   <div className="toolbar-popover-title">
                     <SettingsIcon size={13} style={{ color: "#0284C7" }} />
-                    <span>Chart Settings</span>
+                    <span>{t("toolbar.chartSettingsAria")}</span>
                   </div>
                   <button
                     type="button"
                     className="toolbar-popover-close"
                     onClick={() => setIsSettingsPopoverOpen(false)}
-                    aria-label="Close settings"
+                    aria-label={t("toolbar.closeSettings")}
                   >
                     <X size={12} />
                   </button>
@@ -1918,20 +1939,20 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                 {/* Section 1: Time Clock (applies across timeline, tasks, and details) */}
                 <div className="toolbar-popover-section">
                   <div className="toolbar-popover-label">
-                    <span>Time Display</span>
+                    <span>{t("rules.timeDisplay")}</span>
                   </div>
                   <div className="toolbar-setting-row">
-                    <span className="toolbar-setting-label">Time Clock</span>
-                    <div className="toolbar-segmented-control" role="group" aria-label="Time display format">
+                    <span className="toolbar-setting-label">{t("rules.timeClock")}</span>
+                    <div className="toolbar-segmented-control" role="group" aria-label={t("rules.timeFormat")}>
                       <Segment active={viewport.timeFormat === "12h"}
                         onClick={() => viewport.setTimeFormat("12h")}
-                        title="Use 12-hour clock with AM and PM"
+                        title={t("rules.clock12Hint")}
                       >
-                        12h AM/PM
+                        {t("rules.clock12")}
                       </Segment>
                       <Segment active={viewport.timeFormat === "24h"}
                         onClick={() => viewport.setTimeFormat("24h")}
-                        title="Use 24-hour clock"
+                        title={t("rules.clock24Hint")}
                       >
                         24h
                       </Segment>
@@ -1941,44 +1962,43 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
                 {viewport.setAutoColorStrategy && (() => {
                   const ac = normalizeAutoColorConfig(viewport.autoColor);
-                  const activeMeta = AUTO_COLOR_STRATEGIES.find((s) => s.id === ac.strategy);
                   return (
                     <>
                       <div className="toolbar-popover-divider" />
                       <div className="toolbar-popover-section">
                         <div className="toolbar-popover-label">
-                          <span>Task Coloring (This Worksheet)</span>
+                          <span>{t("rules.worksheetColoring")}</span>
                         </div>
-                        <div className="toolbar-autocolor-grid" role="group" aria-label="Auto-Color Mode">
+                        <div className="toolbar-autocolor-grid" role="group" aria-label={t("rules.autoColorMode")}>
                           {AUTO_COLOR_STRATEGIES.map((opt) => (
                             <button
                               key={opt.id}
                               type="button"
                               className={`toolbar-segmented-btn ${ac.strategy === opt.id ? "is-active" : ""}`}
                               aria-pressed={ac.strategy === opt.id}
-                              title={opt.description}
+                              title={t(`rules.autoColor.${opt.id}.description`)}
                               onClick={() => viewport.setAutoColorStrategy?.(opt.id as AutoColorStrategy)}
                             >
-                              {opt.shortLabel}
+                              {t(`rules.autoColor.${opt.id}.label`)}
                             </button>
                           ))}
                         </div>
                         <p className="toolbar-autocolor-caption">
-                          {activeMeta?.description}{" "}
-                          {ac.strategy !== "off" && "Saved custom & category colors are preserved."}
+                          {t(`rules.autoColor.${ac.strategy}.description`)}{" "}
+                          {ac.strategy !== "off" && t("rules.autoColorPreserved")}
                         </p>
                         {ac.strategy !== "off" && viewport.setAutoColorMuteCompleted && (
                           <button
                             type="button"
                             role="switch"
                             aria-checked={ac.muteCompleted}
-                            aria-label="Keep Done tasks muted"
+                            aria-label={t("rules.muteDoneAria")}
                             className="toolbar-switch-row"
                             onClick={() => viewport.setAutoColorMuteCompleted?.(!ac.muteCompleted)}
                           >
                             <span className="toolbar-switch-info">
-                              <span className="toolbar-switch-title">Keep Done Tasks Muted</span>
-                              <span className="toolbar-switch-desc">Completed tasks stay slate instead of lens color</span>
+                              <span className="toolbar-switch-title">{t("rules.muteDone")}</span>
+                              <span className="toolbar-switch-desc">{t("rules.muteDoneHint")}</span>
                             </span>
                             <span className={`toolbar-toggle-switch ${ac.muteCompleted ? "is-active" : ""}`} aria-hidden="true">
                               <span className="toolbar-toggle-thumb" />
@@ -1998,13 +2018,13 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       <div className="toolbar-popover-divider" />
                       <div className="toolbar-popover-section">
                         <div className="toolbar-popover-label">
-                          <span>Day Shading (Gray Out)</span>
+                          <span>{t("rules.dayShading")}</span>
                         </div>
                         <button
                           type="button"
                           role="switch"
                           aria-checked={ds.enabled}
-                          aria-label="Gray Out Days"
+                          aria-label={t("rules.shadeDays")}
                           className="toolbar-switch-row"
                           onClick={() =>
                             viewport.setDayShading((prev) => {
@@ -2012,11 +2032,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                               return { ...cur, enabled: !cur.enabled };
                             })
                           }
-                          title="Shade selected calendar days across the timeline grid"
+                          title={t("rules.shadeDaysTitle")}
                         >
                           <span className="toolbar-switch-info">
-                            <span className="toolbar-switch-title">Gray Out Days</span>
-                            <span className="toolbar-switch-desc">Shade weekends, odd/even days, month ends, or custom weekdays</span>
+                            <span className="toolbar-switch-title">{t("rules.shadeDays")}</span>
+                            <span className="toolbar-switch-desc">{t("rules.shadeDaysHint")}</span>
                           </span>
                           <span className={`toolbar-toggle-switch ${ds.enabled ? "is-active" : ""}`} aria-hidden="true">
                             <span className="toolbar-toggle-thumb" />
@@ -2025,21 +2045,21 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
                         {ds.enabled && (
                           <>
-                            <div className="toolbar-dayshading-rules" role="group" aria-label="Day shading rules">
+                            <div className="toolbar-dayshading-rules" role="group" aria-label={t("rules.dayShadingRules")}>
                               <button
                                 type="button"
                                 className={`toolbar-segmented-btn ${weekendsOn ? "is-active" : ""}`}
                                 aria-pressed={weekendsOn}
-                                title="Shade Saturdays and Sundays"
+                                title={t("rules.shadeWeekends")}
                                 onClick={() => viewport.setDayShading((prev) => toggleWeekendsInConfig(prev))}
                               >
-                                Weekends
+                                {t("rules.weekends")}
                               </button>
                               <button
                                 type="button"
                                 className={`toolbar-segmented-btn ${ds.oddDays ? "is-active" : ""}`}
                                 aria-pressed={ds.oddDays}
-                                title="Shade odd-numbered days of the month (1, 3, 5...)"
+                                title={t("rules.shadeOdd")}
                                 onClick={() =>
                                   viewport.setDayShading((prev) => {
                                     const cur = normalizeDayShadingConfig(prev);
@@ -2047,13 +2067,13 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                                   })
                                 }
                               >
-                                Odd Days
+                                {t("rules.oddDays")}
                               </button>
                               <button
                                 type="button"
                                 className={`toolbar-segmented-btn ${ds.evenDays ? "is-active" : ""}`}
                                 aria-pressed={ds.evenDays}
-                                title="Shade even-numbered days of the month (2, 4, 6...)"
+                                title={t("rules.shadeEven")}
                                 onClick={() =>
                                   viewport.setDayShading((prev) => {
                                     const cur = normalizeDayShadingConfig(prev);
@@ -2061,13 +2081,13 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                                   })
                                 }
                               >
-                                Even Days
+                                {t("rules.evenDays")}
                               </button>
                               <button
                                 type="button"
                                 className={`toolbar-segmented-btn ${ds.monthEnds ? "is-active" : ""}`}
                                 aria-pressed={ds.monthEnds}
-                                title="Shade the last day of every month (28/29 Feb, 30, 31)"
+                                title={t("rules.shadeMonthEnd")}
                                 onClick={() =>
                                   viewport.setDayShading((prev) => {
                                     const cur = normalizeDayShadingConfig(prev);
@@ -2075,11 +2095,11 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                                   })
                                 }
                               >
-                                Month Ends
+                                {t("rules.monthEnds")}
                               </button>
                             </div>
 
-                            <div className="toolbar-weekday-strip" role="group" aria-label="Custom shaded weekdays">
+                            <div className="toolbar-weekday-strip" role="group" aria-label={t("rules.shadeCustom")}>
                               {WEEKDAY_OPTIONS.map((opt) => {
                                 const active = ds.weekdays.includes(opt.dow);
                                 return (
@@ -2113,23 +2133,23 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     {/* Section 2: Timeline Zoom & Row Sizing (Gantt view) */}
                     <div className="toolbar-popover-section">
                       <div className="toolbar-popover-label">
-                        <span>Timeline Zoom &amp; Row Height</span>
+                        <span>{t("toolbar.timelineZoomRow")}</span>
                       </div>
 
                       {/* Day Width Slider */}
                       <div className="toolbar-setting-row">
-                        <span className="toolbar-setting-label">Day Width</span>
+                        <span className="toolbar-setting-label">{t("toolbar.dayWidth")}</span>
                         <div className="toolbar-slider-wrap">
                           <button
                             type="button"
                             className="toolbar-nudge-btn"
-                            aria-label="Decrease day width"
+                            aria-label={t("rules.decreaseDayWidth")}
                             onClick={() =>
                               viewport.setCurrentDayWidth(
                                 Math.max(DAY_WIDTH_MIN, Math.round(((viewport.currentDayWidth || 26) / 1.25) * 10) / 10)
                               )
                             }
-                            title="Zoom out (-)"
+                            title={t("rules.zoomOutHint")}
                           >
                             −
                           </button>
@@ -2141,18 +2161,18 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                             step={1}
                             value={dayWidthToSlider(viewport.currentDayWidth || 26)}
                             onChange={(e) => viewport.setCurrentDayWidth(sliderToDayWidth(parseFloat(e.target.value)))}
-                            aria-label="Timeline zoom density"
+                            aria-label={t("rules.zoomDensity")}
                           />
                           <button
                             type="button"
                             className="toolbar-nudge-btn"
-                            aria-label="Increase day width"
+                            aria-label={t("rules.increaseDayWidth")}
                             onClick={() =>
                               viewport.setCurrentDayWidth(
                                 Math.min(DAY_WIDTH_MAX, Math.round(((viewport.currentDayWidth || 26) * 1.25) * 10) / 10)
                               )
                             }
-                            title="Zoom in (+)"
+                            title={t("toolbar.zoomIn")}
                           >
                             +
                           </button>
@@ -2164,17 +2184,17 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
                       {/* Row Height Slider */}
                       <div className="toolbar-setting-row">
-                        <span className="toolbar-setting-label">Row Height</span>
+                        <span className="toolbar-setting-label">{t("toolbar.rowHeight")}</span>
                         <div className="toolbar-slider-wrap">
                           <button
                             type="button"
                             className="toolbar-nudge-btn"
-                            aria-label="Decrease row height"
+                            aria-label={t("rules.decreaseRowHeight")}
                             disabled={viewport.rowHeightMode === "fit" || viewport.rowHeight <= MIN_ROW_HEIGHT}
                             onClick={() =>
                               viewport.setRowHeight(Math.max(MIN_ROW_HEIGHT, viewport.rowHeight - 2))
                             }
-                            title="Decrease row height (-2px)"
+                            title={t("rules.decreaseRowHeightHint")}
                           >
                             −
                           </button>
@@ -2187,17 +2207,17 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                             value={viewport.rowHeight}
                             disabled={viewport.rowHeightMode === "fit"}
                             onChange={(e) => viewport.setRowHeight(parseInt(e.target.value, 10))}
-                            aria-label="Task row height pixels"
+                            aria-label={t("toolbar.rowHeightAria")}
                           />
                           <button
                             type="button"
                             className="toolbar-nudge-btn"
-                            aria-label="Increase row height"
+                            aria-label={t("rules.increaseRowHeight")}
                             disabled={viewport.rowHeightMode === "fit" || viewport.rowHeight >= MAX_ROW_HEIGHT}
                             onClick={() =>
                               viewport.setRowHeight(Math.min(MAX_ROW_HEIGHT, viewport.rowHeight + 2))
                             }
-                            title="Increase row height (+2px)"
+                            title={t("rules.increaseRowHeightHint")}
                           >
                             +
                           </button>
@@ -2208,39 +2228,39 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       </div>
 
                       {/* Row Density Presets */}
-                      <div className="toolbar-segmented-control" role="group" aria-label="Row density presets">
+                      <div className="toolbar-segmented-control" role="group" aria-label={t("toolbar.rowDensity")}>
                         <Segment active={viewport.rowHeightMode === "custom" && viewport.rowHeight === 32}
                           onClick={() => {
                             viewport.setRowHeightMode("custom");
                             viewport.setRowHeight(32);
                           }}
-                          title="Compact task rows (32px)"
+                          title={t("toolbar.compactTitle")}
                         >
-                          Compact
+                          {t("toolbar.compact")}
                         </Segment>
                         <Segment active={viewport.rowHeightMode === "custom" && viewport.rowHeight === 46}
                           onClick={() => {
                             viewport.setRowHeightMode("custom");
                             viewport.setRowHeight(46);
                           }}
-                          title="Default task rows (46px)"
+                          title={t("toolbar.defaultTitle")}
                         >
-                          Default
+                          {t("toolbar.default")}
                         </Segment>
                         <Segment active={viewport.rowHeightMode === "custom" && viewport.rowHeight === 64}
                           onClick={() => {
                             viewport.setRowHeightMode("custom");
                             viewport.setRowHeight(64);
                           }}
-                          title="Spacious task rows (64px)"
+                          title={t("toolbar.spaciousTitle")}
                         >
-                          Spacious
+                          {t("toolbar.spacious")}
                         </Segment>
                         <Segment active={viewport.rowHeightMode === "fit"}
                           onClick={() => viewport.setRowHeightMode("fit")}
-                          title="Fit mode: dynamically scale row heights so all tasks fit"
+                          title={t("toolbar.fitTitle")}
                         >
-                          Fit
+                          {t("toolbar.fit")}
                         </Segment>
                       </div>
                     </div>
@@ -2250,25 +2270,25 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     {/* Section 3: Dependencies & Routing */}
                     <div className="toolbar-popover-section">
                       <div className="toolbar-popover-label">
-                        <span>Dependencies &amp; Connectors</span>
+                        <span>{t("toolbar.dependencies")}</span>
                       </div>
                       <div className="toolbar-setting-row">
-                        <span className="toolbar-setting-label">Line Routing</span>
-                        <div className="toolbar-segmented-control" role="group" aria-label="Connector routing style">
+                        <span className="toolbar-setting-label">{t("toolbar.lineRouting")}</span>
+                        <div className="toolbar-segmented-control" role="group" aria-label={t("toolbar.routingAria")}>
                           <Segment active={viewport.linkRouting === "orthogonal"}
                             onClick={() => viewport.setLinkRouting("orthogonal")}
                           >
-                            90° Turn
+                            {t("toolbar.orthogonal")}
                           </Segment>
                           <Segment active={viewport.linkRouting === "curved"}
                             onClick={() => viewport.setLinkRouting("curved")}
                           >
-                            Curved
+                            {t("toolbar.curved")}
                           </Segment>
                           <Segment active={viewport.linkRouting === "direct"}
                             onClick={() => viewport.setLinkRouting("direct")}
                           >
-                            Direct
+                            {t("toolbar.direct")}
                           </Segment>
                         </div>
                       </div>
@@ -2279,22 +2299,22 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     {/* Section 4: Scheduling Engine */}
                     <div className="toolbar-popover-section">
                       <div className="toolbar-popover-label">
-                        <span>Scheduling Engine</span>
+                        <span>{t("toolbar.schedulingEngine")}</span>
                       </div>
 
                       {/* Auto-Cascade Toggle */}
                       <button
                         type="button" role="switch" aria-checked={viewport.autoCascade}
-                        aria-label="Toggle Auto-Cascade" disabled={readOnly}
+                        aria-label={t("toolbar.toggleAutoCascade")} disabled={readOnly}
                         className="toolbar-switch-row"
                         onClick={() => {
                           if (!readOnly) viewport.setAutoCascade((prev: boolean) => !prev);
                         }}
-                        title="Toggle auto-cascading dependencies"
+                        title={t("toolbar.autoCascadeTitle")}
                       >
                         <span className="toolbar-switch-info">
-                          <span className="toolbar-switch-title">Auto-Cascade Tasks</span>
-                          <span className="toolbar-switch-desc">Downstream tasks shift automatically when predecessor moves</span>
+                          <span className="toolbar-switch-title">{t("toolbar.autoCascade")}</span>
+                          <span className="toolbar-switch-desc">{t("toolbar.autoCascadeDesc")}</span>
                         </span>
                         <span className={`toolbar-toggle-switch ${viewport.autoCascade ? "is-active" : ""}`} aria-hidden="true"><span className="toolbar-toggle-thumb" /></span>
                       </button>
@@ -2302,14 +2322,14 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       {/* Baselines Toggle */}
                       <button
                         type="button" role="switch" aria-checked={viewport.showBaselines}
-                        aria-label="Toggle Baselines"
+                        aria-label={t("toolbar.toggleBaselines")}
                         className="toolbar-switch-row"
                         onClick={() => viewport.setShowBaselines((prev: boolean) => !prev)}
-                        title="Toggle baseline comparison bars"
+                        title={t("toolbar.baselinesTitle")}
                       >
                         <span className="toolbar-switch-info">
-                          <span className="toolbar-switch-title">Show Baselines</span>
-                          <span className="toolbar-switch-desc">Display original planned schedule bars beneath active tasks</span>
+                          <span className="toolbar-switch-title">{t("toolbar.showBaselines")}</span>
+                          <span className="toolbar-switch-desc">{t("toolbar.showBaselinesDesc")}</span>
                         </span>
                         <span className={`toolbar-toggle-switch ${viewport.showBaselines ? "is-active" : ""}`} aria-hidden="true"><span className="toolbar-toggle-thumb" /></span>
                       </button>
@@ -2323,7 +2343,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     <div className="toolbar-popover-divider" />
                     <div className="toolbar-popover-section">
                       <div className="toolbar-popover-label">
-                        <span>Data &amp; Persistence</span>
+                        <span>{t("toolbar.dataPersistence")}</span>
                       </div>
                       {onOpenAutoSave && (
                         <button
@@ -2335,7 +2355,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                           }}
                         >
                           <FileJson size={12} />
-                          <span>Auto-Save &amp; Storage Settings</span>
+                          <span>{t("toolbar.autoSaveSettings")}</span>
                         </button>
                       )}
                       <div className="toolbar-action-grid">
@@ -2349,7 +2369,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                             }}
                           >
                             <Upload size={12} />
-                            <span>Import JSON</span>
+                            <span>{t("toolbar.importJson")}</span>
                           </button>
                         )}
                         {onExportJson && (
@@ -2362,7 +2382,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                             }}
                           >
                             <Download size={12} />
-                            <span>Export JSON</span>
+                            <span>{t("toolbar.exportJson")}</span>
                           </button>
                         )}
                         {onExportCsv && (
@@ -2375,7 +2395,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                             }}
                           >
                             <Download size={12} />
-                            <span>Export CSV</span>
+                            <span>{t("toolbar.exportCsv")}</span>
                           </button>
                         )}
                       </div>

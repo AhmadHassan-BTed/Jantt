@@ -1,6 +1,8 @@
 import React from "react";
 import { PlusCircle, Edit3, Trash2 } from "lucide-react";
 import type { PlanDiff } from "../../services/ai/types";
+import { useI18n } from "../../i18n/I18nProvider";
+import { translateNotice } from "../../i18n/notices";
 
 export type PlanDiffGroup = "added" | "modified" | "removed";
 
@@ -14,7 +16,6 @@ export interface PlanDiffTaskListProps {
   emptyText?: string;
 }
 
-const DEFAULT_LABELS: Record<PlanDiffGroup, string> = { added: "Added", modified: "Modified", removed: "Removed" };
 const DEFAULT_ORDER: PlanDiffGroup[] = ["added", "modified", "removed"];
 
 /**
@@ -22,7 +23,14 @@ const DEFAULT_ORDER: PlanDiffGroup[] = ["added", "modified", "removed"];
  * shown in Copilot's "Plan Changes Summary". Shared by every dialog that previews plan changes.
  */
 export const PlanDiffTaskList: React.FC<PlanDiffTaskListProps> = ({ diff, labels, order = DEFAULT_ORDER, emptyText }) => {
-  const label = (group: PlanDiffGroup) => labels?.[group] ?? DEFAULT_LABELS[group];
+  const { t } = useI18n();
+  const label = (group: PlanDiffGroup) =>
+    labels?.[group] ??
+    (group === "added"
+      ? t("copilot.added")
+      : group === "modified"
+      ? t("copilot.modified")
+      : t("copilot.removed"));
   const isEmpty = diff.tasksAdded.length === 0 && diff.tasksModified.length === 0 && diff.tasksRemoved.length === 0;
 
   const renderGroup = (group: PlanDiffGroup) => {
@@ -58,11 +66,14 @@ export const PlanDiffTaskList: React.FC<PlanDiffTaskListProps> = ({ diff, labels
             {diff.tasksModified.map((item, idx) => (
               <li key={idx} className="copilot-diff-item">
                 ~ {item.label} <span className="copilot-diff-fields">({item.changedFields.join(", ")})</span>
-                {item.dateChanges?.map((change) => (
-                  <div key={change} className="diff-date-change">
-                    {change}
-                  </div>
-                ))}
+                {item.dateChanges?.map((change, changeIdx) => {
+                  const text = translateNotice(change, t);
+                  return (
+                    <div key={`${changeIdx}-${text}`} className="diff-date-change">
+                      {text}
+                    </div>
+                  );
+                })}
               </li>
             ))}
           </ul>

@@ -1,4 +1,5 @@
 import { RECORD_SYNC_KEYS, canonicalFieldJson, diffDays, isValidISODate, type JanttData, type Task } from "@jantt/core";
+import { notice, type NoticeDetail } from "../../notices";
 import type { PlanDiff } from "./types";
 
 function getTaskLabel(task: Task): string {
@@ -44,7 +45,7 @@ export function computePlanDiff(oldPlan: JanttData | null, newPlan: JanttData): 
         dateChanges: (["start", "end"] as const).filter(key => changedFields.includes(key)).map(key => {
           const from = prevTask[key], to = nextTask[key];
           const delta = isValidISODate(from) && isValidISODate(to) ? diffDays(from, to) : null;
-          return `${key === "start" ? "Start" : "Finish"} ${from} → ${to}${delta === null ? "" : ` (${delta > 0 ? "+" : ""}${delta}d)`}`;
+          return notice("services.ai.diff.dateChange", { type: key === "start" ? notice("services.ai.diff.start") : notice("services.ai.diff.finish"), from, to, delta: delta === null ? "" : ` (${delta > 0 ? "+" : ""}${delta}d)` });
         })
       });
     }
@@ -71,17 +72,17 @@ export function computePlanDiff(oldPlan: JanttData | null, newPlan: JanttData): 
   const notesChanged = JSON.stringify(oldPlan?.notes || []) !== JSON.stringify(newPlan.notes || []);
 
   // Summary generation
-  const summaryParts: string[] = [];
-  if (tasksAdded.length > 0) summaryParts.push(`Added ${tasksAdded.length} task${tasksAdded.length === 1 ? "" : "s"}`);
-  if (tasksModified.length > 0) summaryParts.push(`Modified ${tasksModified.length} task${tasksModified.length === 1 ? "" : "s"}`);
-  if (tasksRemoved.length > 0) summaryParts.push(`Removed ${tasksRemoved.length} task${tasksRemoved.length === 1 ? "" : "s"}`);
-  if (metaChanged.length > 0) summaryParts.push(`Updated project meta (${metaChanged.join(", ")})`);
-  if (categoriesChanged) summaryParts.push("Updated categories");
-  if (peopleChanged) summaryParts.push("Updated people / teams");
-  if (notesChanged) summaryParts.push("Updated notes");
+  const summaryParts: NoticeDetail[] = [];
+  if (tasksAdded.length > 0) summaryParts.push(notice(tasksAdded.length === 1 ? "services.ai.diff.addedOne" : "services.ai.diff.added", { count: tasksAdded.length }));
+  if (tasksModified.length > 0) summaryParts.push(notice(tasksModified.length === 1 ? "services.ai.diff.modifiedOne" : "services.ai.diff.modified", { count: tasksModified.length }));
+  if (tasksRemoved.length > 0) summaryParts.push(notice(tasksRemoved.length === 1 ? "services.ai.diff.removedOne" : "services.ai.diff.removed", { count: tasksRemoved.length }));
+  if (metaChanged.length > 0) summaryParts.push(notice("services.ai.diff.metaUpdated", { keys: metaChanged.join(", ") }));
+  if (categoriesChanged) summaryParts.push(notice("services.ai.diff.categoriesUpdated"));
+  if (peopleChanged) summaryParts.push(notice("services.ai.diff.peopleUpdated"));
+  if (notesChanged) summaryParts.push(notice("services.ai.diff.notesUpdated"));
 
-  for (const key of otherUpdates) summaryParts.push(`Updated ${key}`);
-  const summary = summaryParts.length > 0 ? summaryParts.join(" • ") : "No structural differences detected";
+  for (const key of otherUpdates) summaryParts.push(notice("services.ai.diff.keyUpdated", { key }));
+  const summary = summaryParts.length > 0 ? summaryParts : [notice("services.ai.diff.noDifferences")];
 
   return {
     tasksAdded,
@@ -96,13 +97,12 @@ export function computePlanDiff(oldPlan: JanttData | null, newPlan: JanttData): 
 }
 
 /** "Added 2 tasks • Modified 1 task", or the empty-diff sentence, from the task groups only. */
-export function summarizeTaskChanges(diff: Pick<PlanDiff, "tasksAdded" | "tasksModified" | "tasksRemoved">): string {
-  const parts: string[] = [];
-  const count = (n: number) => `${n} task${n === 1 ? "" : "s"}`;
-  if (diff.tasksAdded.length > 0) parts.push(`Added ${count(diff.tasksAdded.length)}`);
-  if (diff.tasksModified.length > 0) parts.push(`Modified ${count(diff.tasksModified.length)}`);
-  if (diff.tasksRemoved.length > 0) parts.push(`Removed ${count(diff.tasksRemoved.length)}`);
-  return parts.length > 0 ? parts.join(" • ") : "No task differences";
+export function summarizeTaskChanges(diff: Pick<PlanDiff, "tasksAdded" | "tasksModified" | "tasksRemoved">): NoticeDetail[] {
+  const parts: NoticeDetail[] = [];
+  if (diff.tasksAdded.length > 0) parts.push(notice(diff.tasksAdded.length === 1 ? "services.ai.diff.addedOne" : "services.ai.diff.added", { count: diff.tasksAdded.length }));
+  if (diff.tasksModified.length > 0) parts.push(notice(diff.tasksModified.length === 1 ? "services.ai.diff.modifiedOne" : "services.ai.diff.modified", { count: diff.tasksModified.length }));
+  if (diff.tasksRemoved.length > 0) parts.push(notice(diff.tasksRemoved.length === 1 ? "services.ai.diff.removedOne" : "services.ai.diff.removed", { count: diff.tasksRemoved.length }));
+  return parts.length > 0 ? parts : [notice("services.ai.diff.noTaskDifferences")];
 }
 
 /**
@@ -150,13 +150,16 @@ export function computeTaskChanges(oldPlan: JanttData | null, newPlan: JanttData
       tasksModified.push(entry);
       continue;
     }
-    const dateLabels = new Set<string>();
-    if (changedFields.includes("start")) dateLabels.add("Start");
-    if (changedFields.includes("end")) dateLabels.add("Finish");
+    const dateTypeKeys = new Set<string>();
+    if (changedFields.includes("start")) dateTypeKeys.add("services.ai.diff.start");
+    if (changedFields.includes("end")) dateTypeKeys.add("services.ai.diff.finish");
     tasksModified.push({
       ...entry,
       changedFields,
-      dateChanges: (entry.dateChanges || []).filter((line) => dateLabels.has(line.split(" ")[0]))
+      dateChanges: (entry.dateChanges || []).filter((line) => {
+        const typeParam = line.params?.type;
+        return Boolean(typeParam && typeof typeParam === "object" && !Array.isArray(typeParam) && dateTypeKeys.has(typeParam.key));
+      })
     });
   }
   return onlyTaskChanges({ ...diff, tasksModified });
