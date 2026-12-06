@@ -325,6 +325,7 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("anthropic");
     expect(ids).toContain("atlascloud");
     expect(ids).toContain("opendesign-go");
+    expect(ids).toContain("worldrouter");
     expect(ids).toContain("openai-compatible");
   });
 
@@ -341,10 +342,13 @@ describe("AI Copilot - provider-registry", () => {
 
     const opendesignGoModels = getModelsForProvider("opendesign-go");
     expect(opendesignGoModels.some((m) => m.id === "deepseek-v4.1-flash")).toBe(true);
+
+    const worldrouterModels = getModelsForProvider("worldrouter");
+    expect(worldrouterModels.find((m) => m.recommended)?.id).toBe("claude-sonnet-4-6:value-lite");
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "atlascloud", "opendesign-go", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "atlascloud", "opendesign-go", "worldrouter", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");
@@ -533,6 +537,39 @@ describe("AI Copilot - dynamic model-discovery", () => {
       expect.objectContaining({
         method: "GET",
         headers: { Authorization: "Bearer sk-od-test" }
+      })
+    );
+  });
+
+  it("discovers live WorldRouter models from the default OpenAI-compatible endpoint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          { id: "claude-sonnet-4-6:value-lite" },
+          { id: "deepseek-v4-flash" }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_worldrouter",
+      providerId: "worldrouter" as const,
+      label: "WorldRouter Test",
+      apiKey: "sk-wr-test",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models.map((m) => m.id)).toEqual(["claude-sonnet-4-6:value-lite", "deepseek-v4-flash"]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://inference-api.worldrouter.ai/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer sk-wr-test" }
       })
     );
   });

@@ -428,6 +428,44 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  worldrouter: {
+    id: "worldrouter",
+    label: "WorldRouter",
+    description: "OpenAI-compatible multi-model gateway via WorldRouter",
+    defaultBaseUrl: "https://inference-api.worldrouter.ai/v1",
+    supportsCustomBaseUrl: true,
+    models: [
+      {
+        id: "claude-sonnet-4-6:value-lite",
+        label: "Claude Sonnet 4.6",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "deepseek-v4-flash",
+        label: "DeepSeek V4 Flash",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "deepseek-v4-pro",
+        label: "DeepSeek V4 Pro",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "glm-5.3",
+        label: "GLM 5.3",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -517,6 +555,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   xai: new OpenAiCompatibleAdapter("xai", "https://api.x.ai/v1"),
   atlascloud: new OpenAiCompatibleAdapter("atlascloud", "https://api.atlascloud.ai/v1"),
   "opendesign-go": new OpenAiCompatibleAdapter("opendesign-go", "https://amr-link.open-design.ai/v1"),
+  worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };
