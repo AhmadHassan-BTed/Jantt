@@ -41,6 +41,7 @@ import {
   normalizeSelectedCategories,
   sanitizeCssColor,
   selectedCategoriesKey,
+  shouldHideCounts,
   UNCATEGORIZED_CATEGORY_KEY
 } from "../utils";
 import { layout, buildSubTicks, getSubDayTickStepMinutes, computeChartBounds, computeDependencyPath, getScaleFromDayWidth, SCALE_DAY_WIDTHS } from "../layout";
@@ -874,6 +875,12 @@ export class JanttRendererEngine {
       }
       return rawKey;
     };
+    // A view-only chart of a plan with meta.hideCounts shows the color key without task counts.
+    const hideCounts = shouldHideCounts(this.currentData.meta, this.currentOptions.readOnly);
+    const withCount = (entry: { label: string; count: number }) =>
+      hideCounts ? entry.label : `${entry.label} (${entry.count})`;
+    const countSpan = (entry: { count: number }) =>
+      hideCounts ? "" : `<span class="jantt-autocolor-legend-count">${entry.count}</span>`;
 
     legend.innerHTML = `
       <div class="jantt-autocolor-legend-title">
@@ -888,24 +895,24 @@ export class JanttRendererEngine {
               const isExcluded = excludedCatSet.has(catKey);
               const isDimmed = !isExcluded && hasCategorySelection && !isSelected;
               const title = isSelected && isExcluded
-                ? `${entry.label} (${entry.count}) — included & excluded (Exclusions take priority)`
+                ? `${withCount(entry)} — included & excluded (Exclusions take priority)`
                 : isExcluded
-                ? `${entry.label} (${entry.count}) — excluded category`
+                ? `${withCount(entry)} — excluded category`
                 : isSelected
-                ? `${entry.label} (${entry.count}) — active category filter (click to remove)`
-                : `Filter by ${entry.label} (${entry.count})`;
+                ? `${withCount(entry)} — active category filter (click to remove)`
+                : `Filter by ${withCount(entry)}`;
               return `
           <button type="button" class="jantt-autocolor-legend-item is-clickable${isSelected ? " is-filtered" : ""}${isExcluded ? " is-excluded" : ""}${isSelected && isExcluded ? " has-conflict" : ""}${isDimmed ? " is-filtered-out" : ""}" data-legend-idx="${idx}" data-legend-cat="${escapeHtml(catKey)}" aria-pressed="${isSelected}" title="${escapeHtml(title)}">
             <span class="jantt-autocolor-legend-dot"></span>
             <span class="jantt-autocolor-legend-label">${escapeHtml(entry.label)}</span>
-            <span class="jantt-autocolor-legend-count">${entry.count}</span>
+            ${countSpan(entry)}
           </button>`;
             }
             return `
-          <span class="jantt-autocolor-legend-item" data-legend-idx="${idx}" title="${escapeHtml(entry.label)} (${entry.count})">
+          <span class="jantt-autocolor-legend-item" data-legend-idx="${idx}" title="${escapeHtml(withCount(entry))}">
             <span class="jantt-autocolor-legend-dot"></span>
             <span class="jantt-autocolor-legend-label">${escapeHtml(entry.label)}</span>
-            <span class="jantt-autocolor-legend-count">${entry.count}</span>
+            ${countSpan(entry)}
           </span>`;
           })
           .join("")}

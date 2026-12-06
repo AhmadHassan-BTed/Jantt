@@ -1,0 +1,9 @@
+[Unit]
+Description=Health check of the local Jantt cloud API (restarts it after 3 failures in a row)
+
+[Service]
+Type=oneshot
+ExecStart=/home/leech/coldimail-work/wt-jantt-local/apps/cloud-api/local/health-check.sh
+Environment=JANTT_LOCAL_PORT=8787
+Environment=JANTT_HEALTH_FAILS=3
+Environment=JANTT_ALERTS_FILE=/home/leech/coldimail-work/offload/golive/ALERTS.log

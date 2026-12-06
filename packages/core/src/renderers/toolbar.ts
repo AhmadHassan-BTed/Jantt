@@ -7,7 +7,7 @@ import {
   toggleWeekdayInConfig,
   toggleWeekendsInConfig
 } from "../day-shading";
-import { dayWidthToSlider, escapeHtml, formatZoomReadout, sliderToDayWidth, UNCATEGORIZED_CATEGORY_KEY } from "../utils";
+import { dayWidthToSlider, escapeHtml, formatZoomReadout, shouldHideCounts, sliderToDayWidth, UNCATEGORIZED_CATEGORY_KEY } from "../utils";
 import { formatTimelineLabel } from "../timeline-labels";
 import type { PlanCategoryOption } from "../field-options";
 import {
@@ -49,12 +49,14 @@ const TOOLBAR_LABELS = {
   allCategories: "All Categories",
   categoriesCount: "{count} Categories",
   uncategorizedCount: "Uncategorized ({count})",
+  uncategorized: "Uncategorized",
   cascadeReadOnly: "View only: the scheduling rule cannot be changed",
   cascadeTitle: "Click to toggle auto-cascading dependencies",
   addTaskTitle: "Add a new task to this schedule",
   addTask: "Add Task",
   projectTitle: "Project Schedule",
   taskCount: "{count} tasks",
+  tasksNoCount: "Tasks",
   scales: "Timeline Scale Presets (Minute / Hour / Day / Week / Month / Quarter / Year)",
   minute: "minute",
   hour: "hour",
@@ -78,6 +80,7 @@ const TOOLBAR_LABELS = {
   clearFilter: "Clear filter",
   criticalTitle: "Highlight the critical chain of dependent tasks controlling project duration",
   critical: "Critical Path ({count})",
+  criticalNoCount: "Critical Path",
   searchPlaceholder: "Search tasks...",
   search: "Search tasks",
   settingsTitle: "Chart Settings (Link routing, auto-cascade engine, baselines)",
@@ -348,7 +351,8 @@ function populateCategorySelect(select: HTMLSelectElement, props: ToolbarProps):
   const options = props.categoryOptions || [];
   const uncategorized = props.uncategorizedCount || 0;
   const selected = props.selectedCategories || [];
-  const signature = `${options.map((o) => `${o.key}:${o.label}:${o.count}`).join("|")}#${uncategorized}#${selected.join(",")}`;
+  const hideCounts = shouldHideCounts(props.meta, props.readOnly);
+  const signature = `${options.map((o) => `${o.key}:${o.label}:${o.count}`).join("|")}#${uncategorized}#${selected.join(",")}#${hideCounts}`;
   if (select.dataset.sig === signature) return;
   select.dataset.sig = signature;
   select.innerHTML = "";
@@ -369,19 +373,33 @@ function populateCategorySelect(select: HTMLSelectElement, props: ToolbarProps):
   for (const cat of options) {
     const opt = document.createElement("option");
     opt.value = cat.key;
-    opt.textContent = cat.count > 0 ? `${cat.label} (${cat.count})` : cat.label;
+    opt.textContent = cat.count > 0 && !hideCounts ? `${cat.label} (${cat.count})` : cat.label;
     select.appendChild(opt);
   }
 
   if (uncategorized > 0) {
     const opt = document.createElement("option");
     opt.value = UNCATEGORIZED_CATEGORY_KEY;
-    opt.textContent = text(props, "uncategorizedCount", { count: uncategorized });
+    opt.textContent = hideCounts ? text(props, "uncategorized") : text(props, "uncategorizedCount", { count: uncategorized });
     select.appendChild(opt);
   }
 
   select.value = selected.length === 0 ? "all" : selected.length === 1 ? selected[0] : "__multi__";
   select.classList.toggle("is-active", selected.length > 0);
+}
+
+/** The task-count badge text: no number when the plan hides counts from this view-only chart. */
+function taskBadgeText(props: ToolbarProps): string {
+  return shouldHideCounts(props.meta, props.readOnly)
+    ? text(props, "tasksNoCount")
+    : text(props, "taskCount", { count: props.taskCount });
+}
+
+/** The Critical Path button label: no number when the plan hides counts from this view-only chart. */
+function criticalLabelText(props: ToolbarProps): string {
+  return shouldHideCounts(props.meta, props.readOnly)
+    ? text(props, "criticalNoCount")
+    : text(props, "critical", { count: props.criticalCount });
 }
 
 /** Identifies which Data & Persistence actions are available, to rebuild that section on change. */
@@ -431,7 +449,7 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
   titleBlock.className = "jantt-title-block";
   const title = escapeHtml(props.meta?.title || text(props, "projectTitle"));
   titleBlock.innerHTML = `
-    <span class="jantt-badge">${escapeHtml(text(props, "taskCount", { count: props.taskCount }))}</span>
+    <span class="jantt-badge">${escapeHtml(taskBadgeText(props))}</span>
     <span class="jantt-title" style="display: none;">${title}</span>
   `;
   leftZone.appendChild(titleBlock);
@@ -536,7 +554,7 @@ export function renderToolbar(props: ToolbarProps): HTMLElement {
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
       <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
     </svg>
-    <span>${escapeHtml(text(props, "critical", { count: props.criticalCount }))}</span>
+    <span>${escapeHtml(criticalLabelText(props))}</span>
   `;
   critBtn.addEventListener("click", () => propsRef.current.onCriticalToggle());
   rightZone.appendChild(critBtn);
@@ -704,7 +722,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
   const titleSpan = toolbar.querySelector<HTMLSpanElement>(".jantt-title");
   if (titleSpan) titleSpan.textContent = nextProps.meta?.title || text(nextProps, "projectTitle");
   const badgeSpan = toolbar.querySelector<HTMLSpanElement>(".jantt-badge");
-  if (badgeSpan) badgeSpan.textContent = text(nextProps, "taskCount", { count: nextProps.taskCount });
+  if (badgeSpan) badgeSpan.textContent = taskBadgeText(nextProps);
 
   // 2. Center Zone
   // 2a. Zoom Slider & Presets
@@ -758,7 +776,7 @@ export function updateToolbar(toolbar: HTMLElement, nextProps: ToolbarProps): vo
     critBtn.classList.toggle("is-active", nextProps.showCritical);
     critBtn.setAttribute("aria-pressed", String(nextProps.showCritical));
     const span = critBtn.querySelector("span");
-    if (span) span.textContent = text(nextProps, "critical", { count: nextProps.criticalCount });
+    if (span) span.textContent = criticalLabelText(nextProps);
   }
 
   // 2d. Date Filter Badge

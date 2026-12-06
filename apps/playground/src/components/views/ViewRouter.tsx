@@ -6,6 +6,7 @@ import {
   dayShadingEquals,
   getTodayISODate,
   SCALE_DAY_WIDTHS,
+  shouldHideCounts,
   taskSortEquals,
   type JanttData
 } from "@jantt/core";
@@ -87,6 +88,8 @@ export interface ViewRouterProps {
   project: ReturnType<typeof useProjectState>;
   isMobile?: boolean;
   isViewer?: boolean;
+  /** Whether task counts are hidden (meta.hideCounts for a viewer); defaults to deciding from `isViewer`. */
+  hideCounts?: boolean;
   onPromptFork?: () => void;
 }
 
@@ -137,7 +140,7 @@ class ViewErrorBoundary extends React.Component<ViewErrorBoundaryProps, { error:
 }
 
 export const ViewRouter: React.FC<ViewRouterProps> = ({
-  activeView,
+  activeView: requestedView,
   onQuickTask,
   registerNoteBack,
   notesIntent,
@@ -166,6 +169,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
   project,
   isMobile,
   isViewer = false,
+  hideCounts: hideCountsProp,
   onPromptFork
 }) => {
   const [jumpToTodayCount, setJumpToTodayCount] = React.useState(0);
@@ -187,6 +191,16 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
 
   const inspectingUsers = React.useMemo(() => remotePresence.flatMap(user =>
     user.inspectedTaskId ? [{ taskId: user.inspectedTaskId, name: user.displayName }] : []), [remotePresence]);
+
+  // A plan with meta.hideCounts shows view-only viewers no task count: the summary view (task
+  // totals, schedule-health card) is not offered to them, and a request for it opens the timeline.
+  // The app decides (an owner or editor of an engine-owned room is view only yet keeps the counts).
+  const hideCounts = hideCountsProp ?? shouldHideCounts(parsedData?.meta, isViewer);
+  const activeView: ActiveView = hideCounts && requestedView === "summary" ? "gantt" : requestedView;
+  React.useEffect(() => {
+    if (activeView !== requestedView) setActiveView?.(activeView);
+  }, [activeView, requestedView, setActiveView]);
+
   const [dismissedLegendStrategy, setDismissedLegendStrategy] = React.useState<string | null>(null);
   const autoColorStrategy = viewport.autoColor?.strategy || "off";
   React.useEffect(() => {
@@ -226,11 +240,12 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           notesCount={notesCount}
           viewport={viewport}
           onJumpToToday={handleJumpToToday}
+          hideSummaryView={hideCounts}
         />
       )}
 
       {isMobile && (activeView === "gantt" || activeView === "canvas") &&
-        <TimelineHeading data={parsedData} onHealth={() => setActiveView?.("summary")} />}
+        <TimelineHeading data={parsedData} onHealth={() => setActiveView?.("summary")} hideCounts={hideCounts} />}
       {activeView !== "notes" && (
         <ViewToolbar
           isMobile={Boolean(isMobile)}
@@ -260,6 +275,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           onExportJson={editor?.handleDownloadJson}
           onExportCsv={editor?.handleExportCsv}
           readOnly={isViewer}
+          hideCounts={hideCounts}
           showScaleInline={Boolean(isMobile)}
           onJumpToToday={handleJumpToToday}
           showTaskSidebar={showMobileTaskList}
@@ -282,6 +298,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           onClearExcludedCategories={
             exclusions ? () => exclusions.setExclusions((prev) => ({ ...prev, categories: [] })) : undefined
           }
+          hideCounts={hideCounts}
         />
       )}
 
@@ -292,7 +309,9 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               <div className="today-empty-state">
                 <h3>No matching tasks</h3>
                 <p>
-                  {dateFilter.excludedTasksCount > 0
+                  {hideCounts
+                    ? "All tasks hidden by active filters or exclusions."
+                    : dateFilter.excludedTasksCount > 0
                     ? `${dateFilter.excludedTasksCount} excluded • All ${liveTaskCount} task${liveTaskCount === 1 ? "" : "s"} filtered out of view.`
                     : `All ${liveTaskCount} task${liveTaskCount === 1 ? "" : "s"} hidden by active filters or exclusions.`}
                 </p>
@@ -480,6 +499,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               taskSort={viewport.taskSort}
               dimmedTaskIds={dateFilter.dimmedTaskIds}
               isViewer={isViewer}
+              hideCounts={hideCounts}
               onOpenScratchPlan={project.handleCreateLocalCopyFromData}
               scrollToTodayTrigger={jumpToTodayCount}
             />
@@ -530,6 +550,7 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               remotePresence={remotePresence}
               handleChartCommit={commitFullPlan}
               isViewer={isViewer}
+              hideCounts={hideCounts}
               onPromptFork={onPromptFork}
             />
           )}
@@ -568,11 +589,12 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
               remotePresence={remotePresence}
               handleChartCommit={commitFullPlan}
               isViewer={isViewer}
+              hideCounts={hideCounts}
               onPromptFork={onPromptFork}
             />
           )}
 
-          {activeView === "summary" && (
+          {activeView === "summary" && !hideCounts && (
             <BudgetKpiView
               onCommit={commitFullPlan} readOnly={isViewer} onPromptFork={onPromptFork}
               isMobile={Boolean(isMobile)}

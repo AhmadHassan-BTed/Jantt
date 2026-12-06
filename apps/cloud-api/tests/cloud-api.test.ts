@@ -1,8 +1,50 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { calculatePlanHash, decodePlanFromRtdb, type JanttData } from "@jantt/core";
 import { clearAuthCaches } from "../src/auth";
 import { createCloudApiHandler } from "../src/index";
+import { CLOUD_MCP_TOOLS } from "../src/mcp";
 import type { RtdbClient, RtdbEtagResult, RtdbPutResult } from "../src/rtdb";
 import { HttpError, type Env, type ExecutionContextLike } from "../src/types";
+
+const hashFault = vi.hoisted(() => ({ throwNext: false }));
+// How often the save path calls the whole-plan steps, and how many tasks each sanitize call copies.
+const coreCalls = vi.hoisted(() => ({
+  counts: {} as Record<string, number>,
+  sanitizedTaskCounts: [] as number[],
+  reset() {
+    this.counts = {};
+    this.sanitizedTaskCounts = [];
+  }
+}));
+vi.mock("@jantt/core", async (importOriginal) => {
+  const core = await importOriginal<typeof import("@jantt/core")>();
+  const counted =
+    <A extends unknown[], R>(name: string, fn: (...args: A) => R) =>
+    (...args: A): R => {
+      coreCalls.counts[name] = (coreCalls.counts[name] ?? 0) + 1;
+      return fn(...args);
+    };
+  return {
+    ...core,
+    calculatePlanHash: (...args: Parameters<typeof core.calculatePlanHash>) => {
+      coreCalls.counts.calculatePlanHash = (coreCalls.counts.calculatePlanHash ?? 0) + 1;
+      if (hashFault.throwNext) {
+        hashFault.throwNext = false;
+        throw new Error("killed while hashing");
+      }
+      return core.calculatePlanHash(...args);
+    },
+    sanitizePlanForJson: (data: Parameters<typeof core.sanitizePlanForJson>[0]) => {
+      coreCalls.counts.sanitizePlanForJson = (coreCalls.counts.sanitizePlanForJson ?? 0) + 1;
+      coreCalls.sanitizedTaskCounts.push(Array.isArray(data?.tasks) ? data.tasks.length : 0);
+      return core.sanitizePlanForJson(data);
+    },
+    validate: counted("validate", core.validate),
+    hasDependencyCycle: counted("hasDependencyCycle", core.hasDependencyCycle),
+    encodePlanForRtdb: counted("encodePlanForRtdb", core.encodePlanForRtdb),
+    decodePlanFromRtdb: counted("decodePlanFromRtdb", core.decodePlanFromRtdb)
+  };
+});
 
 type JsonRecord = Record<string, unknown>;
 
@@ -409,6 +451,19 @@ describe("Jantt Cloud API Worker", () => {
     expect(patchTaskRes.json.movedTaskIds).toContain("t2");
     expect(patchTaskRes.json.task.progress).toBe(0.5);
 
+    // A request that dies while hashing must save nothing: no new data under the old revision
+    const dataBefore = rtdb.rawGet(`rooms/${roomId}/data`);
+    const metaBefore = rtdb.rawGet(`rooms/${roomId}/meta`);
+    hashFault.throwNext = true;
+    const killedRes = await call("PATCH", `/v1/plans/${roomId}/tasks/t1`, {
+      token: adminKey,
+      body: { label: "Never saved" }
+    });
+    expect(killedRes.status).toBe(500);
+    expect(hashFault.throwNext).toBe(false);
+    expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+    expect(rtdb.rawGet(`rooms/${roomId}/meta`)).toEqual(metaBefore);
+
     // 4. Inspect, audit, and export CSV
     const inspectRes = await call("GET", `/v1/plans/${roomId}/inspect`, { token: adminKey });
     expect(inspectRes.status).toBe(200);
@@ -444,6 +499,104 @@ describe("Jantt Cloud API Worker", () => {
     expect(deleteRoomRes.status).toBe(200);
     expect(rtdb.rawGet(`rooms/${roomId}`)).toBeNull();
     expect(rtdb.rawGet(`user_rooms/${CAROL_UID}/shared/${roomId}`)).toBeNull();
+  });
+
+  it("dates what each write changes as the app does: field stamps, cascaded dates, removed notes and tasks", async () => {
+    const adminKey: string = (await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Bot" } })).json.apiKey;
+    const created = await call("POST", "/v1/plans", {
+      token: adminKey,
+      body: {
+        title: "Stamps",
+        plan: {
+          meta: { title: "Stamps", defaultGapDays: 0 },
+          categories: { eng: { label: "Engineering", color: "#38BDF8" } },
+          tasks: [
+            { id: "t1", label: "One", category: "eng", start: "2026-12-01", end: "2026-12-05" },
+            { id: "t2", label: "Two", category: "eng", start: "2026-12-06", end: "2026-12-08", dependsOn: "t1" },
+            { id: "t3", label: "Three", category: "eng", start: "2026-12-01", end: "2026-12-02" }
+          ],
+          notes: [
+            { id: "n1", title: "Kept", content: "a", updatedAt: "2026-11-01T00:00:00.000Z" },
+            { id: "n2", title: "Removed", content: "b", updatedAt: "2026-11-01T00:00:00.000Z" }
+          ]
+        }
+      }
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const roomId: string = created.json.roomId;
+    const now = new Date(NOW_MS).toISOString();
+    const stamp = `${now}#@ahmad`;
+    const plan = async () => {
+      const res = await call("GET", `/v1/plans/${roomId}?includeDeleted=true`, { token: adminKey });
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      return res.json.plan;
+    };
+    const taskOf = (p: any, id: string) => p.tasks.find((t: any) => t.id === id);
+
+    // An app edit stamped t3's label earlier; a device's clock 2 h fast stamped t1's label.
+    const seeded = await plan();
+    const fast = `${new Date(NOW_MS + 2 * 3600_000).toISOString()}#peer-fast`;
+    seeded.tasks = seeded.tasks.map((t: any) =>
+      t.id === "t3"
+        ? { ...t, fieldTimestamps: { ...t.fieldTimestamps, label: "2026-11-20T00:00:00.000Z#peer-a" } }
+        : t.id === "t1"
+        ? { ...t, fieldTimestamps: { ...t.fieldTimestamps, label: fast } }
+        : t
+    );
+    rtdb.seed(`rooms/${roomId}/data`, seeded);
+
+    // PATCH of t1's label and end: both stamped now (the label after the fast stamp it replaces),
+    // and t2, moved by the cascade, has its dates stamped too.
+    const patched = await call("PATCH", `/v1/plans/${roomId}/tasks/t1`, { token: adminKey, body: { label: "One!", end: "2026-12-09" } });
+    expect(patched.status).toBe(200);
+    expect(patched.json.movedTaskIds).toContain("t2");
+    let p = await plan();
+    expect(taskOf(p, "t1").fieldTimestamps.end).toBe(stamp);
+    expect(taskOf(p, "t1").fieldTimestamps.label).toBe(`${new Date(NOW_MS + 2 * 3600_000 + 1).toISOString()}#@ahmad`);
+    expect(taskOf(p, "t2").fieldTimestamps.start).toBe(stamp);
+    expect(taskOf(p, "t2").fieldTimestamps.end).toBe(stamp);
+    expect([taskOf(p, "t2").updatedAt, taskOf(p, "t2").updatedBy]).toEqual([now, "@ahmad"]);
+    // Untouched: t3 keeps the app's stamp.
+    expect(taskOf(p, "t3").fieldTimestamps.label).toBe("2026-11-20T00:00:00.000Z#peer-a");
+
+    // PATCH of the notes list without n2, n1 unchanged: n2 gets a deletion record, n1 stays as it was.
+    const live = p.notes.filter((n: any) => n.id === "n1");
+    const notesPatched = await call("PATCH", `/v1/plans/${roomId}`, { token: adminKey, body: { notes: live } });
+    expect(notesPatched.status).toBe(200);
+    p = await plan();
+    expect(p.meta.tombstones.n2).toEqual({ deletedAt: now, entityType: "note" });
+    expect(p.notes.find((n: any) => n.id === "n1").updatedAt).toBe("2026-11-01T00:00:00.000Z");
+    // A stale list sent back with n2: the write does not date n2 after its deletion.
+    const stale = await call("PATCH", `/v1/plans/${roomId}`, {
+      token: adminKey,
+      body: { notes: [...live, { id: "n2", title: "Removed", content: "b", updatedAt: "2026-11-01T00:00:00.000Z" }] }
+    });
+    expect(stale.status).toBe(200);
+    expect((await plan()).notes.find((n: any) => n.id === "n2").updatedAt).toBe("2026-11-01T00:00:00.000Z");
+    await call("PATCH", `/v1/plans/${roomId}`, { token: adminKey, body: { notes: live } });
+
+    // PUT of the plan without t3 and without any stamps or deletion records: t3 gets a deletion
+    // record, n2's is kept, and the tasks the request did not change keep the room's stamps.
+    const strip = ({ fieldTimestamps: _f, updatedAt: _u, updatedBy: _b, ...rest }: any) => rest;
+    const put = await call("PUT", `/v1/plans/${roomId}`, {
+      token: adminKey,
+      body: {
+        plan: {
+          meta: { title: "Stamps", defaultGapDays: 0 },
+          categories: p.categories,
+          tasks: p.tasks.filter((t: any) => t.id !== "t3").map(strip),
+          notes: p.notes
+        },
+        // The live server refuses a replacement that drops live tasks unless asked (642ef90).
+        allowTaskRemoval: true
+      }
+    });
+    expect(put.status).toBe(200);
+    const after = await plan();
+    expect(after.meta.tombstones.t3).toEqual({ deletedAt: stamp, entityType: "task" });
+    expect(after.meta.tombstones.n2).toEqual({ deletedAt: now, entityType: "note" });
+    expect(taskOf(after, "t1").fieldTimestamps).toEqual(taskOf(p, "t1").fieldTimestamps);
+    expect(taskOf(after, "t2").updatedAt).toBe(now);
   });
 
   it("handles Streamable HTTP MCP JSON-RPC 2.0 end-to-end across cloud plan tools", async () => {
@@ -889,5 +1042,524 @@ describe("Jantt Cloud API Worker", () => {
     expect(cheatsheet.json.content).toContain("skipped");
     expect(cheatsheet.json.content).toContain("canceled");
     expect(cheatsheet.json.content).toContain("aborted");
+  });
+
+  describe("save path cost", () => {
+    const TASK_COUNT = 60;
+
+    async function createBigRoom() {
+      const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Save Path" } });
+      const apiKey: string = keyRes.json.apiKey;
+      const tasks = Array.from({ length: TASK_COUNT }, (_, i) => ({
+        id: `t${i}`,
+        label: `Task ${i}`,
+        category: i % 2 ? "eng.core" : "ops",
+        start: "2026-12-01",
+        end: "2026-12-03",
+        notes: `Note ${i} `.repeat(20),
+        fields: { "a/b": i, plain: "x" },
+        ...(i > 0 && i % 3 === 0 ? { dependsOn: `t${i - 1}` } : {})
+      }));
+      const created = await call("POST", "/v1/plans", {
+        token: apiKey,
+        body: {
+          title: "Big",
+          plan: {
+            meta: { title: "Big", defaultGapDays: 0 },
+            categories: { "eng.core": { label: "Eng", color: "#38BDF8" }, ops: { label: "Ops", color: "#22C55E" } },
+            tasks
+          }
+        }
+      });
+      expect(created.status).toBe(201);
+      return { apiKey, roomId: created.json.roomId as string };
+    }
+
+    function storedTasks(roomId: string): Record<string, unknown>[] {
+      return rtdb.rawGet(`rooms/${roomId}/data/tasks`) as Record<string, unknown>[];
+    }
+
+    it("runs each whole-plan step once per update_task and re-sends untouched tasks as stored", async () => {
+      const { apiKey, roomId } = await createBigRoom();
+      const before = storedTasks(roomId);
+      coreCalls.reset();
+
+      const res = await call("PATCH", `/v1/plans/${roomId}/tasks/t7`, {
+        token: apiKey,
+        body: { status: "in-progress", fields: { "a/b": 99, plain: "y" } }
+      });
+      expect(res.status).toBe(200);
+      expect(res.json.task.status).toBe("in-progress");
+      expect(res.json.task.fields).toEqual({ "a/b": 99, plain: "y" });
+
+      // One validation (no second whole-plan pass), one hash, no cycle check (dependsOn untouched),
+      // one sanitize of the changed task only, one encode (the changed task), and decoding only the
+      // non-task part plus the tasks whose keys are escaped in storage.
+      expect(coreCalls.counts.validate).toBe(1);
+      expect(coreCalls.counts.calculatePlanHash).toBe(1);
+      expect(coreCalls.counts.hasDependencyCycle ?? 0).toBe(0);
+      expect(coreCalls.sanitizedTaskCounts).toEqual([1]);
+      expect(coreCalls.counts.encodePlanForRtdb).toBe(1);
+      expect(coreCalls.counts.decodePlanFromRtdb).toBe(1 + TASK_COUNT);
+
+      const after = storedTasks(roomId);
+      expect(after).toHaveLength(TASK_COUNT);
+      after.forEach((task, i) => {
+        if (task.id === "t7") return;
+        expect(task).toEqual(before[i]);
+      });
+      const saved = after.find((t) => t.id === "t7")!;
+      expect(saved.status).toBe("in-progress");
+      expect(saved.fields).toEqual({ "a~sb": 99, plain: "y" });
+      expect(saved.updatedBy).toBe("@ahmad");
+
+      const meta = rtdb.rawGet(`rooms/${roomId}/meta`) as Record<string, unknown>;
+      expect(meta.revision).toBe(2);
+      expect(meta.taskCount).toBe(TASK_COUNT);
+      const storedPlan = decodePlanFromRtdb(rtdb.rawGet(`rooms/${roomId}/data`) as JanttData);
+      expect(meta.contentHash).toBe(calculatePlanHash(storedPlan));
+    });
+
+    it("checks for a new cycle only when dependsOn changes, and refuses it", async () => {
+      const { apiKey, roomId } = await createBigRoom();
+      const dataBefore = rtdb.rawGet(`rooms/${roomId}/data`);
+      coreCalls.reset();
+
+      // t3 depends on t2; making t2 depend on t3 closes a loop.
+      const res = await call("PATCH", `/v1/plans/${roomId}/tasks/t2`, { token: apiKey, body: { dependsOn: "t3" } });
+      expect(res.status).toBe(400);
+      expect(res.json.error.code).toBe("INVALID_TASK");
+      expect(res.json.error.message).toContain("CIRCULAR_DEPENDENCY");
+      expect(coreCalls.counts.validate).toBe(1);
+      expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+
+      // An error on another task still blocks the save, as a whole-plan validation would.
+      rtdb.seed(`rooms/${roomId}/data/tasks/0/category`, "missing-category");
+      const blocked = await call("PATCH", `/v1/plans/${roomId}/tasks/t5`, { token: apiKey, body: { label: "Fine" } });
+      expect(blocked.status).toBe(400);
+      expect(blocked.json.error.code).toBe("PLAN_VALIDATION_FAILED");
+      expect(blocked.json.error.message).toContain("t0");
+    });
+
+    it("re-reads only the meta when the meta write conflicts, so nothing is hashed after the data write", async () => {
+      const { apiKey, roomId } = await createBigRoom();
+      const getSpy = vi.spyOn(rtdb, "get");
+      const getWithEtagSpy = vi.spyOn(rtdb, "getWithEtag");
+      rtdb.forceNextPut412Path = `rooms/${roomId}/meta`;
+      coreCalls.reset();
+
+      const res = await call("PATCH", `/v1/plans/${roomId}/tasks/t4`, { token: apiKey, body: { label: "Renamed" } });
+      expect(res.status).toBe(200);
+      const dataReads = [...getSpy.mock.calls, ...getWithEtagSpy.mock.calls].filter(
+        ([path]) => path === `rooms/${roomId}/data`
+      );
+      expect(dataReads).toHaveLength(1);
+      expect(coreCalls.counts.calculatePlanHash).toBe(1);
+
+      const meta = rtdb.rawGet(`rooms/${roomId}/meta`) as Record<string, unknown>;
+      expect(meta.revision).toBe(2);
+      const storedPlan = decodePlanFromRtdb(rtdb.rawGet(`rooms/${roomId}/data`) as JanttData);
+      expect(meta.contentHash).toBe(calculatePlanHash(storedPlan));
+    });
+
+    it("updates a plan stored as a sparse task object with escaped keys", async () => {
+      const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Sparse" } });
+      const apiKey: string = keyRes.json.apiKey;
+      const roomId = "room-sparse-plan";
+      const now = new Date(NOW_MS).toISOString();
+      rtdb.seed(`rooms/${roomId}/meta`, {
+        roomId,
+        title: "Sparse",
+        ownerUid: ADMIN_UID,
+        ownerUsername: "ahmad",
+        createdAt: now,
+        updatedAt: now,
+        revision: 5
+      });
+      rtdb.seed(`rooms/${roomId}/members/${ADMIN_UID}`, { uid: ADMIN_UID, username: "ahmad", role: "owner" });
+      // What RTDB returns after a task was removed by path: an index-keyed object, with escaped keys.
+      rtdb.seed(`rooms/${roomId}/data`, {
+        __schema: "https://jantt.dev/schema/v1.json",
+        meta: { title: "Sparse" },
+        categories: { "eng~pcore": { label: "Eng", color: "#38BDF8" } },
+        tasks: {
+          "0": { id: "a", label: "A", category: "eng.core", start: "2026-12-01", end: "2026-12-02", fields: { "x~py": 1 } },
+          "2": { id: "b", label: "B", category: "eng.core", start: "2026-12-03", end: "2026-12-04", dependsOn: "a" }
+        }
+      });
+
+      const res = await call("PATCH", `/v1/plans/${roomId}/tasks/a`, { token: apiKey, body: { label: "A2" } });
+      expect(res.status).toBe(200);
+      expect(res.json.task.fields).toEqual({ "x.y": 1 });
+
+      const data = rtdb.rawGet(`rooms/${roomId}/data`) as Record<string, any>;
+      expect(Array.isArray(data.tasks)).toBe(true);
+      expect(data.tasks.map((t: { id: string }) => t.id)).toEqual(["a", "b"]);
+      expect(data.tasks[0].fields).toEqual({ "x~py": 1 });
+      expect(data.tasks[0].label).toBe("A2");
+      expect(data.categories).toEqual({ "eng~pcore": { label: "Eng", color: "#38BDF8" } });
+      expect(data.__schema).toBe("https://jantt.dev/schema/v1.json");
+
+      const plan = await call("GET", `/v1/plans/${roomId}`, { token: apiKey });
+      expect(plan.json.plan.$schema).toBe("https://jantt.dev/schema/v1.json");
+      expect(Object.keys(plan.json.plan.categories)).toEqual(["eng.core"]);
+    });
+  });
+
+  describe("whole-plan replace guard", () => {
+    async function roomWithFourTasks() {
+      const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Replace Guard" } });
+      const apiKey: string = keyRes.json.apiKey;
+      const plan = {
+        meta: { title: "Guarded" },
+        categories: { general: { label: "General", color: "#38BDF8" } },
+        tasks: ["t1", "t2", "t3"].map((id) => ({ id, label: id, category: "general", start: "2026-12-01", end: "2026-12-02" }))
+      };
+      const created = await call("POST", "/v1/plans", { token: apiKey, body: { title: "Guarded", plan } });
+      const roomId: string = created.json.roomId;
+      // Someone adds t4 after the caller read the plan: the caller's copy is now stale.
+      const added = await call("POST", `/v1/plans/${roomId}/tasks`, {
+        token: apiKey,
+        body: { id: "t4", label: "t4", category: "general", start: "2026-12-03", end: "2026-12-04" }
+      });
+      expect(added.status).toBe(201);
+      return { apiKey, roomId, staleCopy: JSON.parse(JSON.stringify(plan)) };
+    }
+
+    function liveIds(roomId: string): string[] {
+      const tasks = rtdb.rawGet(`rooms/${roomId}/data/tasks`) as { id: string; _deleted?: boolean }[];
+      return tasks.filter((t) => !t._deleted).map((t) => t.id);
+    }
+
+    it("refuses a replacement that drops live tasks, and writes nothing", async () => {
+      const { apiKey, roomId, staleCopy } = await roomWithFourTasks();
+      const dataBefore = rtdb.rawGet(`rooms/${roomId}/data`);
+      const metaBefore = rtdb.rawGet(`rooms/${roomId}/meta`);
+
+      const refused = await call("PUT", `/v1/plans/${roomId}`, { token: apiKey, body: { plan: staleCopy } });
+      expect(refused.status).toBe(409);
+      expect(refused.json.error.code).toBe("TASK_REMOVAL_BLOCKED");
+      expect(refused.json.error.message).toContain("remove 1 live task(s)");
+      expect(refused.json.error.message).toContain("'t4'");
+      expect(refused.json.error.message).toContain("allowTaskRemoval");
+      expect(refused.json.error.details).toEqual({ droppedTaskIds: ["t4"], droppedTaskCount: 1 });
+      expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+      expect(rtdb.rawGet(`rooms/${roomId}/meta`)).toEqual(metaBefore);
+
+      // The same refusal through MCP, as a tool error the agent can read.
+      const viaMcp = await call("POST", "/v1/mcp", {
+        token: apiKey,
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "jantt_cloud_replace_plan", arguments: { roomId, plan: staleCopy } }
+        }
+      });
+      expect(viaMcp.json.result.isError).toBe(true);
+      expect(viaMcp.json.result.content[0].text).toContain("'t4'");
+      expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+    });
+
+    it("accepts a replacement that keeps every live task or marks the missing ones deleted", async () => {
+      const { apiKey, roomId, staleCopy } = await roomWithFourTasks();
+
+      const fresh = await call("GET", `/v1/plans/${roomId}`, { token: apiKey });
+      fresh.json.plan.tasks[0].label = "Renamed";
+      const kept = await call("PUT", `/v1/plans/${roomId}`, { token: apiKey, body: { plan: fresh.json.plan } });
+      expect(kept.status).toBe(200);
+      expect(liveIds(roomId)).toEqual(["t1", "t2", "t3", "t4"]);
+
+      const viaTombstoneMap = {
+        ...staleCopy,
+        meta: { ...staleCopy.meta, tombstones: { t4: { deletedAt: "2026-11-28T10:00:00.000Z" } } }
+      };
+      const marked = await call("PUT", `/v1/plans/${roomId}`, { token: apiKey, body: { plan: viaTombstoneMap } });
+      expect(marked.status).toBe(200);
+      expect(liveIds(roomId)).toEqual(["t1", "t2", "t3"]);
+    });
+
+    it("drops live tasks only with allowTaskRemoval", async () => {
+      const { apiKey, roomId, staleCopy } = await roomWithFourTasks();
+
+      const viaQuery = await call("PUT", `/v1/plans/${roomId}?allowTaskRemoval=true`, {
+        token: apiKey,
+        body: { plan: { ...staleCopy, tasks: staleCopy.tasks.slice(0, 2) } }
+      });
+      expect(viaQuery.status).toBe(200);
+      expect(liveIds(roomId)).toEqual(["t1", "t2"]);
+
+      const viaMcp = await call("POST", "/v1/mcp", {
+        token: apiKey,
+        body: {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "jantt_cloud_replace_plan",
+            arguments: { roomId, plan: { ...staleCopy, tasks: staleCopy.tasks.slice(0, 1) }, allowTaskRemoval: true }
+          }
+        }
+      });
+      expect(viaMcp.json.result.isError).toBeUndefined();
+      expect(liveIds(roomId)).toEqual(["t1"]);
+
+      const viaBody = await call("PUT", `/v1/plans/${roomId}`, {
+        token: apiKey,
+        body: { plan: { ...staleCopy, tasks: [] }, allowTaskRemoval: true }
+      });
+      expect(viaBody.status).toBe(200);
+      expect(rtdb.rawGet(`rooms/${roomId}/meta/taskCount`)).toBe(0);
+    });
+  });
+
+  describe("meta.hideCounts (hide task counts from view-only viewers)", () => {
+    async function room() {
+      const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Hide Counts" } });
+      const apiKey: string = keyRes.json.apiKey;
+      const plan = {
+        meta: { title: "Board" },
+        categories: { general: { label: "General", color: "#38BDF8" } },
+        tasks: [{ id: "t1", label: "t1", category: "general", start: "2026-12-01", end: "2026-12-02" }]
+      };
+      const created = await call("POST", "/v1/plans", { token: apiKey, body: { title: "Board", plan } });
+      expect(created.status).toBe(201);
+      return { apiKey, roomId: created.json.roomId as string, plan };
+    }
+
+    it("a replace with the key keeps it on read-back (true, then false)", async () => {
+      const { apiKey, roomId, plan } = await room();
+      for (const value of [true, false]) {
+        const replaced = await call("PUT", `/v1/plans/${roomId}`, {
+          token: apiKey,
+          body: { plan: { ...plan, meta: { ...plan.meta, hideCounts: value } } }
+        });
+        expect(replaced.status).toBe(200);
+        expect(replaced.json.plan.meta.hideCounts).toBe(value);
+        expect(rtdb.rawGet(`rooms/${roomId}/data/meta/hideCounts`)).toBe(value);
+        const read = await call("GET", `/v1/plans/${roomId}`, { token: apiKey });
+        expect(read.json.plan.meta.hideCounts).toBe(value);
+      }
+    });
+
+    it("refuses a non-boolean value and writes nothing", async () => {
+      const { apiKey, roomId, plan } = await room();
+      const dataBefore = rtdb.rawGet(`rooms/${roomId}/data`);
+      for (const value of ["true", 1, { on: true }, null]) {
+        const refused = await call("PUT", `/v1/plans/${roomId}`, {
+          token: apiKey,
+          body: { plan: { ...plan, meta: { ...plan.meta, hideCounts: value } } }
+        });
+        expect(refused.status).toBe(400);
+        expect(refused.json.error.code).toBe("PLAN_VALIDATION_FAILED");
+        expect(refused.json.error.message).toContain("meta.hideCounts");
+      }
+      expect(rtdb.rawGet(`rooms/${roomId}/data`)).toEqual(dataBefore);
+
+      // The public dry-run validator agrees.
+      const dryRun = await call("POST", "/v1/validate", {
+        body: { plan: { ...plan, meta: { ...plan.meta, hideCounts: "yes" } } }
+      });
+      expect(dryRun.json.valid).toBe(false);
+      expect(dryRun.json.errors.some((e: { path: string }) => e.path === "meta.hideCounts")).toBe(true);
+      const accepted = await call("POST", "/v1/validate", {
+        body: { plan: { ...plan, meta: { ...plan.meta, hideCounts: true } } }
+      });
+      expect(accepted.json.valid).toBe(true);
+    });
+  });
+
+  describe("view-only access", () => {
+    // Every MCP tool, by whether it changes a room. A new tool must be added to one list (and,
+    // if it writes, to the checks below) or this test fails.
+    const READ_TOOLS = [
+      "jantt_cloud_get_guide",
+      "jantt_cloud_validate_plan",
+      "jantt_cloud_list_plans",
+      "jantt_cloud_get_plan",
+      "jantt_cloud_inspect_plan",
+      "jantt_cloud_audit_schedule",
+      "jantt_cloud_export_csv"
+    ];
+    // create_plan only creates a room the caller owns, so it needs no role on an existing room.
+    const ROOM_WRITE_TOOLS = [
+      "jantt_cloud_replace_plan",
+      "jantt_cloud_add_task",
+      "jantt_cloud_update_task",
+      "jantt_cloud_delete_task",
+      "jantt_cloud_delete_plan"
+    ];
+
+    async function grantedKey(uid: string, token: string, label: string): Promise<string> {
+      if (uid !== ADMIN_UID) {
+        await call("PUT", `/v1/admin/entitlements/${uid}`, { token: "fb-admin", body: { enabled: true, tier: "granted" } });
+      }
+      const res = await call("POST", "/v1/keys", { token, body: { label } });
+      expect(res.status).toBe(201);
+      return res.json.apiKey;
+    }
+
+    function addMember(roomId: string, uid: string, username: string, role: "editor" | "viewer") {
+      rtdb.seed(`rooms/${roomId}/members/${uid}`, { uid, username, displayName: username, role, joinedAt: "2026-11-28T10:00:00.000Z" });
+    }
+
+    async function setup() {
+      const ownerKey = await grantedKey(ADMIN_UID, "fb-admin", "Owner");
+      const viewerKey = await grantedKey(CAROL_UID, "fb-carol", "Viewer");
+      const otherKey = await grantedKey(BOB_UID, "fb-bob", "Outsider");
+      const created = await call("POST", "/v1/plans", {
+        token: ownerKey,
+        body: {
+          title: "Shared",
+          plan: {
+            meta: { title: "Shared" },
+            categories: { general: { label: "General", color: "#38BDF8" } },
+            tasks: [{ id: "t1", label: "One", category: "general", start: "2026-12-01", end: "2026-12-02" }]
+          }
+        }
+      });
+      const roomId: string = created.json.roomId;
+      addMember(roomId, CAROL_UID, "carol", "viewer");
+      return { ownerKey, viewerKey, otherKey, roomId };
+    }
+
+    function writeAttempts(roomId: string) {
+      const task = { id: "t2", label: "Two", category: "general", start: "2026-12-03", end: "2026-12-04" };
+      const plan = {
+        meta: { title: "Hijacked" },
+        categories: { general: { label: "General", color: "#38BDF8" } },
+        tasks: [{ id: "t1", label: "Hijacked", category: "general", start: "2026-12-01", end: "2026-12-02" }]
+      };
+      const rest = [
+        { name: "PUT plan", method: "PUT", path: `/v1/plans/${roomId}`, body: { plan, allowTaskRemoval: true } },
+        { name: "PATCH plan", method: "PATCH", path: `/v1/plans/${roomId}`, body: { title: "Hijacked" } },
+        { name: "DELETE plan", method: "DELETE", path: `/v1/plans/${roomId}` },
+        { name: "POST task", method: "POST", path: `/v1/plans/${roomId}/tasks`, body: task },
+        { name: "PATCH task", method: "PATCH", path: `/v1/plans/${roomId}/tasks/t1`, body: { label: "Hijacked" } },
+        { name: "DELETE task", method: "DELETE", path: `/v1/plans/${roomId}/tasks/t1` }
+      ];
+      const mcp: Record<string, Record<string, unknown>> = {
+        jantt_cloud_replace_plan: { roomId, plan, allowTaskRemoval: true },
+        jantt_cloud_add_task: { roomId, task },
+        jantt_cloud_update_task: { roomId, taskId: "t1", patch: { label: "Hijacked" } },
+        jantt_cloud_delete_task: { roomId, taskId: "t1" },
+        jantt_cloud_delete_plan: { roomId }
+      };
+      return { rest, mcp };
+    }
+
+    it("classifies every MCP tool", () => {
+      expect(CLOUD_MCP_TOOLS.map((t) => t.name).sort()).toEqual(
+        [...READ_TOOLS, ...ROOM_WRITE_TOOLS, "jantt_cloud_create_plan"].sort()
+      );
+    });
+
+    it("refuses every write route and MCP write tool to a viewer and to a non-member, and changes nothing", async () => {
+      const { viewerKey, otherKey, roomId } = await setup();
+      const roomBefore = rtdb.rawGet(`rooms/${roomId}`);
+      const { rest, mcp } = writeAttempts(roomId);
+      expect(Object.keys(mcp).sort()).toEqual([...ROOM_WRITE_TOOLS].sort());
+
+      for (const [who, key, expected] of [
+        ["viewer", viewerKey, "READ_ONLY"],
+        ["non-member", otherKey, "FORBIDDEN"]
+      ] as const) {
+        for (const attempt of rest) {
+          const res = await call(attempt.method, attempt.path, { token: key, body: attempt.body });
+          // Deleting a room is checked against the owner alone, before any role.
+          const code = attempt.name === "DELETE plan" ? "OWNER_REQUIRED" : expected;
+          expect({ who, route: attempt.name, status: res.status, code: res.json?.error?.code }).toEqual({
+            who,
+            route: attempt.name,
+            status: 403,
+            code
+          });
+        }
+        let id = 0;
+        for (const [name, args] of Object.entries(mcp)) {
+          const res = await call("POST", "/v1/mcp", {
+            token: key,
+            body: { jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args } }
+          });
+          expect({ who, tool: name, isError: res.json.result.isError }).toEqual({ who, tool: name, isError: true });
+          const text: string = res.json.result.content[0].text;
+          expect(text).toMatch(/read-only|do not have access|Only the room owner/);
+        }
+      }
+      expect(rtdb.rawGet(`rooms/${roomId}`)).toEqual(roomBefore);
+
+      // The viewer can still read the plan.
+      const read = await call("GET", `/v1/plans/${roomId}`, { token: viewerKey });
+      expect(read.status).toBe(200);
+      expect(read.json.canEdit).toBe(false);
+    });
+
+    it("lets an editor write tasks but not delete the room", async () => {
+      const { otherKey, roomId } = await setup();
+      addMember(roomId, BOB_UID, "bob", "editor");
+      const added = await call("POST", `/v1/plans/${roomId}/tasks`, {
+        token: otherKey,
+        body: { id: "t2", label: "Two", category: "general", start: "2026-12-03", end: "2026-12-04" }
+      });
+      expect(added.status).toBe(201);
+      expect(added.json.task.updatedBy).toBe("@bob");
+      const deleted = await call("DELETE", `/v1/plans/${roomId}`, { token: otherKey });
+      expect(deleted.status).toBe(403);
+      expect(deleted.json.error.code).toBe("OWNER_REQUIRED");
+
+      // Demoting the editor to viewer takes effect on the next request.
+      addMember(roomId, BOB_UID, "bob", "viewer");
+      const refused = await call("PATCH", `/v1/plans/${roomId}/tasks/t2`, { token: otherKey, body: { label: "No" } });
+      expect(refused.status).toBe(403);
+      expect(refused.json.error.code).toBe("READ_ONLY");
+    });
+  });
+
+  it("follows the plan's meta.autoCascade unless the caller sets resolveCascade", async () => {
+    const keyRes = await call("POST", "/v1/keys", { token: "fb-admin", body: { label: "Strict Mode" } });
+    const apiKey: string = keyRes.json.apiKey;
+    const created = await call("POST", "/v1/plans", {
+      token: apiKey,
+      body: {
+        title: "Strict",
+        plan: {
+          meta: { title: "Strict", autoCascade: false, defaultGapDays: 0 },
+          categories: { general: { label: "General", color: "#38BDF8" } },
+          tasks: [
+            { id: "a", label: "A", category: "general", start: "2026-12-01", end: "2026-12-05" },
+            { id: "b", label: "B", category: "general", start: "2026-12-02", end: "2026-12-03", dependsOn: "a" }
+          ]
+        }
+      }
+    });
+    const roomId: string = created.json.roomId;
+
+    // Strict mode: a default add or reschedule moves no other task.
+    const added = await call("POST", `/v1/plans/${roomId}/tasks`, {
+      token: apiKey,
+      body: { id: "c", label: "C", category: "general", start: "2026-12-02", end: "2026-12-03", dependsOn: "a" }
+    });
+    expect(added.status).toBe(201);
+    expect(added.json.adjustedByDependencies).toBe(false);
+    expect(added.json.task.start).toBe("2026-12-02");
+
+    const moved = await call("POST", "/v1/mcp", {
+      token: apiKey,
+      body: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "jantt_cloud_update_task", arguments: { roomId, taskId: "a", patch: { end: "2026-12-08" } } }
+      }
+    });
+    expect(JSON.parse(moved.json.result.content[0].text).movedTaskIds).toEqual([]);
+
+    // An explicit resolveCascade: true still cascades.
+    const forced = await call("PATCH", `/v1/plans/${roomId}/tasks/a`, {
+      token: apiKey,
+      body: { end: "2026-12-09", resolveCascade: true }
+    });
+    expect(forced.status).toBe(200);
+    expect(forced.json.movedTaskIds.sort()).toEqual(["b", "c"]);
   });
 });

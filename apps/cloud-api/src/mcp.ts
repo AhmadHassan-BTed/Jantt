@@ -229,7 +229,10 @@ export const CLOUD_MCP_TOOLS = [
           },
           required: ["id", "category", "start", "end"]
         },
-        resolveCascade: { type: "boolean", description: "Resolve downstream dependency cascades (default true)" }
+        resolveCascade: {
+          type: "boolean",
+          description: "Resolve downstream dependency cascades (default: the plan's meta.autoCascade, on unless it is false)"
+        }
       },
       required: ["roomId", "task"]
     }
@@ -248,7 +251,11 @@ export const CLOUD_MCP_TOOLS = [
           description:
             "Fields to update on the task (label, start, end, category, assignee, progress, status, priority, dependsOn, gapDays, milestone, locked, urgent, wbs, phase, pert, estimatedCost, actualCost, color, notes, description, tags, baseline, fields). Pass null to clear optional fields."
         },
-        resolveCascade: { type: "boolean", description: "Resolve downstream dependency cascades when dates/deps change (default true)" }
+        resolveCascade: {
+          type: "boolean",
+          description:
+            "Resolve downstream dependency cascades when dates/deps change (default: the plan's meta.autoCascade, on unless it is false)"
+        }
       },
       required: ["roomId", "taskId", "patch"]
     }
@@ -270,7 +277,7 @@ export const CLOUD_MCP_TOOLS = [
   {
     name: "jantt_cloud_replace_plan",
     description:
-      "Replaces the full JanttData JSON of an existing cloud plan (owner/editor). Enforces strict syntax/schema validation and preserves sync tombstones.",
+      "Replaces the full JanttData JSON of an existing cloud plan (owner/editor). Enforces strict syntax/schema validation and preserves sync tombstones. Refuses a plan that drops live tasks unless allowTaskRemoval is true.",
     inputSchema: {
       type: "object",
       properties: {
@@ -278,7 +285,12 @@ export const CLOUD_MCP_TOOLS = [
         plan: { type: "object", description: "Complete JanttData JSON object" },
         title: { type: "string", description: "Optional new room title" },
         expectedRevision: { type: "number", description: "Optional optimistic concurrency revision guard" },
-        strict: { type: "boolean", description: "Reject non-blocking validation warnings too (default: false)" }
+        strict: { type: "boolean", description: "Reject non-blocking validation warnings too (default: false)" },
+        allowTaskRemoval: {
+          type: "boolean",
+          description:
+            "Allow the replacement to drop live tasks it does not contain (default: false). Without it, a plan missing any live task is refused with TASK_REMOVAL_BLOCKED; to remove a few tasks, prefer jantt_cloud_delete_task."
+        }
       },
       required: ["roomId", "plan"]
     }
@@ -423,22 +435,22 @@ async function executeCloudMcpTool(
 
     case "jantt_cloud_create_plan":
       return await createAccountPlan(
-        account.uid,
+        account,
         { title: args.title, plan: args.plan, strict: args.strict === true },
         rtdb,
         nowMs
       );
 
     case "jantt_cloud_delete_plan":
-      return await deleteAccountPlan(account.uid, requireString(args, "roomId"), rtdb);
+      return await deleteAccountPlan(account, requireString(args, "roomId"), rtdb);
 
     case "jantt_cloud_add_task":
       return await addPlanTask(
-        account.uid,
+        account,
         requireString(args, "roomId"),
         args.task,
         rtdb,
-        { resolveCascade: args.resolveCascade !== false },
+        { resolveCascade: typeof args.resolveCascade === "boolean" ? args.resolveCascade : undefined },
         nowMs
       );
 
@@ -448,19 +460,19 @@ async function executeCloudMcpTool(
         throw new Error("Argument 'patch' must be an object of task fields to update.");
       }
       return await updatePlanTask(
-        account.uid,
+        account,
         requireString(args, "roomId"),
         requireString(args, "taskId"),
         patch,
         rtdb,
-        { resolveCascade: args.resolveCascade !== false },
+        { resolveCascade: typeof args.resolveCascade === "boolean" ? args.resolveCascade : undefined },
         nowMs
       );
     }
 
     case "jantt_cloud_delete_task":
       return await deletePlanTask(
-        account.uid,
+        account,
         requireString(args, "roomId"),
         requireString(args, "taskId"),
         rtdb,
@@ -470,13 +482,14 @@ async function executeCloudMcpTool(
 
     case "jantt_cloud_replace_plan":
       return await replaceAccountPlan(
-        account.uid,
+        account,
         requireString(args, "roomId"),
         {
           plan: args.plan,
           title: args.title,
           expectedRevision: args.expectedRevision,
-          strict: args.strict === true
+          strict: args.strict === true,
+          allowTaskRemoval: args.allowTaskRemoval === true
         },
         rtdb,
         nowMs

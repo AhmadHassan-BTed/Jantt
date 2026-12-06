@@ -32,7 +32,8 @@ import {
 import { themeManager } from "@jantt/core";
 import type { User as FirebaseUser } from "firebase/auth";
 import type { UserProfile, UserRoomPointer } from "../../firebase/types";
-import type { RoomSyncStatus } from "../../hooks/useRoomSync";
+import type { CloudCheckState, RoomSyncStatus } from "../../hooks/useRoomSync";
+import { SyncNowButton } from "../cloud/SyncNowButton";
 import { JanttLogo } from "../common/JanttLogo";
 import { PRIMARY_MODIFIER_LABEL } from "../common/CommandPalette";
 import type { SavedProject } from "../../types";
@@ -565,6 +566,10 @@ interface NavbarProps {
   cloudPanel: PanelSlot;
   onLeaveRoom?: () => void;
   onDeleteRoom?: () => void;
+  /** "Sync" next to the room status: compares with the cloud copy now (useRoomSync `syncNow`). */
+  onSyncNow?: () => void;
+  /** Result of the last Sync check (useRoomSync `cloudCheck`). */
+  cloudCheck?: CloudCheckState;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -625,7 +630,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onlineUsers = [],
   cloudPanel,
   onLeaveRoom,
-  onDeleteRoom
+  onDeleteRoom,
+  onSyncNow,
+  cloudCheck
 }) => {
   const isRoomActive = Boolean(activeRoomId);
   // In a room the badge only reflects the local browser backup; cloud state lives on the Cloud chip.
@@ -772,6 +779,14 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
             )}
           </NavPopover>
+
+          {isRoomActive && onSyncNow && (
+            <SyncNowButton
+              className="btn-nav nav-icon-btn nav-sync-now-btn"
+              check={cloudCheck ?? { result: null, message: "", at: 0 }}
+              onSync={onSyncNow}
+            />
+          )}
 
           {isViewer ? (
             <button

@@ -1,4 +1,4 @@
-import { diffDays, isValidISODate, type JanttData, type Task } from "@jantt/core";
+import { RECORD_SYNC_KEYS, canonicalFieldJson, diffDays, isValidISODate, type JanttData, type Task } from "@jantt/core";
 import type { PlanDiff } from "./types";
 
 function getTaskLabel(task: Task): string {
@@ -93,4 +93,71 @@ export function computePlanDiff(oldPlan: JanttData | null, newPlan: JanttData): 
     notesChanged,
     summary
   };
+}
+
+/** "Added 2 tasks • Modified 1 task", or the empty-diff sentence, from the task groups only. */
+export function summarizeTaskChanges(diff: Pick<PlanDiff, "tasksAdded" | "tasksModified" | "tasksRemoved">): string {
+  const parts: string[] = [];
+  const count = (n: number) => `${n} task${n === 1 ? "" : "s"}`;
+  if (diff.tasksAdded.length > 0) parts.push(`Added ${count(diff.tasksAdded.length)}`);
+  if (diff.tasksModified.length > 0) parts.push(`Modified ${count(diff.tasksModified.length)}`);
+  if (diff.tasksRemoved.length > 0) parts.push(`Removed ${count(diff.tasksRemoved.length)}`);
+  return parts.length > 0 ? parts.join(" • ") : "No task differences";
+}
+
+/**
+ * The task part of a plan diff (added, removed, changed tasks with their fields and date
+ * changes) without plan settings, categories, people or notes: what the stale-copy and restore
+ * dialogs list.
+ */
+export function onlyTaskChanges(diff: PlanDiff): PlanDiff {
+  return {
+    tasksAdded: diff.tasksAdded,
+    tasksRemoved: diff.tasksRemoved,
+    tasksModified: diff.tasksModified,
+    metaChanged: [],
+    categoriesChanged: false,
+    peopleChanged: false,
+    notesChanged: false,
+    summary: summarizeTaskChanges(diff)
+  };
+}
+
+/**
+ * The tasks that really differ from `oldPlan` to `newPlan` (added, removed, changed with their
+ * fields and date changes), compared as the sync engine compares them (`canonicalFieldJson`): a
+ * null, empty or default value equals a missing one, `dependsOn` compares by its links, and sync
+ * bookkeeping never counts. A plan decoded from the cloud drops null and empty values that an
+ * editor copy keeps, so a plain comparison would list tasks that do not differ. What the
+ * stale-copy and Version History dialogs list.
+ */
+export function computeTaskChanges(oldPlan: JanttData | null, newPlan: JanttData): PlanDiff {
+  const diff = computePlanDiff(oldPlan, newPlan);
+  const oldById = new Map<string, Task>((oldPlan?.tasks || []).filter((t) => t && !t._deleted).map((t) => [t.id, t]));
+  const newById = new Map<string, Task>((newPlan.tasks || []).filter((t) => t && !t._deleted).map((t) => [t.id, t]));
+  const tasksModified: PlanDiff["tasksModified"] = [];
+  for (const entry of diff.tasksModified) {
+    const prev = oldById.get(entry.id);
+    const next = newById.get(entry.id);
+    const changedFields =
+      prev && next
+        ? entry.changedFields.filter(
+            (key) => !RECORD_SYNC_KEYS.has(key) && canonicalFieldJson(key, prev[key]) !== canonicalFieldJson(key, next[key])
+          )
+        : entry.changedFields;
+    if (changedFields.length === 0) continue;
+    if (changedFields.length === entry.changedFields.length) {
+      tasksModified.push(entry);
+      continue;
+    }
+    const dateLabels = new Set<string>();
+    if (changedFields.includes("start")) dateLabels.add("Start");
+    if (changedFields.includes("end")) dateLabels.add("Finish");
+    tasksModified.push({
+      ...entry,
+      changedFields,
+      dateChanges: (entry.dateChanges || []).filter((line) => dateLabels.has(line.split(" ")[0]))
+    });
+  }
+  return onlyTaskChanges({ ...diff, tasksModified });
 }

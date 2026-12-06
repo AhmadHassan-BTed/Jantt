@@ -19,6 +19,8 @@ interface AutoColorLegendBarProps {
   onToggleExcludedCategory?: (categoryKey: string) => void;
   onClearCategories?: () => void;
   onClearExcludedCategories?: () => void;
+  /** Leaves out the per-entry task counts for a view-only viewer of a plan with meta.hideCounts. */
+  hideCounts?: boolean;
 }
 
 /**
@@ -37,7 +39,8 @@ export const AutoColorLegendBar: React.FC<AutoColorLegendBarProps> = ({
   onToggleCategory,
   onToggleExcludedCategory,
   onClearCategories,
-  onClearExcludedCategories
+  onClearExcludedCategories,
+  hideCounts = false
 }) => {
   if (!context.active || dismissed || context.legend.length === 0) return null;
 
@@ -63,6 +66,7 @@ export const AutoColorLegendBar: React.FC<AutoColorLegendBarProps> = ({
     }
     return rawKey;
   };
+  const withCount = (label: string, count: number) => (hideCounts ? label : `${label} (${count})`);
 
   return (
     <div
@@ -105,24 +109,24 @@ export const AutoColorLegendBar: React.FC<AutoColorLegendBarProps> = ({
                 }}
                 title={
                   isExcluded
-                    ? `${entry.label} (${entry.count}) — excluded (click to stop excluding)`
+                    ? `${withCount(entry.label, entry.count)} — excluded (click to stop excluding)`
                     : isSelected
-                    ? `${entry.label} (${entry.count}) — active category filter (click to remove)`
-                    : `Filter by ${entry.label} (${entry.count})`
+                    ? `${withCount(entry.label, entry.count)} — active category filter (click to remove)`
+                    : `Filter by ${withCount(entry.label, entry.count)}`
                 }
               >
                 <span className="jantt-autocolor-legend-dot" style={{ background: entry.color }} />
                 <span className="jantt-autocolor-legend-label">{entry.label}</span>
-                <span className="jantt-autocolor-legend-count">{entry.count}</span>
+                {!hideCounts && <span className="jantt-autocolor-legend-count">{entry.count}</span>}
               </button>
             );
           }
 
           return (
-            <span key={entry.id} className="jantt-autocolor-legend-item" title={`${entry.label} (${entry.count})`}>
+            <span key={entry.id} className="jantt-autocolor-legend-item" title={withCount(entry.label, entry.count)}>
               <span className="jantt-autocolor-legend-dot" style={{ background: entry.color }} />
               <span className="jantt-autocolor-legend-label">{entry.label}</span>
-              <span className="jantt-autocolor-legend-count">{entry.count}</span>
+              {!hideCounts && <span className="jantt-autocolor-legend-count">{entry.count}</span>}
             </span>
           );
         })}

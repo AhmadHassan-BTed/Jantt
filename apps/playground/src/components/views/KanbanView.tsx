@@ -196,6 +196,8 @@ interface KanbanViewProps {
   /** Must be the guarded plan commit (viewer / pending-login checks + undo snapshot). */
   handleChartCommit: (data: JanttData) => void;
   isViewer?: boolean;
+  /** The plan hides task counts from this view-only viewer (meta.hideCounts): no column totals. */
+  hideCounts?: boolean;
   onPromptFork?: () => void;
 }
 
@@ -243,6 +245,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   autoColor,
   handleChartCommit,
   isViewer = false,
+  hideCounts = false,
   onPromptFork
 }) => {
   const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
@@ -412,7 +415,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
             onClick={() => setMobileActiveCol(col.id)}
           >
             <span>{col.shortLabel}</span>
-            <span className="mobile-kanban-tab-count">{searchQuery.trim() ? visibleTasks.length : hasActiveFilter ? matchingCount : displayTotal}</span>
+            {!hideCounts && <span className="mobile-kanban-tab-count">{searchQuery.trim() ? visibleTasks.length : hasActiveFilter ? matchingCount : displayTotal}</span>}
           </button>
         ))}
       </div>
@@ -493,7 +496,9 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
           <div className="today-empty-state">
             <h3>No matching board cards</h3>
             <p>
-              None of the {liveTasksCount} task{liveTasksCount === 1 ? "" : "s"} match the active filters, exclusions, or search.
+              {hideCounts
+                ? "No task matches the active filters, exclusions, or search."
+                : `None of the ${liveTasksCount} task${liveTasksCount === 1 ? "" : "s"} match the active filters, exclusions, or search.`}
             </p>
             <div className="chart-empty-filter-actions">
               {isExclusionFiltering && onClearExclusions && (
@@ -560,13 +565,14 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
           >
             <div className="kanban-col-header">
               <span className="kanban-col-title">{col.shortLabel}</span>
-              <button type="button" className={`kanban-col-count board-wip-limit ${getLimit(col.id) && count > getLimit(col.id)! ? "is-over" : ""}`}
+              {/* The total doubles as the WIP-limit button, which view-only viewers cannot use anyway. */}
+              {!hideCounts && <button type="button" className={`kanban-col-count board-wip-limit ${getLimit(col.id) && count > getLimit(col.id)! ? "is-over" : ""}`}
                 aria-label={`${col.shortLabel} work in progress limit, ${count} tasks, ${getLimit(col.id) ?? "unlimited"}`}
                 title={getLimit(col.id) ? `${count} of ${getLimit(col.id)} WIP limit` : "Set work in progress limit"}
                 disabled={isViewer} onClick={() => { setLimitDraft(String(getLimit(col.id) ?? "")); setLimitColumn(col.id); }}>
                 {searchQuery.trim() ? visibleTasks.length : hasActiveFilter ? `${matchingCount}/${displayTotal}` : displayTotal}
                 {getLimit(col.id) && <> / {getLimit(col.id)}{count > getLimit(col.id)! && " · over limit"}</>}
-              </button>
+              </button>}
               {!isViewer && onQuickTask && <button type="button" className="board-column-add" onClick={() => onQuickTask(col.id)} aria-label={`Quick task in ${col.shortLabel}`}>
                 <Plus size={18} aria-hidden="true" />
               </button>}
@@ -751,7 +757,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                   </React.Fragment>
                 );
               })}
-              <MoreTaskRows count={visibleTasks.length} limit={page.limit} onMore={page.loadMore} />
+              <MoreTaskRows count={visibleTasks.length} limit={page.limit} onMore={page.loadMore} hideCount={hideCounts} />
               {insertion === visibleTasks.length && placeholder}
               {!visibleTasks.length && insertion < 0 && <p className="board-empty">{searchQuery.trim() ? "No matching tasks" : "No tasks in this column"}</p>}
             </div>
