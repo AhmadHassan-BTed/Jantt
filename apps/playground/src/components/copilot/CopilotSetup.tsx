@@ -349,6 +349,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? "sk-..."
                 : selectedProvider === "openrouter"
                 ? "sk-or-..."
+                : selectedProvider === "aimlapi"
+                ? "API key from AI/ML API..."
                 : selectedProvider === "mistral"
                 ? "API key from Mistral..."
                 : selectedProvider === "xai"
@@ -396,6 +398,9 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
               <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">
                 Get OpenRouter API Key (supports 200+ models in-browser) <ExternalLink size={10} />
               </a>
+            )}
+            {selectedProvider === "aimlapi" && (
+              <span>Uses the OpenAI-compatible gateway endpoint.</span>
             )}
             {selectedProvider === "mistral" && (
               <a href="https://console.mistral.ai/api-keys/" target="_blank" rel="noreferrer">

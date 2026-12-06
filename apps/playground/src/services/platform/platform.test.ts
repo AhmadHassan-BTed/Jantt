@@ -102,6 +102,7 @@ describe("service worker policy", () => {
       "https://api.groq.com/openai/v1/chat/completions",
       "https://api.deepseek.com/v1/chat/completions",
       "https://openrouter.ai/api/v1/chat/completions",
+      "https://api.aimlapi.com/v1/chat/completions",
       "https://api.mistral.ai/v1/chat/completions",
       "https://api.x.ai/v1/chat/completions",
       "https://api.atlascloud.ai/v1/chat/completions",

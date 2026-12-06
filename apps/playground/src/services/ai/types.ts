@@ -7,6 +7,7 @@ export type ProviderId =
   | "groq"
   | "deepseek"
   | "openrouter"
+  | "aimlapi"
   | "mistral"
   | "xai"
   | "atlascloud"

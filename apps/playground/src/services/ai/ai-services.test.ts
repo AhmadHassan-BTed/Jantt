@@ -323,6 +323,7 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("gemini");
     expect(ids).toContain("openai");
     expect(ids).toContain("anthropic");
+    expect(ids).toContain("aimlapi");
     expect(ids).toContain("atlascloud");
     expect(ids).toContain("opendesign-go");
     expect(ids).toContain("worldrouter");
@@ -337,6 +338,9 @@ describe("AI Copilot - provider-registry", () => {
     const openaiModels = getModelsForProvider("openai");
     expect(openaiModels.some((m) => m.id === "gpt-4o")).toBe(true);
 
+    const aimlapiModels = getModelsForProvider("aimlapi");
+    expect(aimlapiModels.some((m) => m.id === "deepseek/deepseek-v4-flash")).toBe(true);
+
     const atlascloudModels = getModelsForProvider("atlascloud");
     expect(atlascloudModels.some((m) => m.id === "deepseek-ai/deepseek-v4-flash")).toBe(true);
 
@@ -348,7 +352,7 @@ describe("AI Copilot - provider-registry", () => {
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "atlascloud", "opendesign-go", "worldrouter", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");
