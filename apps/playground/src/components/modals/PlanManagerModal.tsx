@@ -28,7 +28,7 @@ import {
   Link2,
   X
 } from "lucide-react";
-import type { JanttData } from "@jantt/core";
+import { shouldHideCounts, type JanttData } from "@jantt/core";
 import type { SavedProject } from "../../types";
 import { getRoom, type UserRoomPointer, type UserProfile } from "../../firebase";
 import { DEFAULT_TEMPLATE } from "../../constants";
@@ -98,6 +98,11 @@ export interface PlanCardItem {
   list: PlanListId;
   /** null when neither a cached copy nor the room pointer knows the count. */
   taskCount: number | null;
+  /**
+   * The room's plan hides task counts from this view-only member (meta.hideCounts, known from
+   * the copy cached on this device): the card shows no task count.
+   */
+  hideTaskCount?: boolean;
   updatedAt?: string;
   data?: JanttData;
   roomId?: string;
@@ -182,6 +187,7 @@ export function buildPlanLists({
     listedRoomIds.add(pointer.roomId);
     const cached = cachedRooms.get(pointer.roomId);
     const id = cached?.id ?? `room-${pointer.roomId}`;
+    const viewOnly = kind === "shared_room" && (pointer.role !== "editor" || !isLoggedIn);
     return {
       id,
       name: pointer.title || cached?.name || t("plan.roomFallback", { id: pointer.roomId }),
@@ -189,6 +195,7 @@ export function buildPlanLists({
       list,
       roomId: pointer.roomId,
       taskCount: cached?.data?.tasks?.length ?? pointer.taskCount ?? null,
+      hideTaskCount: shouldHideCounts(cached?.data?.meta, viewOnly),
       updatedAt: latestTimestamp(cached?.updatedAt, pointer.updatedAt),
       data: cached?.data,
       roleLabel,
@@ -213,6 +220,9 @@ export function buildPlanLists({
       list: "shared",
       roomId,
       taskCount: project.data?.tasks?.length ?? 0,
+      // Editing a room needs a signed-in account, so a signed-out copy is view-only. An engine-locked
+      // owner or editor (role "viewer") keeps an editor's counts, as in the views.
+      hideTaskCount: shouldHideCounts(project.data?.meta, !isLoggedIn || (project.role !== "collaborator" && !project.engineLocked)),
       updatedAt: project.updatedAt,
       data: project.data,
       roleLabel: project.role === "collaborator" ? t("plan.roleEditor") : t("plan.roleViewer"),
@@ -986,12 +996,13 @@ const PlanManagerDialog: React.FC<PlanManagerDialogProps> = (props) => {
     const isRenaming = renamingId === item.id;
     const isActionsMenuOpen = menu?.itemId === item.id && menu.kind === "actions";
     const isTransferMenuOpen = menu?.itemId === item.id && menu.kind === "transfer";
-    const taskLabel =
-      item.taskCount === null
-        ? t("plan.tasksUnknown")
-        : item.taskCount === 1
-        ? t("plan.tasksOne", { count: item.taskCount })
-        : t("plan.tasksMany", { count: item.taskCount });
+    const taskLabel = item.hideTaskCount
+      ? t("view.tasks")
+      : item.taskCount === null
+      ? t("plan.tasksUnknown")
+      : item.taskCount === 1
+      ? t("plan.tasksOne", { count: item.taskCount })
+      : t("plan.tasksMany", { count: item.taskCount });
 
     return (
       <div

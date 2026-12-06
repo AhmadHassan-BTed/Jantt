@@ -22,7 +22,8 @@ import {
   Bot
 } from "lucide-react";
 import type { RoomPresence } from "../../firebase/types";
-import type { RoomSyncStatus } from "../../hooks/useRoomSync";
+import type { CloudCheckState, RoomSyncStatus } from "../../hooks/useRoomSync";
+import { SyncNowButton } from "../cloud/SyncNowButton";
 import { buildRoomViewerUrl, getTrustedAvatarUrl } from "../../room-storage";
 import { useI18n } from "../../i18n/I18nProvider";
 
@@ -48,6 +49,10 @@ export interface CloudBarProps {
   lastSyncTime?: Date;
   /** Shown as "Retry" while the status is an error or offline. */
   onRetrySync?: () => void;
+  /** "Sync": compares this device's copy with the cloud copy now (useRoomSync `syncNow`). */
+  onSyncNow?: () => void;
+  /** Result of the last Sync check (useRoomSync `cloudCheck`). */
+  cloudCheck?: CloudCheckState;
   /** An editor of the room who is signed out. */
   isPendingLoginEditor?: boolean;
   onOpenEditorLogin?: () => void;
@@ -151,6 +156,8 @@ export const CloudBar: React.FC<CloudBarProps> = ({
   isAgentApiEnabled = false,
   lastSyncTime,
   onRetrySync,
+  onSyncNow,
+  cloudCheck,
   isPendingLoginEditor = false,
   onOpenEditorLogin,
   onPromptFork,
@@ -341,6 +348,14 @@ export const CloudBar: React.FC<CloudBarProps> = ({
             <RefreshCw size={12} aria-hidden="true" />
             <span>{t("bar.retry")}</span>
           </button>
+        )}
+        {onSyncNow && (
+          <SyncNowButton
+            className="btn btn-secondary cloud-sync-now-btn"
+            style={{ padding: "4px 10px", fontSize: "12px", flexShrink: 0, maxWidth: "60%" }}
+            check={cloudCheck ?? { result: null, message: "", at: 0 }}
+            onSync={onSyncNow}
+          />
         )}
       </div>
 

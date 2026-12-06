@@ -49,6 +49,13 @@ export interface RoomMetadata {
   secretKey?: never;
   theme?: string;
   allowViewerForks?: boolean;
+  /**
+   * True on a room whose plan only the server writes (a board kept by an automated engine through
+   * the cloud API). The rules refuse every client write to its data, owners and editors included,
+   * and refuse removing or changing the flag; only the server's service account sets it. The web app
+   * opens such a room view only.
+   */
+  engineOwned?: boolean;
 }
 
 export interface UserRoomPointer {
@@ -86,6 +93,9 @@ export function isValidRole(role: string): role is RoomMemberRole {
 export function validateRoomMetadata(meta: Partial<RoomMetadata>): { valid: boolean; error?: NoticeDetail } {
   if (meta.allowViewerForks !== undefined && typeof meta.allowViewerForks !== "boolean") {
     return { valid: false, error: notice("services.room.dto.invalidViewerCopy") };
+  }
+  if (meta.engineOwned !== undefined && typeof meta.engineOwned !== "boolean") {
+    return { valid: false, error: notice("services.room.dto.invalidEngineOwned") };
   }
   if (!meta.roomId || typeof meta.roomId !== "string" || meta.roomId.trim().length === 0) {
     return { valid: false, error: notice("services.room.dto.invalidRoomId") };

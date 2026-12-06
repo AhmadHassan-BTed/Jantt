@@ -351,6 +351,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? "sk-..."
                 : selectedProvider === "openrouter"
                 ? "sk-or-..."
+                : selectedProvider === "aimlapi"
+                ? t("copilot.apiKeyPlaceholderAimlapi")
                 : selectedProvider === "mistral"
                 ? t("copilot.apiKeyPlaceholderMistral")
                 : selectedProvider === "xai"
@@ -358,6 +360,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 : selectedProvider === "atlascloud"
                 ? "apikey-..."
                 : selectedProvider === "opendesign-go"
+                ? "sk-..."
+                : selectedProvider === "worldrouter"
                 ? "sk-..."
                 : selectedProvider === "ollama"
                 ? t("copilot.apiKeyPlaceholderOllama")
@@ -397,6 +401,9 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 {t("copilot.getKeyOpenrouter")} <ExternalLink size={10} />
               </a>
             )}
+            {selectedProvider === "aimlapi" && (
+              <span>{t("copilot.gatewayHint")}</span>
+            )}
             {selectedProvider === "mistral" && (
               <a href="https://console.mistral.ai/api-keys/" target="_blank" rel="noreferrer">
                 {t("copilot.getKeyMistral")} <ExternalLink size={10} />
@@ -411,6 +418,9 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
               <span>{t("copilot.gatewayHint")}</span>
             )}
             {selectedProvider === "opendesign-go" && (
+              <span>{t("copilot.gatewayHint")}</span>
+            )}
+            {selectedProvider === "worldrouter" && (
               <span>{t("copilot.gatewayHint")}</span>
             )}
             {selectedProvider === "ollama" && (

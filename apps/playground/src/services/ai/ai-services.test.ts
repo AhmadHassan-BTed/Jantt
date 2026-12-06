@@ -3,7 +3,7 @@ import { translateEnglish } from "../../i18n";
 import { describe, it, expect, beforeEach, beforeAll, vi, afterEach } from "vitest";
 import type { JanttData } from "@jantt/core";
 import { extractJsonFromResponse } from "./json-extractor";
-import { computePlanDiff } from "./plan-differ";
+import { computePlanDiff, computeTaskChanges } from "./plan-differ";
 import { buildSystemPrompt } from "./system-prompt";
 import { getProviderAdapter, getModelsForProvider, getAllProviders } from "./provider-registry";
 import {
@@ -259,6 +259,53 @@ describe("AI Copilot - plan-differ", () => {
   });
 });
 
+describe("computeTaskChanges", () => {
+  const task = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, label: `Task ${id}`, category: "eng", start: "2026-11-20", end: "2026-11-22", ...extra }) as JanttData["tasks"][number];
+
+  it("lists only the tasks that really differ, as the sync engine compares them", () => {
+    // A plan decoded from the cloud drops null, empty and default values that the editor keeps.
+    const cloud: JanttData = { meta: { title: "A" }, tasks: [task("t1"), task("t2"), task("t3"), task("t5")] };
+    const editor: JanttData = {
+      meta: { title: "B" },
+      categories: { eng: { label: "Engineering", color: "#000" } },
+      tasks: [
+        task("t1", { dependsOn: null, notes: "", progress: 0 }),
+        task("t2", { dependsOn: [], updatedAt: "2026-11-29T12:00:00.000Z", fieldTimestamps: { label: "x" } }),
+        task("t3", { label: "Renamed", end: "2026-11-24", tags: null }),
+        task("t4")
+      ]
+    };
+
+    const diff = computeTaskChanges(cloud, editor);
+
+    expect(
+      diff.tasksModified.map(({ dateChanges, ...rest }) => ({
+        ...rest,
+        dateChanges: dateChanges?.map((item) => translateNotice(item, translateEnglish))
+      }))
+    ).toEqual([
+      { id: "t3", label: "Renamed", changedFields: ["label", "end"], dateChanges: ["Finish 2026-11-22 → 2026-11-24 (+2d)"] }
+    ]);
+    expect(diff.tasksAdded).toEqual(["Task t4"]);
+    expect(diff.tasksRemoved).toEqual(["Task t5"]);
+    expect(diff.summary.map((item) => translateNotice(item, translateEnglish)).join(" • ")).toBe(
+      "Added 1 task • Modified 1 task • Removed 1 task"
+    );
+    // Tasks only.
+    expect(diff.metaChanged).toEqual([]);
+    expect(diff.categoriesChanged).toBe(false);
+  });
+
+  it("keeps a real change of a dependency, and lists nothing when only spellings differ", () => {
+    const before: JanttData = { tasks: [task("t1"), task("t2", { dependsOn: ["t1"] })] };
+    expect(computeTaskChanges(before, { tasks: [task("t1"), task("t2", { dependsOn: "t1" })] }).tasksModified).toEqual([]);
+    expect(computeTaskChanges(before, { tasks: [task("t1"), task("t2", { dependsOn: null })] }).tasksModified).toEqual([
+      { id: "t2", label: "Task t2", changedFields: ["dependsOn"], dateChanges: [] }
+    ]);
+  });
+});
+
 describe("AI Copilot - system-prompt", () => {
   it("builds a system prompt containing the schema rules and current plan", () => {
     const plan: JanttData = {
@@ -285,8 +332,10 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("gemini");
     expect(ids).toContain("openai");
     expect(ids).toContain("anthropic");
+    expect(ids).toContain("aimlapi");
     expect(ids).toContain("atlascloud");
     expect(ids).toContain("opendesign-go");
+    expect(ids).toContain("worldrouter");
     expect(ids).toContain("openai-compatible");
   });
 
@@ -298,15 +347,21 @@ describe("AI Copilot - provider-registry", () => {
     const openaiModels = getModelsForProvider("openai");
     expect(openaiModels.some((m) => m.id === "gpt-4o")).toBe(true);
 
+    const aimlapiModels = getModelsForProvider("aimlapi");
+    expect(aimlapiModels.some((m) => m.id === "deepseek/deepseek-v4-flash")).toBe(true);
+
     const atlascloudModels = getModelsForProvider("atlascloud");
     expect(atlascloudModels.some((m) => m.id === "deepseek-ai/deepseek-v4-flash")).toBe(true);
 
     const opendesignGoModels = getModelsForProvider("opendesign-go");
     expect(opendesignGoModels.some((m) => m.id === "deepseek-v4.1-flash")).toBe(true);
+
+    const worldrouterModels = getModelsForProvider("worldrouter");
+    expect(worldrouterModels.find((m) => m.recommended)?.id).toBe("claude-sonnet-4-6:value-lite");
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "atlascloud", "opendesign-go", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");
@@ -495,6 +550,39 @@ describe("AI Copilot - dynamic model-discovery", () => {
       expect.objectContaining({
         method: "GET",
         headers: { Authorization: "Bearer sk-od-test" }
+      })
+    );
+  });
+
+  it("discovers live WorldRouter models from the default OpenAI-compatible endpoint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          { id: "claude-sonnet-4-6:value-lite" },
+          { id: "deepseek-v4-flash" }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_worldrouter",
+      providerId: "worldrouter" as const,
+      label: "WorldRouter Test",
+      apiKey: "sk-wr-test",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models.map((m) => m.id)).toEqual(["claude-sonnet-4-6:value-lite", "deepseek-v4-flash"]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://inference-api.worldrouter.ai/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer sk-wr-test" }
       })
     );
   });

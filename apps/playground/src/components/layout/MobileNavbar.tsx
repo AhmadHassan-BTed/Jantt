@@ -74,6 +74,8 @@ interface MobileNavbarProps {
   onOpenRateApp?: () => void;
   appModeLabel: string;
   notesCount?: number;
+  /** Leaves out the Health view (the plan hides task counts from this view-only viewer). */
+  hideSummaryView?: boolean;
 }
 
 export const MobileNavbar: React.FC<MobileNavbarProps> = ({
@@ -126,7 +128,8 @@ export const MobileNavbar: React.FC<MobileNavbarProps> = ({
   onOpenWebAccess,
   onOpenRateApp,
   appModeLabel,
-  notesCount = 0
+  notesCount = 0,
+  hideSummaryView = false
 }) => {
   const { t } = useI18n();
   const isRoomActive = Boolean(activeRoomId);
@@ -171,6 +174,7 @@ export const MobileNavbar: React.FC<MobileNavbarProps> = ({
       cloudStatusLabel={cloudStatusLabel}
       activeView={activeView}
       setActiveView={setActiveView}
+      hideSummaryView={hideSummaryView}
       canInstall={canInstall}
       isIosSafari={isIosSafari}
       isStandalone={isStandalone}
@@ -196,7 +200,7 @@ export const MobileNavbar: React.FC<MobileNavbarProps> = ({
             <ChevronDown size={11} className="mobile-plan-chevron" aria-hidden="true" />
           </button>
           <nav className="mobile-landscape-tabs" aria-label={t("mobile.viewNav")}>
-            {landscapeTabs.map((tab) => {
+            {landscapeTabs.filter((tab) => !hideSummaryView || tab.id !== "summary").map((tab) => {
               const active = activeView === tab.id || (tab.id === "gantt" && activeView === "canvas");
               return <button key={tab.id} type="button" className={`mobile-landscape-tab ${active ? "is-active" : ""}`} aria-current={active ? "page" : undefined} onClick={() => { triggerHaptic("light"); setActiveView(tab.id); }}>
                 {tab.icon}<span>{t(tab.labelKey)}</span>{tab.id === "notes" && notesCount > 0 && <span className="mobile-nav-badge">{notesCount}</span>}

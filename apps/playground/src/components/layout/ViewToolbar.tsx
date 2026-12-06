@@ -101,6 +101,8 @@ export interface ViewNavBarProps {
   notesCount?: number;
   viewport?: ViewportWithAutoColor;
   onJumpToToday?: () => void;
+  /** Leaves out the Health & PM tab (its totals and health card are counts of tasks). */
+  hideSummaryView?: boolean;
 }
 
 /**
@@ -113,10 +115,11 @@ export const ViewNavBar: React.FC<ViewNavBarProps> = ({
   setActiveView,
   notesCount,
   viewport,
-  onJumpToToday
+  onJumpToToday,
+  hideSummaryView = false
 }) => {
   const { t } = useI18n();
-  const viewTabs: Array<{ id: ActiveView; label: string; title: string; icon: React.ReactNode; badge?: number }> = [
+  const allViewTabs: Array<{ id: ActiveView; label: string; title: string; icon: React.ReactNode; badge?: number }> = [
     { id: "gantt", label: t("view.gantt"), title: t("view.ganttTitle"), icon: <Layers size={14} style={{ color: "#38BDF8" }} /> },
     { id: "canvas", label: t("view.canvas"), title: t("view.canvasTitle"), icon: <Zap size={14} style={{ color: "#A855F7" }} /> },
     { id: "kanban", label: t("view.kanban"), title: t("view.kanbanTitle"), icon: <Kanban size={14} style={{ color: "#F59E0B" }} /> },
@@ -130,6 +133,7 @@ export const ViewNavBar: React.FC<ViewNavBarProps> = ({
       badge: typeof notesCount === "number" && notesCount > 0 ? notesCount : undefined
     }
   ];
+  const viewTabs = hideSummaryView ? allViewTabs.filter((tab) => tab.id !== "summary") : allViewTabs;
 
   return (
     <div className="view-nav-bar">
@@ -215,6 +219,12 @@ export interface ViewToolbarProps {
   onExportJson?: () => void;
   onExportCsv?: () => void;
   readOnly?: boolean;
+  /**
+   * The plan hides task counts from this view-only viewer (meta.hideCounts): no task totals,
+   * critical-path or per-person counts, no "N of M tasks" in the date filter, and no per-item
+   * counts in the filter and exclusion pickers.
+   */
+  hideCounts?: boolean;
   /** Shows the timeline scale control inline in this bar (used on mobile where ViewNavBar is hidden). */
   showScaleInline?: boolean;
   onJumpToToday?: () => void;
@@ -259,6 +269,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   onExportJson,
   onExportCsv,
   readOnly = false,
+  hideCounts = false,
   showScaleInline = false,
   onJumpToToday,
   showTaskSidebar = false,
@@ -583,7 +594,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   : dateFilter.dateFilterMode === "range"
                   ? `${dateFilter.dateFilterRangeStart || "Start"} → ${dateFilter.dateFilterRangeEnd || "End"}`
                   : "Date";
-              return typeof dateFilter.matchingTasksCount === "number"
+              return typeof dateFilter.matchingTasksCount === "number" && !hideCounts
                 ? `${scope} (${dateFilter.matchingTasksCount} of ${liveTaskCount})`
                 : scope;
             })()}
@@ -1011,7 +1022,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       aria-pressed={viewport.showCriticalPath}
                       aria-expanded={isCriticalPopoverOpen}
                       aria-haspopup="dialog"
-                      title={`Highlight Critical Path${criticalCount > 0 ? ` (${criticalCount} tasks)` : ""}`}
+                      title={`Highlight Critical Path${criticalCount > 0 && !hideCounts ? ` (${criticalCount} tasks)` : ""}`}
                     >
                       <Zap size={15} strokeWidth={2.2} className="toolbar-critical-icon" aria-hidden="true" />
                     </button>
@@ -1089,7 +1100,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             {activeView === "summary" && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "8px" }}>
                 <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--jantt-text-muted)" }}>
-                  {t("view.projectHealth", { count: liveTaskCount })}
+                  {hideCounts ? t("view.projectHealthNoCount") : t("view.projectHealth", { count: liveTaskCount })}
                 </span>
                 <button
                   ref={filterTriggerRef}
@@ -1139,7 +1150,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             <input
               type="text"
               className="toolbar-search-input"
-              placeholder={t("toolbar.searchCount", { count: liveTaskCount })}
+              placeholder={hideCounts ? t("toolbar.searchNoCount") : t("toolbar.searchCount", { count: liveTaskCount })}
               aria-label={t("toolbar.searchAria")}
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
@@ -1226,14 +1237,18 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   }}
                   aria-pressed={viewport.showCriticalPath}
                   aria-label={t("toolbar.toggleCriticalPath")}
-                  title={t("rules.criticalPathHint")}
+                  title={
+                    criticalCount > 0 && !hideCounts
+                      ? t(criticalCount === 1 ? "rules.criticalPathHintCountOne" : "rules.criticalPathHintCount", { count: criticalCount })
+                      : t("rules.criticalPathHint")
+                  }
                 >
                   <Zap size={13} strokeWidth={2.2} className="toolbar-critical-icon" aria-hidden="true" />
                   <span>{t("canvas.criticalPath")}</span>
                   {viewport.showCriticalPath && viewport.hideNonCriticalTasks && (
                     <EyeOff size={11} className="toolbar-critical-hide-indicator" aria-label={t("rules.nonCriticalHidden")} />
                   )}
-                  {criticalCount > 0 && <span className="toolbar-critical-count">{criticalCount}</span>}
+                  {criticalCount > 0 && !hideCounts && <span className="toolbar-critical-count">{criticalCount}</span>}
                 </button>
                 <button
                   type="button"
@@ -1266,7 +1281,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     <div className="toolbar-popover-title">
                       <Zap size={13} strokeWidth={2.2} className="toolbar-critical-icon" aria-hidden="true" />
                       <span>{t("canvas.criticalPath")}</span>
-                      {criticalCount > 0 && <span className="toolbar-critical-count">{criticalCount}</span>}
+                      {criticalCount > 0 && !hideCounts && <span className="toolbar-critical-count">{criticalCount}</span>}
                     </div>
                     <button
                       type="button"
@@ -1313,7 +1328,9 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                       </div>
                       <p className="toolbar-autocolor-caption">
                         {viewport.showCriticalPath && viewport.hideNonCriticalTasks
-                          ? `Showing only the ${criticalCount} critical ${criticalCount === 1 ? "task" : "tasks"} determining project finish date.`
+                          ? hideCounts
+                            ? "Showing only the critical tasks determining project finish date."
+                            : `Showing only the ${criticalCount} critical ${criticalCount === 1 ? "task" : "tasks"} determining project finish date.`
                           : "Highlighting critical tasks while keeping all other tasks visible for context."}
                       </p>
                     </div>
@@ -1445,6 +1462,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   excludedTasksCount={dateFilter.excludedTasksCount ?? 0}
                   assigneeCounts={assigneeCounts}
                   unassignedCount={unassignedCount}
+                  hideCounts={hideCounts}
                 />
               ) : (
               <>
@@ -1639,6 +1657,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                   <TaskRuleBuilder
                     mode="include"
                     activeCount={filterCriteriaCount}
+                    hideCounts={hideCounts}
                     onClearAll={() => {
                       if (isPersonActive && canFilterPeople) people.setSelectedPersonFilter("all");
                       categoryFilter?.clearCategoryFilter();
@@ -1845,6 +1864,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     excludedTasksCount={dateFilter.excludedTasksCount ?? 0}
                     assigneeCounts={assigneeCounts}
                     unassignedCount={unassignedCount}
+                    hideCounts={hideCounts}
                   />
                 </div>
 

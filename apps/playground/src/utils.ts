@@ -442,6 +442,28 @@ export function deleteTasks(data: JanttData, taskIds: Iterable<string>, deletedA
   return next;
 }
 
+/**
+ * A Version History restore expressed as an edit of `current`, for shared rooms: the version's
+ * content, with every live task of `current` that the version lacks deleted through
+ * `deleteTasks` (tombstoned, so the deletion reaches collaborators and passes the room's
+ * stale-copy guard). Tombstones of `current` are kept unless the version brings the task back,
+ * and the plan's revision bookkeeping stays `current`'s, so the commit moves it forward.
+ * Committed through the chart commit path, every restored field gets a fresh stamp.
+ */
+export function prepareVersionRestore(current: JanttData, version: JanttData, deletedAt: string): JanttData {
+  const versionTasks = Array.isArray(version.tasks) ? version.tasks : [];
+  const liveInVersion = new Set(versionTasks.filter((t) => t && !t._deleted).map((t) => t.id));
+  const tombstones = { ...(current.meta?.tombstones || {}), ...(version.meta?.tombstones || {}) };
+  for (const id of liveInVersion) delete tombstones[id];
+  const meta: NonNullable<JanttData["meta"]> = { ...(version.meta || {}), tombstones };
+  for (const key of ["revision", "contentHash", "sync", "updatedAt"] as const) {
+    if (current.meta && current.meta[key] !== undefined) (meta as Record<string, unknown>)[key] = current.meta[key];
+    else delete (meta as Record<string, unknown>)[key];
+  }
+  const removed = (current.tasks || []).filter((t) => t && !t._deleted && !liveInVersion.has(t.id)).map((t) => t.id);
+  return deleteTasks({ ...version, tasks: versionTasks, meta }, removed, deletedAt);
+}
+
 export function encodeDataToBase64Url(data: JanttData): string {
   try {
     return compressPlanToUrlPayload(data);

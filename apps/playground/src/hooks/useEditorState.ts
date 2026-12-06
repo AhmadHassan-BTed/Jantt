@@ -10,8 +10,10 @@ import {
   syncTaskProgressAndStatus,
   reconcileTaskStatusAndProgress,
   calculatePlanHash,
-  compareCompositeTimestamps
+  compositeTimestampToMillis,
+  readTimestamp
 } from "@jantt/core";
+import { compareGuardStamps, latestTaskStamp } from "../firebase/stale-copy-guard";
 import { commandBus } from "../services/bus";
 import { getPeerId } from "../utils";
 
@@ -38,6 +40,13 @@ function hasOwn(obj: object | undefined, key: string): boolean {
   return Boolean(obj) && Object.prototype.hasOwnProperty.call(obj, key);
 }
 
+/*
+ * The helpers below order stamps as the room's stale-copy guard does (`compareGuardStamps`), not
+ * as the merges do: a stamp more than an hour ahead of this device's clock (a teammate whose clock
+ * runs fast) is the latest, not set aside. Every edit, deletion and revival made here is then
+ * stamped after what it replaces in the guard's order, so the guard never refuses it as older.
+ */
+
 /** Field-wise newest of two timestamp maps, so stale copies can never move a stamp backwards. */
 function mergeFieldTimestamps(
   older: Record<string, string> | undefined,
@@ -46,10 +55,44 @@ function mergeFieldTimestamps(
   const merged: Record<string, string> = { ...(newer || {}) };
   if (older) {
     for (const [field, ts] of Object.entries(older)) {
-      if (compareCompositeTimestamps(ts, merged[field]) > 0) merged[field] = ts;
+      if (compareGuardStamps(ts, merged[field]) > 0) merged[field] = ts;
     }
   }
   return merged;
+}
+
+/**
+ * The stamp of an edit that replaces a value stamped `prior`: `compositeTs`, or just after `prior`
+ * when that is not earlier (another device's clock ahead of this one, even by more than the hour
+ * the merges allow). An edit then always stamps after the value it replaces, so the room's
+ * stale-copy guard never takes it for an older copy (see `findOlderTaskValues`), and it wins over
+ * that value in every merge while within that hour.
+ */
+export function stampAfter(compositeTs: string, prior: string | undefined, peerId: string): string {
+  if (!prior || compareGuardStamps(compositeTs, prior) > 0) return compositeTs;
+  const after = new Date(compositeTimestampToMillis(prior) + 1);
+  return Number.isFinite(after.getTime()) ? `${after.toISOString()}#${peerId}` : compositeTs;
+}
+
+/** The later of two stamps (either may be missing). */
+function laterStamp(a: string | undefined, b: string | undefined): string | undefined {
+  return compareGuardStamps(a, b) >= 0 ? a : b;
+}
+
+/**
+ * When `prev` deleted the task `id` that the commit has live (`before` is its copy in `prev`, if
+ * any): the later of its task tombstone's `deletedAt` and its soft-deleted copy's time. An edit that
+ * brings the task back is stamped after it, so it revives the task in every merge and the room's
+ * stale-copy guard never takes it for a copy from before the deletion (see `findRevivedTasks`),
+ * even on a device whose clock is behind the one that deleted it (by more than an hour too).
+ */
+function deletionStamp(prev: JanttData | null, id: string, before: Task | undefined): string | undefined {
+  if (before && !before._deleted) return undefined;
+  const tombstone = (prev?.meta?.tombstones as Record<string, { deletedAt?: unknown; entityType?: unknown } | undefined> | undefined)?.[id];
+  const stone =
+    tombstone && (tombstone.entityType === undefined || tombstone.entityType === "task") ? readTimestamp(tombstone.deletedAt) : undefined;
+  const soft = before?._deleted ? readTimestamp(before.deletedAt) ?? readTimestamp(before.updatedAt) : undefined;
+  return laterStamp(stone, soft);
 }
 
 export interface StampOptions {
@@ -60,8 +103,41 @@ export interface StampOptions {
 }
 
 /**
+ * Records a tombstone in `meta.tombstones` for every live task of `prev` that `next` no longer
+ * has and does not already mark deleted (`meta.tombstones` or `_deleted`). A task removed by
+ * editing the JSON is then a deletion like one made in the chart (`deleteTasks`): it reaches
+ * collaborators, and the room's stale-copy guard tells it apart from an older copy of the plan.
+ *
+ * Every such deletion is dated after the version of the task it removes (its latest stamp,
+ * `latestTaskStamp`, see `stampAfter`): a tombstone `next` already holds that is not later (made
+ * on a device whose clock is behind the one that last edited the task, or an older one a copy
+ * carried in, applied through "Keep my changes") is dated anew. The deletion then wins over that
+ * version in every merge (within the hour of clock skew the merges allow), and the room's
+ * stale-copy guard never takes it for one from before it (see `findStaleDeletions`).
+ */
+function withDeletionTombstones(prev: JanttData | null, next: JanttData, compositeTs: string, peerId: string): JanttData {
+  const prevTasks = prev?.tasks;
+  if (!Array.isArray(prevTasks) || prevTasks.length === 0) return next;
+  const nextIds = new Set((next.tasks || []).map((t) => t?.id));
+  const existing = next.meta?.tombstones as Record<string, { deletedAt?: unknown; entityType?: unknown } | undefined> | undefined;
+  let tombstones: Record<string, { deletedAt: string; entityType?: string }> | null = null;
+  for (const task of prevTasks) {
+    if (!task || typeof task.id !== "string" || task._deleted || nextIds.has(task.id)) continue;
+    const record = hasOwn(existing, task.id) ? existing![task.id] : undefined;
+    if (record && record.entityType !== undefined && record.entityType !== "task") continue;
+    const latest = latestTaskStamp(task);
+    if (record && compareGuardStamps(readTimestamp(record.deletedAt), latest) > 0) continue;
+    tombstones ??= { ...(existing || {}) } as Record<string, { deletedAt: string; entityType?: string }>;
+    tombstones[task.id] = { ...(record || {}), deletedAt: stampAfter(compositeTs, latest, peerId), entityType: "task" };
+  }
+  return tombstones ? { ...next, meta: { ...(next.meta || {}), tombstones } } : next;
+}
+
+/**
  * Stamps every locally changed task field with a fresh composite timestamp so the edit wins
- * last-writer-wins merges with collaborators. Tasks without changes keep their identity.
+ * last-writer-wins merges with collaborators (always later than the stamp of the value it
+ * replaces, see `stampAfter`). Tasks without changes keep their identity.
+ * Tasks removed since `prev` get a tombstone (see `withDeletionTombstones`).
  */
 export function stampLocalChanges(
   prev: JanttData | null,
@@ -104,13 +180,16 @@ export function stampLocalChanges(
     }
 
     const fieldTimestamps = mergeFieldTimestamps(before?.fieldTimestamps, current.fieldTimestamps);
+    // Brought back after a deletion in `prev`: its stamps must follow that deletion too.
+    const deletedAt = current._deleted ? undefined : deletionStamp(prev, t.id, before);
     let changed = !before;
     const fields = before ? new Set([...Object.keys(before), ...Object.keys(current)]) : Object.keys(current);
     for (const field of fields) {
       if (UNSTAMPED_TASK_KEYS.has(field)) continue;
       const value = current[field];
       if (before ? !sameValue(value, before[field]) : value !== undefined) {
-        fieldTimestamps[field] = compositeTs;
+        const prior = fieldTimestamps[field];
+        fieldTimestamps[field] = stampAfter(compositeTs, deletedAt ? laterStamp(prior, deletedAt) : prior, peerId);
         changed = true;
       }
     }
@@ -124,11 +203,11 @@ export function stampLocalChanges(
     return current;
   });
 
-  return { ...next, tasks };
+  return withDeletionTombstones(prev, { ...next, tasks }, compositeTs, peerId);
 }
 
 /** Bumps the plan revision and refreshes the content hash / sync metadata for a local commit. */
-function withCommitMeta(data: JanttData, peerId: string, nowIso: string): JanttData {
+export function withCommitMeta(data: JanttData, peerId: string, nowIso: string): JanttData {
   const nextRevision = (data.meta?.revision || 0) + 1;
   const interim: JanttData = {
     ...data,
@@ -286,7 +365,8 @@ export function useEditorState({
       rawDraftRef.current = null;
 
       // Stamp edited fields so JSON edits survive merges with collaborators
-      const data = stampLocalChanges(parsedDataRef.current, parsed, {
+      const before = parsedDataRef.current;
+      const data = stampLocalChanges(before, parsed, {
         peerId: getPeerId(),
         nowIso: new Date().toISOString(),
         syncStatusProgress: true
@@ -294,6 +374,7 @@ export function useEditorState({
       parsedDataRef.current = data;
       setParsedDataState(data);
       notifyRegistries(data);
+      if (before) commandBus.emit("LOCAL_EDIT", { before, after: data });
       return true;
     },
     [notifyRegistries]

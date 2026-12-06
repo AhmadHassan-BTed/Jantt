@@ -17,23 +17,24 @@ function plan(label: string): JanttData {
 
 let root: Root | null = null;
 const setParsedData = vi.fn();
+let broadcast: ((projectId: string, data: JanttData) => void) | null = null;
 
-function Harness({ data }: { data: JanttData }) {
-  useDynamicSync({
-    activeProjectId: "p1",
+function Harness({ data, projectId = "p1" }: { data: JanttData; projectId?: string }) {
+  broadcast = useDynamicSync({
+    activeProjectId: projectId,
     parsedData: data,
     setParsedData,
     setJsonText: () => {},
     setPeople: () => {},
     setTeams: () => {},
     setValidationResult: () => {}
-  });
+  }).broadcastLocalChange;
   return null;
 }
 
-async function mount(data: JanttData) {
+async function mount(data: JanttData, projectId?: string) {
   root = createRoot(document.createElement("div"));
-  await act(async () => root!.render(<Harness data={data} />));
+  await act(async () => root!.render(<Harness data={data} projectId={projectId} />));
 }
 
 async function postFromAnotherTab(message: Record<string, unknown>) {
@@ -65,5 +66,29 @@ describe.skipIf(!hasBroadcastChannel)("useDynamicSync (cross-tab)", () => {
     await postFromAnotherTab({ senderId: getTabInstanceId(), data: plan("Mine") });
     await postFromAnotherTab({ senderId: "tab-other", projectId: "p2", data: plan("Other plan") });
     expect(setParsedData).not.toHaveBeenCalled();
+  });
+
+  it("ignores another tab's copy of a cloud room (rooms sync through the room only)", async () => {
+    await mount(plan("Fresh"), "room-room_abc123def0");
+    await postFromAnotherTab({ senderId: "tab-stale", projectId: "room-room_abc123def0", data: plan("Old copy") });
+    expect(setParsedData).not.toHaveBeenCalled();
+  });
+
+  it("never sends a cloud room's plan to other tabs", async () => {
+    await mount(plan("Here"), "room-room_abc123def0");
+    const received: unknown[] = [];
+    const listener = new BroadcastChannel(CHANNEL);
+    listener.onmessage = (evt) => received.push(evt.data);
+    try {
+      await act(async () => {
+        broadcast!("room-room_abc123def0", plan("Room plan"));
+        broadcast!("p1", plan("Local plan"));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+    } finally {
+      listener.close();
+    }
+    expect(received).toHaveLength(1);
+    expect((received[0] as { projectId: string }).projectId).toBe("p1");
   });
 });

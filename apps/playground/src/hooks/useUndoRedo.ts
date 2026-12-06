@@ -39,6 +39,8 @@ export interface HistoryEntry {
   /** Present when a commit reordered existing tasks (e.g. Apply order or JSON reorder). */
   taskOrder?: { before: string[]; after: string[] };
   at: number;
+  /** Its own undo step (a room reset, "Keep my changes"): never coalesced with another. */
+  standalone?: boolean;
 }
 
 function clone<T>(value: T): T {
@@ -131,6 +133,7 @@ function entrySignature(entry: HistoryEntry): string | null {
 }
 
 function coalesce(previous: HistoryEntry, next: HistoryEntry): HistoryEntry | null {
+  if (previous.standalone || next.standalone) return null;
   if (next.at - previous.at > COALESCE_WINDOW_MS) return null;
   const signature = entrySignature(previous);
   if (signature === null || signature !== entrySignature(next)) return null;
@@ -332,10 +335,11 @@ export function useUndoRedo(
   }, [bump]);
 
   useEffect(() => {
-    const offCommit = commandBus.on("LOCAL_COMMIT", ({ before, after }) => {
+    const offCommit = commandBus.on("LOCAL_COMMIT", ({ before, after, standalone }) => {
       if (isApplyingRef.current) return;
       const entry = diffPlans(before, after);
       if (!entry) return;
+      if (standalone) entry.standalone = true;
       const past = pastRef.current;
       const merged = past.length > 0 ? coalesce(past[past.length - 1], entry) : null;
       if (merged) {

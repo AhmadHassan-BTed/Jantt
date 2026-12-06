@@ -4,7 +4,11 @@ import { getDatePart, isTaskDone, isValidISODate, toEpochMinutes, type JanttData
 
 const MONTH_YEAR: Intl.DateTimeFormatOptions = { month: "short", year: "numeric", timeZone: "UTC" };
 
-export function TimelineHeading({ data, onHealth }: { data: JanttData; onHealth: () => void }) {
+/**
+ * Phone timeline heading. With `hideCounts` (the plan hides task counts from this view-only
+ * viewer) it shows no "done / total" figure and no link to the health view.
+ */
+export function TimelineHeading({ data, onHealth, hideCounts = false }: { data: JanttData; onHealth: () => void; hideCounts?: boolean }) {
   const { t, formatDate } = useI18n();
   const summary = useMemo(() => {
     let total = 0, done = 0, start = "", end = "", minM = Infinity, maxM = -Infinity;
@@ -28,13 +32,13 @@ export function TimelineHeading({ data, onHealth }: { data: JanttData; onHealth:
   const percent = summary.total ? Math.round(100 * summary.done / summary.total) : 0;
   return <header className="phone-timeline-heading">
     <div><h1>{t("view.timeline")}</h1><p>{summary.dates || t("timeline.projectSchedule")}</p></div>
-    <button
+    {!hideCounts && <button
       type="button"
       onClick={onHealth}
       aria-label={t("timeline.healthAria", { done: summary.done, total: summary.total })}
     >
       <i aria-hidden="true" style={{ "--complete": `${percent}%` } as React.CSSProperties} />
       <span><strong>{summary.done} / {summary.total}</strong> {t("timeline.complete")}</span>
-    </button>
+    </button>}
   </header>;
 }

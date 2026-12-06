@@ -42,6 +42,16 @@ export function parseAdminUids(env: Env): Set<string> {
   );
 }
 
+/** The engine's API key ids (ENGINE_API_KEY_IDS, comma-separated); empty when unset. */
+export function parseEngineKeyIds(env: Env): Set<string> {
+  return new Set(
+    (env.ENGINE_API_KEY_IDS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+}
+
 export function isValidTier(value: unknown): value is ApiAccessTier {
   return value === "admin" || value === "granted" || value === "paid";
 }
@@ -199,7 +209,8 @@ export async function authenticateApiKey(
   return {
     ...access,
     keyId: record.keyId,
-    keyHash
+    keyHash,
+    engineKey: parseEngineKeyIds(env).has(record.keyId)
   };
 }
 

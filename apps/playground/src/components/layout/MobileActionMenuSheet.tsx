@@ -83,6 +83,8 @@ interface MobileActionMenuSheetProps {
   /** View switcher, always available on mobile, including the 60 fps Canvas renderer. */
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
+  /** Leaves out the Health view (the plan hides task counts from this view-only viewer). */
+  hideSummaryView?: boolean;
   canInstall: boolean;
   isIosSafari: boolean;
   isStandalone: boolean;
@@ -141,6 +143,7 @@ const MobileActionMenuSheetDialog: React.FC<MobileActionMenuSheetProps> = ({
   onImportFile,
   activeView,
   setActiveView,
+  hideSummaryView = false,
   canInstall,
   isIosSafari,
   isStandalone,
@@ -263,9 +266,9 @@ const MobileActionMenuSheetDialog: React.FC<MobileActionMenuSheetProps> = ({
               <Redo2 size={17} /><span>{t("mobile.redo")}</span></button>
           </div>
           <details className="mobile-menu-section mobile-tools-group">
-            <summary><Layers size={18} />{t("mobile.viewsRenderer")}<ChevronDown size={16} /></summary>
+            <summary><Layers size={18} style={{ color: "#38BDF8" }} />{t("mobile.viewsRenderer")}<ChevronDown size={16} /></summary>
             <div className="mobile-menu-grid is-three-col" role="group" aria-label={t("mobile.switchView")}>
-              {VIEW_TILES.map((tile) => (
+              {VIEW_TILES.filter((tile) => !hideSummaryView || tile.id !== "summary").map((tile) => (
                 <button
                   key={tile.id}
                   type="button"

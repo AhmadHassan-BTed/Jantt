@@ -21,10 +21,12 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "groq",
   "deepseek",
   "openrouter",
+  "aimlapi",
   "mistral",
   "xai",
   "atlascloud",
   "opendesign-go",
+  "worldrouter",
   "ollama",
   "openai-compatible"
 ];

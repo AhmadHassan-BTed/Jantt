@@ -74,6 +74,8 @@ export interface CanvasViewProps {
   dimmedTaskIds?: ReadonlySet<string>;
   /** Read-only room viewers get no mutating controls. */
   isViewer?: boolean;
+  /** The plan hides task counts from this view-only viewer (meta.hideCounts). */
+  hideCounts?: boolean;
   /**
    * Opens `data` as a new local plan. The debug benchmark only ever uses this, so it can never
    * overwrite (or sync into) the active plan or room. Without it the benchmark is not offered.
@@ -160,6 +162,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   taskSort,
   dimmedTaskIds,
   isViewer = false,
+  hideCounts = false,
   onOpenScratchPlan,
   scrollToTodayTrigger
 }) => {
@@ -714,6 +717,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const canvasLabel =
     taskCount === 0
       ? t("canvas.ariaEmpty")
+      : hideCounts
+      ? t("canvas.ariaNoCount", { start: formatDate(rangeStart, { dateStyle: "medium" }), end: formatDate(rangeEnd, { dateStyle: "medium" }) })
       : t("canvas.aria", { count: taskCount.toLocaleString(locale), start: formatDate(rangeStart, { dateStyle: "medium" }), end: formatDate(rangeEnd, { dateStyle: "medium" }) });
 
   const containerWidth = containerRef.current?.clientWidth ?? 0;
@@ -784,8 +789,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             }}
           >
             <Layers size={13} style={{ color: "#38BDF8" }} />
-            <span>{t("toolbar.taskCount", { count: taskCount.toLocaleString(locale) })}</span>
-            <span>&bull;</span>
+            {!hideCounts && <>
+              <span>{t("toolbar.taskCount", { count: taskCount.toLocaleString(locale) })}</span>
+              <span>&bull;</span>
+            </>}
             <span style={{ fontSize: "11px", color: "var(--jantt-text-muted, #64748B)" }}>
               {t("canvas.panHint")}
             </span>
@@ -872,7 +879,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             style={{ fontSize: "11px", padding: "0 9px", height: "28px" }}
             onClick={() => setShowCritical((prev) => !prev)}
             aria-pressed={showCritical}
-            title={t(criticalTaskIds.size === 1 ? "canvas.criticalPathTitleOne" : "canvas.criticalPathTitle", { count: criticalTaskIds.size })}
+            title={hideCounts ? t("canvas.criticalPathTitleNoCount") : t(criticalTaskIds.size === 1 ? "canvas.criticalPathTitleOne" : "canvas.criticalPathTitle", { count: criticalTaskIds.size })}
           >
             <Activity size={12} style={{ color: "#EF4444" }} />
             <span>{t("canvas.criticalPath")}</span>

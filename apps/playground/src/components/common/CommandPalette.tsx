@@ -51,6 +51,8 @@ export interface CommandPaletteProps {
   onDownloadJson?: () => void;
   onJumpToday?: () => void;
   onFilterWeek?: () => void;
+  /** Leaves out the Health view (the plan hides task counts from this view-only viewer). */
+  hideSummaryView?: boolean;
 }
 
 type CommandCategory = "Views" | "Actions" | "Tasks" | "Export & Interop" | "Themes" | "Help";
@@ -106,7 +108,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = (props) => {
 
 const CommandPaletteDialog: React.FC<CommandPaletteProps> = (props) => {
   const { t } = useI18n();
-  const { parsedData, selectedThemeId, showCriticalPath, showBaselines } = props;
+  const { parsedData, selectedThemeId, showCriticalPath, showBaselines, hideSummaryView = false } = props;
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -160,7 +162,9 @@ const CommandPaletteDialog: React.FC<CommandPaletteProps> = (props) => {
     view("canvas", t("palette.viewCanvas"), t("palette.viewCanvasDesc"), <Zap size={15} style={{ color: "#A855F7" }} />, "2");
     view("kanban", t("palette.viewKanban"), t("palette.viewKanbanDesc"), <Kanban size={15} style={{ color: "#F59E0B" }} />, "3");
     view("tasks", t("palette.viewTasks"), t("palette.viewTasksDesc"), <CheckSquare size={15} style={{ color: "#10B981" }} />, "4");
-    view("summary", t("palette.viewSummary"), t("palette.viewSummaryDesc"), <Activity size={15} style={{ color: "#F43F5E" }} />, "5");
+    if (!hideSummaryView) {
+      view("summary", t("palette.viewSummary"), t("palette.viewSummaryDesc"), <Activity size={15} style={{ color: "#F43F5E" }} />, "5");
+    }
     view("notes", t("palette.viewNotes"), t("palette.viewNotesDesc"), <StickyNote size={15} style={{ color: "#06B6D4" }} />, "6");
 
     list.push({
@@ -325,6 +329,7 @@ const CommandPaletteDialog: React.FC<CommandPaletteProps> = (props) => {
     // `has` is a fresh object each render; its individual flags are the real dependencies.
   }, [
     t,
+    hideSummaryView,
     showCriticalPath,
     showBaselines,
     selectedThemeId,

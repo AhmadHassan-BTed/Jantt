@@ -1,21 +1,30 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { History, RotateCcw, Clock, ShieldCheck, Trash2, Eye } from "lucide-react";
 import { translateEnglish, type MessageKey, type MessageParams } from "../../i18n";
 import { useI18n } from "../../i18n/I18nProvider";
 import { ConfirmDialog, Modal, ModalHeader } from "./ModalHost";
+import { PlanDiffDialog } from "./PlanDiffDialog";
 import type { SnapshotEntry, JanttData } from "@jantt/core";
+import { computeTaskChanges } from "../../services/ai/plan-differ";
 
 type Translator = (key: MessageKey, params?: MessageParams) => string;
 
 interface VersionHistoryModalProps {
   /** View-only room (viewer, or an editor who has not signed in): restoring is disabled. */
   readOnly?: boolean;
+  /**
+   * The current plan of a shared cloud room, when one is open. Restoring then changes the board
+   * for everyone, so the confirmation lists the tasks it adds, changes and removes first.
+   */
+  sharedRoomPlan?: JanttData | null;
   showModal: boolean;
   setShowModal: (show: boolean) => void;
   snapshots: SnapshotEntry[];
   currentProjectName: string;
   onRestoreSnapshot: (data: JanttData, reason: string) => void;
   onClearHistory: () => void;
+  /** The plan hides task counts from this view-only viewer (meta.hideCounts): no "N tasks" per restore point. */
+  hideTaskCounts?: boolean;
 }
 
 const parseTimestamp = (isoString: string): Date | null => {
@@ -92,14 +101,72 @@ const getReasonBadgeStyle = (reason: string): React.CSSProperties => {
   };
 };
 
+/** "removes 2 tasks, changes 1 task and adds 3 tasks" from a task diff (empty when nothing changes). */
+export function describeRestoreEffect(diff: { tasksAdded: unknown[]; tasksModified: unknown[]; tasksRemoved: unknown[] }): string {
+  const parts: string[] = [];
+  if (diff.tasksRemoved.length > 0) parts.push(`removes ${pluralTasks(diff.tasksRemoved.length)}`);
+  if (diff.tasksModified.length > 0) parts.push(`changes ${pluralTasks(diff.tasksModified.length)}`);
+  if (diff.tasksAdded.length > 0) parts.push(`adds ${pluralTasks(diff.tasksAdded.length)}`);
+  if (parts.length <= 1) return parts.join("");
+  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+/** Restore confirmation for a shared room: the task changes for everyone, then a choice. */
+const RoomRestoreDialog: React.FC<{
+  current: JanttData;
+  target: SnapshotView;
+  onConfirm: () => void;
+  onCancel: () => void;
+}> = ({ current, target, onConfirm, onCancel }) => {
+  const { t, locale } = useI18n();
+  const diff = useMemo(
+    () => computeTaskChanges(current, target.data ?? { tasks: [] }),
+    [current, target.data]
+  );
+  const effect = describeRestoreEffect(diff);
+  return (
+    <PlanDiffDialog
+      tone="danger"
+      title="Restore this version for everyone?"
+      intro={
+        <p style={{ margin: 0 }}>
+          This board is shared. Restoring the version from <strong>{formatAbsoluteTime(target.timestamp, t, locale)}</strong>{" "}
+          {effect
+            ? `${effect} for everyone in this room.`
+            : "changes no tasks. Only other parts of the plan (settings, people or notes) go back to that version, for everyone in this room."}
+        </p>
+      }
+      listTitle="What changes for everyone"
+      diff={diff}
+      labels={{ added: "Added back", modified: "Changed", removed: "Removed" }}
+      order={["removed", "modified", "added"]}
+      emptyText="No tasks change."
+      onClose={onCancel}
+      initialActionId="cancel"
+      actions={[
+        {
+          id: "restore",
+          label: "Restore for everyone",
+          description: "The current board is kept in Version History first.",
+          tone: "danger",
+          onSelect: onConfirm
+        },
+        { id: "cancel", label: "Cancel", description: "Nothing changes.", onSelect: onCancel }
+      ]}
+    />
+  );
+};
+
 export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
+  sharedRoomPlan = null,
   readOnly = false,
   showModal,
   setShowModal,
   snapshots,
   currentProjectName,
   onRestoreSnapshot,
-  onClearHistory
+  onClearHistory,
+  hideTaskCounts = false
 }) => {
   const { t, locale } = useI18n();
   const [pendingRestore, setPendingRestore] = useState<SnapshotView | null>(null);
@@ -254,8 +321,10 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                           <Clock size={12} />
                           {formatRelativeTime(snap.timestamp, t, locale)}
                         </time>
-                        <span aria-hidden="true">&bull;</span>
-                        <span>{pluralTasks(snap.taskCount, t)}</span>
+                        {!hideTaskCounts && <>
+                          <span aria-hidden="true">&bull;</span>
+                          <span>{pluralTasks(snap.taskCount, t)}</span>
+                        </>}
                         <span aria-hidden="true">&bull;</span>
                         <span style={{ fontFamily: "var(--jantt-font-mono)", fontSize: "11px" }} title={t("history.hashTitle")}>
                           {t("history.hashLabel", { hash: snap.hash })}
@@ -315,15 +384,26 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
         </div>
       </Modal>
 
-      {restoreTarget && (
+      {restoreTarget && sharedRoomPlan && (
+        <RoomRestoreDialog
+          current={sharedRoomPlan}
+          target={restoreTarget}
+          onConfirm={() => handleConfirmRestore(restoreTarget)}
+          onCancel={() => setPendingRestore(null)}
+        />
+      )}
+
+      {restoreTarget && !sharedRoomPlan && (
         <ConfirmDialog
           tone="danger"
           title={t("history.confirmRestore.title")}
           message={
             <>
               {t("history.confirmRestore.messageBefore")}{" "}
-              <strong>{formatAbsoluteTime(restoreTarget.timestamp, t, locale)}</strong>{" "}
-              {t("history.confirmRestore.messageAfter", { tasks: pluralTasks(restoreTarget.taskCount, t) })}
+              <strong>{formatAbsoluteTime(restoreTarget.timestamp, t, locale)}</strong>
+              {hideTaskCounts
+                ? t("history.confirmRestore.messageAfterNoCount")
+                : <>{" "}{t("history.confirmRestore.messageAfter", { tasks: pluralTasks(restoreTarget.taskCount, t) })}</>}
             </>
           }
           confirmLabel={t("history.confirmRestore.confirm")}

@@ -646,6 +646,8 @@ export interface ModalHostProps {
   showAgentApiModal: boolean;
   setShowAgentApiModal: (show: boolean) => void;
   apiAccess: UseApiAccessReturn;
+  /** The open plan hides task counts from this view-only viewer (meta.hideCounts). */
+  hideCounts?: boolean;
 }
 
 export const ModalHost: React.FC<ModalHostProps> = ({
@@ -677,7 +679,8 @@ export const ModalHost: React.FC<ModalHostProps> = ({
   shareModalRoomId,
   showAgentApiModal,
   setShowAgentApiModal,
-  apiAccess
+  apiAccess,
+  hideCounts = false
 }) => {
   const { t } = useI18n();
   // App mounts one import input for every layout; dialogs only open its picker.
@@ -909,12 +912,15 @@ export const ModalHost: React.FC<ModalHostProps> = ({
       />
 
       <VersionHistoryModal
+        readOnly={Boolean(roomSync.activeRoomId) && roomSync.activeRoomRole !== "collaborator"}
+        sharedRoomPlan={roomSync.activeRoomId ? editor.parsedData : null}
         showModal={vault.showVersionHistoryModal}
         setShowModal={vault.setShowVersionHistoryModal}
         snapshots={vault.snapshots}
         currentProjectName={project.currentProjectName}
         onRestoreSnapshot={handleRestoreSnapshot}
         onClearHistory={() => vault.clearSnapshots(project.activeProjectId)}
+        hideTaskCounts={hideCounts}
       />
 
       {/* Blocking and not dismissable: a failure leaves the account without a handle, still usable locally. */}
@@ -946,6 +952,7 @@ export const ModalHost: React.FC<ModalHostProps> = ({
           // Teams, people and counts come from the shared room itself (it may not be the open plan).
           activeView={viewport.activeView}
           selectedThemeId={viewport.selectedThemeId}
+          hideTaskCount={hideCounts && shareModalRoomId === roomSync.activeRoomId}
         />
       </DialogSlot>
 

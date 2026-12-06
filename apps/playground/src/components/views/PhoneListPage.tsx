@@ -15,7 +15,13 @@ export function usePhoneListPage(key: string, enabled: boolean) {
   return { limit, loadMore };
 }
 
-export function MoreTaskRows({ count, limit, onMore }: { count: number; limit: number; onMore: () => void }) {
+export function MoreTaskRows({ count, limit, onMore, hideCount = false }: {
+  count: number;
+  limit: number;
+  onMore: () => void;
+  /** Leaves out "(shown of total)" when the plan hides task counts from this viewer. */
+  hideCount?: boolean;
+}) {
   const { t } = useI18n();
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -32,7 +38,7 @@ export function MoreTaskRows({ count, limit, onMore }: { count: number; limit: n
   }, [count, limit, onMore]);
   if (count <= limit) return null;
   return <button ref={button} type="button" className="load-task-page" onClick={onMore}>
-    {t("list.showMore")} <span>{t("list.showMoreCount", { shown: limit, total: count })}</span>
+    {t("list.showMore")}{!hideCount && <> <span>{t("list.showMoreCount", { shown: limit, total: count })}</span></>}
   </button>;
 }
 

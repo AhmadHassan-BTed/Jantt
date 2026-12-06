@@ -48,6 +48,8 @@ interface ShareRoomModalProps {
   /** Included in the copied room link when provided. */
   activeView?: string;
   selectedThemeId?: string;
+  /** The room's plan hides task counts from this view-only member (meta.hideCounts): no task count. */
+  hideTaskCount?: boolean;
   /** @deprecated Teams and people are read from the shared room itself (the active plan may be another one). */
   planTeams?: Team[];
   /** @deprecated See `planTeams`. */
@@ -207,7 +209,8 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
   currentUserProfile,
   showToast,
   activeView,
-  selectedThemeId
+  selectedThemeId,
+  hideTaskCount = false
 }) => {
   const { t } = useI18n();
   const errorText = useCallback((err: unknown) => translateNotice(errorNotice(err, notice("cloud.unknownError")), t), [t]);
@@ -557,7 +560,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
 
   const counts = [
     t(members.length === 1 ? "cloud.membersOne" : "cloud.membersMany", { count: members.length }),
-    typeof meta?.taskCount === "number"
+    typeof meta?.taskCount === "number" && !hideTaskCount
       ? t(meta.taskCount === 1 ? "cloud.tasksOne" : "cloud.tasksMany", { count: meta.taskCount })
       : null,
     typeof meta?.noteCount === "number"
