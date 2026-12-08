@@ -106,11 +106,7 @@ export const BoardStatusesEditor: React.FC<BoardStatusesEditorProps> = ({ plan, 
   };
 
   const basesForCategory = WORKFLOW_STATUS_OPTIONS.filter((o) => BUILTIN_STATUS_CATEGORY[o.id as WorkflowStatus] === category);
-  // A ready status must be a status that is not automatic itself: a built-in or a plain board status.
-  const readyChoices = [
-    ...WORKFLOW_STATUS_OPTIONS.map((o) => ({ id: o.id, label: o.label })),
-    ...defs.filter((d) => !d.auto).map((d) => ({ id: d.id, label: d.label }))
-  ];
+  const readyChoices = readyStatusChoices(defs);
   const full = defs.length >= MAX_CUSTOM_STATUSES;
 
   const add = (event: React.FormEvent) => {
@@ -133,6 +129,10 @@ export const BoardStatusesEditor: React.FC<BoardStatusesEditorProps> = ({ plan, 
     if (base) def.base = base as WorkflowStatus;
     if (automatic) {
       const cleanGates = [...new Set(gates.filter(Boolean))];
+      if (!readyChoices.some((c) => c.id === readyStatus)) {
+        setError("Pick the status the row shows once it is ready.");
+        return;
+      }
       def.auto = { readyStatus, ...(cleanGates.length > 0 ? { gates: cleanGates } : {}) };
     }
     commit([...defs, def]);
@@ -308,6 +308,22 @@ export const BoardStatusesEditor: React.FC<BoardStatusesEditorProps> = ({ plan, 
 
 export interface BoardStatusesModalProps extends BoardStatusesEditorProps {
   onClose: () => void;
+}
+
+
+/** Categories a ready status may have: an open state, never a finished (done) or closed one. */
+const READY_CATEGORIES: ReadonlySet<StatusCategory> = new Set<StatusCategory>(["todo", "active", "waiting"]);
+
+/**
+ * The statuses an automatic status may show once ready: an open status (todo, active or waiting)
+ * that is not automatic itself, built-in or the board's own. A done or closed ready status would
+ * show a row as finished while every engine still reads it as open.
+ */
+export function readyStatusChoices(defs: ReadonlyArray<CustomStatusDef>): Array<{ id: string; label: string }> {
+  return [
+    ...WORKFLOW_STATUS_OPTIONS.filter((o) => READY_CATEGORIES.has(BUILTIN_STATUS_CATEGORY[o.id as WorkflowStatus])).map((o) => ({ id: o.id, label: o.label })),
+    ...defs.filter((d) => !d.auto && READY_CATEGORIES.has(d.category)).map((d) => ({ id: d.id, label: d.label }))
+  ];
 }
 
 export const BoardStatusesModal: React.FC<BoardStatusesModalProps> = ({ plan, onCommit, onClose }) => (

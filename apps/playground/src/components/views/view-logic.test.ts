@@ -68,7 +68,9 @@ describe("Kanban / Tasks status helpers with a board's own statuses", () => {
   const statuses = [
     { id: "sent", label: "Sent", color: "#22C55E", category: "done", base: "submitted" },
     { id: "parked", label: "Parked", color: "#64748B", category: "closed" },
-    { id: "wait-a", label: "Wait on A", color: "#F59E0B", category: "waiting", auto: { readyStatus: "sent" } }
+    { id: "go", label: "Go", color: "#16A34A", category: "active" },
+    // A ready status is an open status (a done or closed one is dropped on read).
+    { id: "wait-a", label: "Wait on A", color: "#F59E0B", category: "waiting", auto: { readyStatus: "go" } }
   ];
   const plan = (tasks: Task[]) => ({ meta: { title: "x", statuses }, tasks }) as unknown as Parameters<typeof buildBoardStatuses>[0];
   const registry = getStatusRegistry(plan([]));
@@ -92,7 +94,7 @@ describe("Kanban / Tasks status helpers with a board's own statuses", () => {
     expect(getKanbanColumn(task({ status: "parked" }), waiting)).toBe("parked");
     expect(getKanbanColumn(b, waiting)).toBe("wait-a");
     const ready = buildBoardStatuses(plan([{ ...a, status: "completed", progress: 1 }, b]));
-    expect(getKanbanColumn(b, ready)).toBe("sent");
+    expect(getKanbanColumn(b, ready)).toBe("go");
     // Without the board's statuses, an unknown status still lands in To Do.
     expect(getKanbanColumn(task({ status: "parked" }))).toBe("not-started");
   });
@@ -100,7 +102,7 @@ describe("Kanban / Tasks status helpers with a board's own statuses", () => {
   it("withPlanStatuses cleans the list and drops an empty one", () => {
     const base = plan([]) as unknown as Parameters<typeof withPlanStatuses>[0];
     const next = withPlanStatuses(base, [...statuses, { id: "Bad Id", label: "x", color: "#000", category: "todo" }] as never);
-    expect((next.meta?.statuses as unknown[]).length).toBe(3);
+    expect((next.meta?.statuses as unknown[]).length).toBe(statuses.length);
     expect(withPlanStatuses(base, []).meta).not.toHaveProperty("statuses");
   });
 });

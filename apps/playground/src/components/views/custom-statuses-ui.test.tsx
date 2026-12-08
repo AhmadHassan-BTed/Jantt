@@ -89,7 +89,8 @@ describe("board statuses editor", () => {
     act(() => form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     const readySelect = form.querySelector<HTMLFieldSetElement>("fieldset")!.querySelector<HTMLSelectElement>("select")!;
     expect(Array.from(readySelect.options).map((o) => o.value)).toContain("apply-now");
-    expect(Array.from(readySelect.options).map((o) => o.value)).toContain("parked");
+    // A closed (or done) status is never offered as the ready status.
+    expect(Array.from(readySelect.options).map((o) => o.value)).not.toContain("parked");
     act(() => setInputValue(readySelect, "apply-now"));
     act(() => Array.from(form.querySelectorAll("button")).find((b) => b.textContent === "Add gate row")!.click());
     act(() => setInputValue(q<HTMLSelectElement>('select[aria-label="Gate row 1"]'), "t1"));
