@@ -173,7 +173,30 @@
         },
         "data": {
           ".write": "auth != null && auth.token.firebase.sign_in_provider === 'github.com' && newData.exists() && data.parent().child('members/' + auth.uid + '/role').val() === 'editor'",
-          ".validate": "newData.hasChildren() && data.parent().child('meta/engineOwned').val() !== true"
+          ".validate": "newData.hasChildren() && data.parent().child('meta/engineOwned').val() !== true",
+          "meta": {
+            "statuses": {
+              ".validate": "newData.hasChildren()",
+              "$index": {
+                ".validate": "$index.matches(/^[1-3]?[0-9]$/) && newData.hasChildren(['id', 'label', 'color', 'category'])",
+                "id": { ".validate": "newData.isString() && newData.val().length <= 48 && newData.val().matches(/^[a-z0-9][a-z0-9_-]*$/)" },
+                "label": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60" },
+                "color": { ".validate": "newData.isString() && newData.val().length <= 64" },
+                "category": { ".validate": "newData.val() === 'todo' || newData.val() === 'active' || newData.val() === 'waiting' || newData.val() === 'done' || newData.val() === 'closed'" },
+                "base": { ".validate": "newData.isString() && newData.val().length <= 32" },
+                "auto": {
+                  ".validate": "newData.hasChildren(['readyStatus'])",
+                  "readyStatus": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 48" },
+                  "gates": {
+                    ".validate": "newData.hasChildren()",
+                    "$gate": { ".validate": "newData.isString() && newData.val().length <= 256" }
+                  },
+                  "$other": { ".validate": false }
+                },
+                "$other": { ".validate": false }
+              }
+            }
+          }
         },
         "$other": { ".validate": false }
       }

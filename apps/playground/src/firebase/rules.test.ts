@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { encodePlanForRtdb } from "@jantt/core";
 import rulesJson from "../../../../database.rules.json";
 import { getTrustedAvatarUrl } from "../room-storage";
 import {
@@ -747,6 +748,74 @@ describe("rooms: creation, reads, saves", () => {
     expect(db.update(bob.auth, deleteWrites)).toBe(false);
     expect(db.update(alice.auth, deleteWrites)).toBe(true);
     expect(db.get(`rooms/${ROOM}`)).toBeNull();
+  });
+});
+
+describe("rooms: the board's custom statuses (data/meta/statuses)", () => {
+  const STATUSES = [
+    { id: "apply-now", label: "Apply now", color: "#16A34A", category: "active", base: "in-progress" },
+    { id: "waiting-on-ielts", label: "Waiting on IELTS", color: "#F59E0B", category: "waiting", auto: { readyStatus: "apply-now", gates: ["t1"] } },
+    { id: "parked", label: "Parked", color: "#64748B", category: "closed" }
+  ];
+  const planWith = (statuses: unknown) => ({ ...PLAN, meta: { title: "Roadmap", statuses } });
+  const statusAt = (overrides: Record<string, unknown>) => planWith([{ ...STATUSES[0], ...overrides }]);
+
+  it("accepts a valid list from editors, as a whole plan and as a single path, and keeps its keys through the RTDB codec", () => {
+    expect(encodePlanForRtdb(planWith(STATUSES)).meta).toEqual(planWith(STATUSES).meta);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, encodePlanForRtdb(planWith(STATUSES)))).toBe(true);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data/meta/statuses`, STATUSES)).toBe(true);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data/meta/statuses/1/label`, "Waiting on the IELTS result")).toBe(true);
+    const forty = Array.from({ length: 40 }, (_, i) => ({ id: `s${i}`, label: `S ${i}`, color: "#000000", category: "todo" }));
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, planWith(forty))).toBe(true);
+    // Removing the list (or one entry) is always allowed.
+    expect(db.set(bob.auth, `rooms/${ROOM}/data/meta/statuses/0`, null)).toBe(true);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data/meta/statuses`, null)).toBe(true);
+  });
+
+  it("refuses a bad category, an extra key (entry or auto), a bad auto and a long or empty label", () => {
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ category: "doing" }))).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ onClick: "x" }))).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ auto: { readyStatus: "x", script: "y" } }))).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ auto: { gates: ["t1"] } }))).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ auto: { readyStatus: "x", gates: ["g".repeat(257)] } }))).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ label: "x".repeat(61) }))).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ label: "" }))).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ label: 7 }))).toBe(false);
+  });
+
+  it("refuses an entry missing a required field, a 41st entry and non-index keys", () => {
+    const { label: _label, ...noLabel } = STATUSES[0];
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, planWith([noLabel]))).toBe(false);
+    for (const id of ["Apply", "-apply", "a".repeat(49), "a b"]) {
+      expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ id })), id).toBe(false);
+    }
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ color: "#".repeat(65) }))).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, statusAt({ base: "b".repeat(33) }))).toBe(false);
+    const fortyOne = Array.from({ length: 41 }, (_, i) => ({ id: `s${i}`, label: `S ${i}`, color: "#000000", category: "todo" }));
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, planWith(fortyOne))).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data/meta/statuses/40`, STATUSES[0])).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data/meta/statuses/first`, STATUSES[0])).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data/meta/statuses`, "apply-now")).toBe(false);
+  });
+
+  it("an old room without statuses stays writable, and its other meta stays free-form", () => {
+    expect(db.get(`rooms/${ROOM}/data/meta/statuses`)).toBeNull();
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, { ...PLAN, meta: { title: "edited", autoColor: { strategy: "status" }, anything: { x: 1 } } })).toBe(true);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data/meta/title`, "again")).toBe(true);
+  });
+
+  it("an engine-owned room stays locked, valid statuses or not", () => {
+    db.seed(`rooms/${ROOM}/meta/engineOwned`, true);
+    for (const p of [alice, bob]) {
+      expect(db.set(p.auth, `rooms/${ROOM}/data`, planWith(STATUSES)), p.username).toBe(false);
+      expect(db.set(p.auth, `rooms/${ROOM}/data/meta/statuses`, STATUSES), p.username).toBe(false);
+    }
+  });
+
+  it("viewers and outsiders cannot write statuses", () => {
+    for (const p of [carol, dave]) {
+      expect(db.set(p.auth, `rooms/${ROOM}/data/meta/statuses`, STATUSES), p.username).toBe(false);
+    }
   });
 });
 
