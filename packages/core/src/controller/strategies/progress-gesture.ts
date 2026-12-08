@@ -1,6 +1,7 @@
 import { IGestureStrategy, DragState, GestureContext } from "../contracts";
 import { diffDays } from "../../date-math";
 import { syncTaskProgressAndStatus } from "../../utils";
+import { getStatusRegistry } from "../../custom-status";
 
 /** Minimum bar width drawn by the layout engine (px). */
 const MIN_BAR_WIDTH = 14;
@@ -24,7 +25,7 @@ export class ProgressGestureStrategy implements IGestureStrategy {
     state.lastValue = progress;
 
     // Keep ctx.data.tasks in sync with synced status (for queries, tests, and observers)
-    const synced = syncTaskProgressAndStatus({ progress }, task);
+    const synced = syncTaskProgressAndStatus({ progress }, task, getStatusRegistry(ctx.data));
     ctx.setTasks(base.map((t) => (t === task ? { ...t, ...synced } : t)));
 
     // Direct DOM fast-path:
@@ -71,7 +72,7 @@ export class ProgressGestureStrategy implements IGestureStrategy {
     const base = state.origTasks ?? ctx.data.tasks;
     const task = base.find((t) => t.id === state.taskId);
     if (task && state.lastValue !== undefined) {
-      const synced = syncTaskProgressAndStatus({ progress: state.lastValue }, task);
+      const synced = syncTaskProgressAndStatus({ progress: state.lastValue }, task, getStatusRegistry(ctx.data));
       ctx.setTasks(base.map((t) => (t === task ? { ...t, ...synced } : t)));
     }
 

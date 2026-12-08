@@ -35,6 +35,7 @@ import {
   resolveTagToAdd
 } from "./tags";
 import { getTaskStatusMeta, WORKFLOW_STATUS_OPTIONS, type WorkflowStatus } from "./status";
+import { formatResolvedStatusLabel, resolveTaskStatus, type StatusRegistry } from "./custom-status";
 import {
   collectPlanCustomAttributes,
   filterCustomAttributeKeySuggestions,
@@ -195,6 +196,11 @@ export interface TaskSidebarOptions {
    * Defaults to the standard project gap.
    */
   scheduleOptions?: ResolveScheduleOptions;
+  /**
+   * The plan's statuses (`getStatusRegistry(plan)`): the Status menu offers the board's custom
+   * statuses after the built-ins, and an automatic status shows what it resolves to now.
+   */
+  statusRegistry?: StatusRegistry;
   onSave: (updatedTask: Task) => void;
   onDelete?: (taskId: string) => void;
   onClose: () => void;
@@ -302,6 +308,7 @@ export function createTaskSidebar(options: TaskSidebarOptions): TaskSidebarInsta
     onAddNote,
     onOpenTaskNotes,
     scheduleOptions,
+    statusRegistry,
     onSave,
     onDelete,
     onClose,
@@ -470,6 +477,7 @@ export function createTaskSidebar(options: TaskSidebarOptions): TaskSidebarInsta
       taskNotes,
       uid,
       scheduleOptions,
+      statusRegistry,
       onAddNote: onAddNote ? () => onAddNote(currentTask) : undefined,
       onOpenTaskNotes: onOpenTaskNotes ? (noteId?: string) => onOpenTaskNotes(currentTask, noteId) : undefined,
       onSave: (updated) => {
@@ -751,6 +759,7 @@ interface SidebarContentProps {
   taskNotes: NoteItem[];
   uid: string;
   scheduleOptions?: ResolveScheduleOptions;
+  statusRegistry?: StatusRegistry;
   onAddNote?: () => void;
   onOpenTaskNotes?: (noteId?: string) => void;
   onSave: (task: Task) => void;
@@ -786,6 +795,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
     taskNotes,
     uid,
     scheduleOptions,
+    statusRegistry,
     onAddNote,
     onOpenTaskNotes,
     onSave,
@@ -906,6 +916,12 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
   const initialAssigneeColor = matchedInitAssignee ? matchedInitAssignee.color : "#64748B";
 
   const statusOptions: Array<[string, string]> = WORKFLOW_STATUS_OPTIONS.map(({ id }) => [id, text(STATUS_LABELS[id])]);
+  // The board's own statuses follow the built-ins, labelled and colored as the board defines them.
+  const customStatusColors = new Map<string, string>();
+  for (const opt of statusRegistry?.custom ?? []) {
+    statusOptions.push([opt.id, opt.label]);
+    customStatusColors.set(opt.id, opt.color);
+  }
   if (!initial.status) statusOptions.unshift(["", text("none")]);
   const availablePlanTags = collectPlanTags({ tasks: [task, ...allTasks] }, allTags);
   const initialTags = normalizeTagsList(task.tags);
@@ -1204,6 +1220,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
             </button>
             <div class="jantt-status-menu" id="${uid}-status-listbox" role="listbox" aria-labelledby="${labelId("status-l")}" hidden></div>
           </div>
+          <div class="jantt-status-resolved" id="jantt-sidebar-status-resolved" aria-live="polite" style="margin-top: 4px; font-size: 11px; color: var(--jantt-text-muted);" hidden></div>
         </div>
 
         <div class="jantt-form-group">
@@ -2349,8 +2366,27 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
   ).map(([val, lbl]) => ({
     value: val,
     label: lbl,
-    color: getTaskStatusMeta(val).color
+    color: customStatusColors.get(val) ?? getTaskStatusMeta(val).color
   }));
+
+  // An automatic status shows what it is right now and the rows it waits on (computed, never stored).
+  const statusResolvedEl = q<HTMLElement>("#jantt-sidebar-status-resolved");
+  const statusTasksById = new Map<string, Task>();
+  for (const t of allTasks) if (t && !t._deleted && t.id) statusTasksById.set(t.id, t);
+  const updateResolvedStatusHint = (statusValue: string) => {
+    if (!statusResolvedEl) return;
+    const opt = statusRegistry && statusValue ? statusRegistry.get(statusValue) : undefined;
+    if (!statusRegistry || !opt?.auto) {
+      statusResolvedEl.hidden = true;
+      statusResolvedEl.textContent = "";
+      return;
+    }
+    const resolved = resolveTaskStatus({ ...task, status: statusValue }, statusRegistry, statusTasksById);
+    statusResolvedEl.textContent = `→ ${formatResolvedStatusLabel(resolved, 3)}`;
+    statusResolvedEl.title = formatResolvedStatusLabel(resolved, resolved.blockers.length);
+    statusResolvedEl.hidden = false;
+  };
+  updateResolvedStatusHint(initial.status);
   const statusPickerCtrl = bindColoredSelectPicker({
     id: "status",
     picker: statusPicker,
@@ -2361,10 +2397,12 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
     dataAttr: "status",
     disabled: readOnly,
     onSelectValue: (nextStatus) => {
+      updateResolvedStatusHint(nextStatus);
       if (!progInput || !progVal || !nextStatus) return;
       const synced = syncTaskProgressAndStatus(
         { status: nextStatus },
-        { progress: parseInt(progInput.value, 10) / 100 }
+        { progress: parseInt(progInput.value, 10) / 100 },
+        statusRegistry
       );
       if (synced.progress !== undefined && synced.progress !== null) {
         const newPct = Math.round(synced.progress * 100);
@@ -2379,10 +2417,15 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
     if (!progInput || !progVal) return;
     const pVal = parseInt(progInput.value, 10);
     progVal.textContent = `${pVal}%`;
-    const synced = syncTaskProgressAndStatus({ progress: pVal / 100 }, { status: statusPickerCtrl.getValue() || undefined });
+    const synced = syncTaskProgressAndStatus(
+      { progress: pVal / 100 },
+      { status: statusPickerCtrl.getValue() || undefined },
+      statusRegistry
+    );
     const nextStatus = synced.status;
     if (nextStatus && nextStatus !== statusPickerCtrl.getValue()) {
       statusPickerCtrl.setValue(nextStatus);
+      updateResolvedStatusHint(nextStatus);
     }
   };
 
@@ -2852,7 +2895,7 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
     if (statusValue !== initial.status) statusPatch.status = statusValue || undefined;
     if (progInput && parseInt(progInput.value, 10) !== initial.progress) statusPatch.progress = parseInt(progInput.value, 10) / 100;
     if (Object.keys(statusPatch).length > 0) {
-      Object.assign(patch, syncTaskProgressAndStatus(statusPatch, task));
+      Object.assign(patch, syncTaskProgressAndStatus(statusPatch, task, statusRegistry));
     }
 
     if (notesInput && notesInput.value !== initialNotesValue) patch.notes = notesInput.value;
@@ -2936,6 +2979,8 @@ function renderDefaultSidebarContent(container: HTMLElement, props: SidebarConte
       nextTask.progress >= 1 &&
       nextTask.status !== "completed" &&
       nextTask.status !== "done" &&
+      // A board's custom status (or any id that is not built-in) is never rewritten
+      (!nextTask.status || getTaskStatusMeta(nextTask.status).isKnown) &&
       !("status" in patch)
     ) {
       nextTask.status = "completed";

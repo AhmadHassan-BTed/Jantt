@@ -573,6 +573,7 @@ export class JanttRendererEngine {
       autoColor: this.state.autoColor,
       // Same gap and working calendars as the cascade, so conflict hints match the drawn schedule
       scheduleOptions: TaskScheduleCoordinator.scheduleOptions(this.currentData),
+      statusRegistry: getStatusRegistry(this.currentData),
       customRenderer: this.currentOptions.renderDetail,
       onError: (error) => {
         this.notifyError(error);
