@@ -51,6 +51,8 @@ export interface JanttMeta {
   showBaselines?: boolean;
   autoCascade?: boolean;
   autoColor?: AutoColorConfig;
+  /** Board-defined statuses (see custom-status.ts); built-ins always exist. */
+  statuses?: import("./custom-status").CustomStatusDef[];
   timeFormat?: TimeFormat;
   calendar?: WorkingCalendar | CalendarPreset;
   useWorkingDays?: boolean;
