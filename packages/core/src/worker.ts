@@ -25,6 +25,7 @@ import type { ResourceLevelingOptions, LevelingResult } from "./resource-leveler
 import { SchedulePipeline } from "./pipeline/schedule-pipeline.js";
 import { runMonteCarloSimulation } from "./monte-carlo.js";
 import { levelResources } from "./resource-leveler.js";
+import { getStatusRegistry } from "./custom-status.js";
 
 export type WorkerTaskType = "RESOLVE_SCHEDULE" | "RUN_MONTE_CARLO" | "LEVEL_RESOURCES";
 
@@ -69,6 +70,16 @@ interface WorkerPayload {
 
 const WORKER_TASK_TYPES: ReadonlySet<string> = new Set<WorkerTaskType>(["RESOLVE_SCHEDULE", "RUN_MONTE_CARLO", "LEVEL_RESOURCES"]);
 const DEFAULT_TIMEOUT_MS = 30000;
+
+/**
+ * The request's options with the plan's status registry added, so a board's custom statuses are
+ * read as their base. A bare task list (no meta) or options that already carry one stay as they are.
+ */
+function withPlanStatusRegistry(input: JanttData | Task[], options: unknown): Record<string, unknown> {
+  const opts = (options && typeof options === "object" ? options : {}) as Record<string, unknown>;
+  if (Array.isArray(input) || opts.statusRegistry || !input.meta?.statuses) return opts;
+  return { ...opts, statusRegistry: getStatusRegistry(input) };
+}
 
 function extractTasks(input: JanttData | Task[]): Task[] {
   return Array.isArray(input) ? input : (input.tasks || []);
@@ -115,9 +126,9 @@ export function executeScheduleWorkerRequest(request: unknown): WorkerResponse {
       case "RESOLVE_SCHEDULE":
         return { id, success: true, result: resolvePlan(payload.input, payload.options as SchedulePipelineOptions) };
       case "RUN_MONTE_CARLO":
-        return { id, success: true, result: runMonteCarloSimulation(extractTasks(payload.input), payload.options as MonteCarloOptions) };
+        return { id, success: true, result: runMonteCarloSimulation(extractTasks(payload.input), withPlanStatusRegistry(payload.input, payload.options) as MonteCarloOptions) };
       case "LEVEL_RESOURCES":
-        return { id, success: true, result: levelResources(extractTasks(payload.input), payload.options as ResourceLevelingOptions) };
+        return { id, success: true, result: levelResources(extractTasks(payload.input), withPlanStatusRegistry(payload.input, payload.options) as ResourceLevelingOptions) };
     }
   } catch (err) {
     return { id, success: false, error: err instanceof Error ? err.message : String(err) };

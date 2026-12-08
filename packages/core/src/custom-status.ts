@@ -103,6 +103,9 @@ function isCategory(v: unknown): v is StatusCategory {
   return typeof v === "string" && (STATUS_CATEGORIES as ReadonlyArray<string>).includes(v);
 }
 
+/** Categories a ready status of an automatic status may have. */
+export const READY_STATUS_CATEGORIES: ReadonlyArray<StatusCategory> = ["todo", "active", "waiting"];
+
 /** True when `base` is a built-in status of `category`. */
 export function isBaseInCategory(base: unknown, category: StatusCategory): base is WorkflowStatus {
   return typeof base === "string" && BUILTIN_IDS.has(base) && BUILTIN_STATUS_CATEGORY[base as WorkflowStatus] === category;
@@ -167,7 +170,11 @@ export function normalizePlanStatuses(raw: unknown): CustomStatusDef[] {
     if (!def.auto) continue;
     const target = def.auto.readyStatus;
     const targetDef = byId.get(target);
-    const ok = target !== def.id && (BUILTIN_IDS.has(target) || (targetDef !== undefined && !targetDef.auto));
+    // The ready status must be an open one (todo, active, waiting): a done or closed ready status
+    // would show the row as finished while the engines, which read the stored status's base, do not.
+    const targetCategory = BUILTIN_IDS.has(target) ? BUILTIN_STATUS_CATEGORY[target as WorkflowStatus] : targetDef?.category;
+    const open = targetCategory === "todo" || targetCategory === "active" || targetCategory === "waiting";
+    const ok = open && target !== def.id && (BUILTIN_IDS.has(target) || (targetDef !== undefined && !targetDef.auto));
     if (!ok) delete def.auto;
   }
   return out;

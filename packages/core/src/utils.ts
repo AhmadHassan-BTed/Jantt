@@ -230,7 +230,11 @@ export function syncTaskProgressAndStatus(
   if (patch.status !== undefined) {
     const patchKind = classifyProgressStatus(patch.status, registry);
     const ruleStatus = patchKind.kind === "custom" ? patchKind.base : patch.status;
-    if (ruleStatus === "completed" || ruleStatus === "done") {
+    if (patchKind.kind === "unknown") {
+      // A status this code does not know (a board's custom status read without its registry):
+      // progress is never guessed for it, only a progress given in the same patch is kept.
+      if (patchProg !== undefined) result.progress = patchProg;
+    } else if (ruleStatus === "completed" || ruleStatus === "done") {
       result.progress = 1.0;
     } else if (ruleStatus === "not-started") {
       result.progress = 0.0;
