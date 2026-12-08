@@ -6,7 +6,8 @@ import { auditScheduleIntegrity } from "../src/schedule-health";
 import { calculateCriticalPath } from "../src/cpm";
 import { runMonteCarloSimulation } from "../src/monte-carlo";
 import { detectOverAllocations, levelResources } from "../src/resource-leveler";
-import type { Task } from "../src/types";
+import { buildAutoColorPlanContext } from "../src/auto-color";
+import type { JanttData, Task } from "../src/types";
 
 const BOARD_STATUSES = [
   { id: "apply-now", label: "Apply now", color: "#16A34A", category: "active" },
@@ -118,5 +119,67 @@ describe("engines read a custom status as its base", () => {
     expect(detectOverAllocations(tasks, { statusRegistry: registry })).toHaveLength(0);
     const leveled = levelResources(tasks, { statusRegistry: registry });
     expect(leveled.tasks.map((t) => t.status)).toEqual(["got-it", "apply-now"]);
+  });
+});
+
+describe("auto-color with custom statuses", () => {
+  const plan = (tasks: Task[], statuses: unknown = BOARD_STATUSES): JanttData =>
+    ({ meta: { statuses }, categories: {}, tasks }) as unknown as JanttData;
+
+  it("colors custom statuses with the board's color and orders the legend after the built-ins", () => {
+    const data = plan([
+      { id: "a", category: "x", start: "2026-01-01", end: "2026-01-02", status: "later" },
+      { id: "b", category: "x", start: "2026-01-01", end: "2026-01-02", status: "apply-now" },
+      { id: "c", category: "x", start: "2026-01-01", end: "2026-01-02", status: "in-progress" },
+      { id: "d", category: "x", start: "2026-01-01", end: "2026-01-02", status: "got-it" },
+      { id: "e", category: "x", start: "2026-01-01", end: "2026-01-02", status: "gone-status" }
+    ]);
+    const ctx = buildAutoColorPlanContext(data, { strategy: "status", muteCompleted: true, soonDays: 7 });
+    const b = ctx.resolve(data.tasks[1]);
+    expect(b.fillColor).toBe("#16A34A");
+    expect(b.legendId).toBe("status:apply-now");
+    expect(b.legendLabel).toBe("Apply now");
+    expect(ctx.resolve(data.tasks[3]).isMutedCompleted).toBe(true); // base completed
+    expect(ctx.resolve(data.tasks[4]).legendLabel).toBe("gone-status"); // unknown keeps raw text
+    expect(ctx.legend.map((l) => l.id)).toEqual([
+      "status:in-progress",
+      "status:apply-now",
+      "status:later",
+      "status:gone-status",
+      "done:muted"
+    ]);
+  });
+
+  it("an automatic status shows the resolved status and names the blocking row", () => {
+    const gate = { id: "g", label: "IELTS result", category: "x", start: "2026-01-01", end: "2026-01-02", status: "in-progress" } as Task;
+    const row = { id: "r", category: "x", start: "2026-01-03", end: "2026-01-04", status: "waiting-ielts", dependsOn: "g" } as Task;
+    const waiting = buildAutoColorPlanContext(plan([gate, row]), { strategy: "status", muteCompleted: true, soonDays: 7 });
+    expect(waiting.resolve(row).legendId).toBe("status:waiting-ielts");
+    expect(waiting.resolve(row).reason).toBe("Status: Waiting on IELTS (IELTS result)");
+    const doneGate = { ...gate, status: "completed" };
+    const ready = buildAutoColorPlanContext(plan([doneGate, row]), { strategy: "status", muteCompleted: true, soonDays: 7 });
+    expect(ready.resolve(row).legendId).toBe("status:apply-now");
+    expect(ready.resolve(row).fillColor).toBe("#16A34A");
+  });
+
+  it("the dependency lens treats a custom done predecessor as done and a custom blocked base as blocked", () => {
+    const statuses = [...BOARD_STATUSES, { id: "stuck", label: "Stuck", color: "#000000", category: "waiting", base: "blocked" }];
+    const data = plan(
+      [
+        { id: "a", category: "x", start: "2026-01-01", end: "2026-01-02", status: "got-it" },
+        { id: "b", category: "x", start: "2026-01-03", end: "2026-01-04", dependsOn: "a" },
+        { id: "c", category: "x", start: "2026-03-03", end: "2026-03-04", status: "stuck" }
+      ],
+      statuses
+    );
+    const ctx = buildAutoColorPlanContext(data, { strategy: "dependency", muteCompleted: false, soonDays: 7 });
+    expect(ctx.resolve(data.tasks[1]).reason).not.toMatch(/Waiting on/);
+    expect(ctx.resolve(data.tasks[2]).legendId).toBe("dep:blocked");
+  });
+
+  it("a plan without statuses colors exactly as before", () => {
+    const data = { categories: {}, tasks: [{ id: "a", category: "x", start: "2026-01-01", end: "2026-01-02", status: "weird" }] } as unknown as JanttData;
+    const r = buildAutoColorPlanContext(data, { strategy: "status", muteCompleted: true, soonDays: 7 }).resolve(data.tasks[0]);
+    expect(r).toMatchObject({ legendId: "status:weird", legendLabel: "weird", fillColor: "#64748B", reason: "Status: weird" });
   });
 });
