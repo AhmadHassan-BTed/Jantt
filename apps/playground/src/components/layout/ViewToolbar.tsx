@@ -42,6 +42,8 @@ import {
   describeTaskSort,
   getTaskPriorityMeta,
   getTaskStatusMeta,
+  getStatusRegistry,
+  type JanttData,
   getTodayISODate,
   isAutoColorActive,
   isTaskDateScopeActive,
@@ -79,6 +81,7 @@ import {
 import { ExclusionsPanel } from "./ExclusionsPanel";
 import type { SearchablePickerOption } from "./SearchableMultiSelectPicker";
 import { TaskRuleBuilder } from "./TaskRuleBuilder";
+import { BoardStatusesModal } from "../modals/BoardStatusesModal";
 
 export type ViewportWithAutoColor = ReturnType<typeof useGanttViewport> & Partial<WorksheetAutoColorControls>;
 
@@ -217,6 +220,13 @@ export interface ViewToolbarProps {
   /** Mobile Gantt Task & Category sidebar visibility state (collapsed by default on mobile). */
   showTaskSidebar?: boolean;
   onToggleTaskSidebar?: () => void;
+  /** The open plan: its own statuses label the status filter chips and are listed in Settings. */
+  plan?: JanttData | null;
+  /**
+   * Commits the plan with edited `meta.statuses` (the guarded full-plan commit). Without it, or
+   * when `readOnly` (viewers, engine-owned rooms), Settings offers no status editor.
+   */
+  onCommitPlan?: (next: JanttData) => void;
 }
 
 function Segment({ active, danger, conflict, className, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -259,8 +269,17 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
   showScaleInline = false,
   onJumpToToday,
   showTaskSidebar = false,
-  onToggleTaskSidebar
+  onToggleTaskSidebar,
+  plan = null,
+  onCommitPlan
 }) => {
+  const [isStatusEditorOpen, setIsStatusEditorOpen] = useState(false);
+  const statusRegistry = useMemo(() => getStatusRegistry(plan), [plan?.meta?.statuses]);
+  const statusMetaOf = (id: string) => {
+    const own = statusRegistry.get(id);
+    return own ? { label: own.label, color: own.color } : getTaskStatusMeta(id);
+  };
+  const canEditStatuses = Boolean(plan && onCommitPlan && !readOnly);
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
   const [isExclusionsPopoverOpen, setIsExclusionsPopoverOpen] = useState(false);
   const [mobileFilterTab, setMobileFilterTab] = useState<"include" | "exclude">("include");
@@ -639,7 +658,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
 
       {/* Positive Attribute Filter Chips */}
       {attributeFilter && attributeFilter.attributeFilter.statuses.map((stId) => {
-        const meta = getTaskStatusMeta(stId);
+        const meta = statusMetaOf(stId);
         return (
           <div key={`attr-st-${stId}`} className="toolbar-filter-chip" title={`Active status filter (${meta.label})`}>
             <span className="toolbar-cat-dot" style={{ background: meta.color }} aria-hidden="true" />
@@ -764,7 +783,7 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
         );
       })}
       {exclusions && exclusions.exclusions.attributes.statuses.map((stId) => {
-        const meta = getTaskStatusMeta(stId);
+        const meta = statusMetaOf(stId);
         return (
           <div key={`excl-st-${stId}`} className="toolbar-filter-chip is-exclusion" title={`Excluding status: ${meta.label}`}>
             <Ban size={10} aria-hidden="true" />
@@ -1890,6 +1909,10 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
             </button>
             )}
 
+            {isStatusEditorOpen && canEditStatuses && plan && onCommitPlan && (
+              <BoardStatusesModal plan={plan} onCommit={onCommitPlan} onClose={() => setIsStatusEditorOpen(false)} />
+            )}
+
             {/* Chart Settings Popover Card */}
             {isSettingsPopoverOpen && (
               <ToolbarPanel mobile={isMobile} title="Chart settings" onClose={() => setIsSettingsPopoverOpen(false)}>
@@ -1938,6 +1961,37 @@ export const ViewToolbar: React.FC<ViewToolbarProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {canEditStatuses && (
+                  <>
+                    <div className="toolbar-popover-divider" />
+                    <div className="toolbar-popover-section">
+                      <div className="toolbar-popover-label">
+                        <span>Board Statuses</span>
+                      </div>
+                      {statusRegistry.custom.length > 0 && (
+                        <div className="toolbar-board-statuses" aria-label="This board's statuses">
+                          {statusRegistry.custom.map((o) => (
+                            <span key={o.id} className="toolbar-filter-chip">
+                              <span className="toolbar-cat-dot" style={{ background: o.color }} aria-hidden="true" />
+                              <span>{o.label}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="toolbar-segmented-btn"
+                        onClick={() => {
+                          setIsSettingsPopoverOpen(false);
+                          setIsStatusEditorOpen(true);
+                        }}
+                      >
+                        Edit board statuses
+                      </button>
+                    </div>
+                  </>
+                )}
 
                 {viewport.setAutoColorStrategy && (() => {
                   const ac = normalizeAutoColorConfig(viewport.autoColor);
