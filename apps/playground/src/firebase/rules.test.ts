@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { encodePlanForRtdb } from "@jantt/core";
 import rulesJson from "../../../../database.rules.json";
 import { getTrustedAvatarUrl } from "../room-storage";
+import { sanitizeRoomPlan } from "./room-plan-sanitize";
 import {
   toPublicProfile,
   validateRoomMetadata,
@@ -810,6 +811,35 @@ describe("rooms: the board's custom statuses (data/meta/statuses)", () => {
       expect(db.set(p.auth, `rooms/${ROOM}/data`, planWith(STATUSES)), p.username).toBe(false);
       expect(db.set(p.auth, `rooms/${ROOM}/data/meta/statuses`, STATUSES), p.username).toBe(false);
     }
+  });
+
+  it("a plan with entries the rules refuse is written cleaned by the room sanitize, and passes", () => {
+    const dirty = [
+      { ...STATUSES[0], description: "an extra key" },
+      { ...STATUSES[2], label: "L".repeat(80) },
+      { id: "Bad Id", label: "Bad", color: "#000000", category: "todo" },
+      { id: "colorful", label: "Colorful", color: "#".repeat(70), category: "Active" },
+      { id: "gated", label: "Gated", color: "#000000", category: "waiting", auto: { readyStatus: "apply-now", gates: ["t1", "g".repeat(300)] } },
+      ...Array.from({ length: 41 }, (_, i) => ({ id: `s${i}`, label: `S ${i}`, color: "#000000", category: "todo" }))
+    ];
+    const raw = planWith(dirty);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, encodePlanForRtdb(raw as never))).toBe(false);
+    const cleaned = sanitizeRoomPlan(raw as never);
+    const statuses = cleaned.meta?.statuses as unknown as Array<Record<string, unknown>>;
+    expect(statuses).toHaveLength(40);
+    expect(statuses[0]).toEqual({ id: "apply-now", label: "Apply now", color: "#16A34A", category: "active", base: "in-progress" });
+    expect(statuses[1].label).toHaveLength(60);
+    expect(statuses.some((d) => d.id === "Bad Id" || d.id === "colorful")).toBe(false);
+    expect(statuses.find((d) => d.id === "gated")?.auto).toEqual({ readyStatus: "apply-now", gates: ["t1"] });
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, encodePlanForRtdb(cleaned))).toBe(true);
+  });
+
+  it("the room sanitize drops a list with nothing valid, and leaves a plan without statuses as it was", () => {
+    const none = sanitizeRoomPlan(planWith([{ id: "Nope", label: "", category: "x" }]) as never);
+    expect(none.meta && "statuses" in none.meta).toBe(false);
+    expect(db.set(bob.auth, `rooms/${ROOM}/data`, encodePlanForRtdb(none))).toBe(true);
+    expect(sanitizeRoomPlan({ ...PLAN, meta: { title: "x" } } as never).meta).toEqual({ title: "x" });
+    expect(sanitizeRoomPlan(planWith("not a list") as never).meta).toEqual({ title: "Roadmap" });
   });
 
   it("viewers and outsiders cannot write statuses", () => {
