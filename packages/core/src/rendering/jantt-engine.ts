@@ -71,6 +71,7 @@ import {
   createTooltipController
 } from "../renderers";
 import { ViewportCoordinator, ViewportCoordinationState } from "./viewport-coordinator";
+import { getStatusRegistry } from "../custom-status";
 import { TaskScheduleCoordinator, ScheduleRunOptions } from "./task-schedule-coordinator";
 
 export interface JanttInstance {
@@ -1169,7 +1170,8 @@ export class JanttRendererEngine {
         exclusions: this.state.exclusions,
         people: this.currentData.people,
         teams: this.currentData.teams,
-        criticalTaskIds: masterCriticalResult.criticalTaskIds
+        criticalTaskIds: masterCriticalResult.criticalTaskIds,
+        statusRegistry: getStatusRegistry(this.currentData)
       }
     );
     const displayTasks = sortTasks(filteredTasks, this.state.taskSort);

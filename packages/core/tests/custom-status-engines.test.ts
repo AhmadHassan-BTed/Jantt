@@ -7,6 +7,7 @@ import { calculateCriticalPath } from "../src/cpm";
 import { runMonteCarloSimulation } from "../src/monte-carlo";
 import { detectOverAllocations, levelResources } from "../src/resource-leveler";
 import { buildAutoColorPlanContext } from "../src/auto-color";
+import { collectPlanAttributes, compileTaskFilterEvaluator, getTaskFilterStatusId } from "../src/task-filter";
 import type { JanttData, Task } from "../src/types";
 
 const BOARD_STATUSES = [
@@ -181,5 +182,65 @@ describe("auto-color with custom statuses", () => {
     const data = { categories: {}, tasks: [{ id: "a", category: "x", start: "2026-01-01", end: "2026-01-02", status: "weird" }] } as unknown as JanttData;
     const r = buildAutoColorPlanContext(data, { strategy: "status", muteCompleted: true, soonDays: 7 }).resolve(data.tasks[0]);
     expect(r).toMatchObject({ legendId: "status:weird", legendLabel: "weird", fillColor: "#64748B", reason: "Status: weird" });
+  });
+});
+
+describe("task filter with custom statuses", () => {
+  const gate = { id: "g", label: "IELTS result", category: "x", start: "2026-01-01", end: "2026-01-02", status: "in-progress" } as Task;
+  const auto = { id: "r", category: "x", start: "2026-01-03", end: "2026-01-04", status: "waiting-ielts", dependsOn: "g" } as Task;
+  const custom = { id: "c", category: "x", start: "2026-01-03", end: "2026-01-04", status: "apply-now" } as Task;
+  const doneCustom = { id: "d", category: "x", start: "2026-01-03", end: "2026-01-04", status: "got-it" } as Task;
+  const unknown = { id: "u", category: "x", start: "2026-01-03", end: "2026-01-04", status: "gone-status" } as Task;
+
+  it("matches custom ids and the resolved automatic status", () => {
+    const tasks = [gate, auto, custom, doneCustom, unknown];
+    const tasksById = new Map(tasks.map((t) => [t.id, t] as const));
+    const ev = (statuses: string[]) =>
+      compileTaskFilterEvaluator({ includeAttributes: { statuses }, statusRegistry: registry, tasksById });
+    expect(tasks.filter((t) => ev(["apply-now"]).passes(t)).map((t) => t.id)).toEqual(["c"]);
+    expect(tasks.filter((t) => ev(["waiting-ielts"]).passes(t)).map((t) => t.id)).toEqual(["r"]);
+    expect(tasks.filter((t) => ev(["got-it"]).passes(t)).map((t) => t.id)).toEqual(["d"]);
+    expect(tasks.filter((t) => ev(["gone-status"]).passes(t)).map((t) => t.id)).toEqual(["u"]);
+
+    const readyMap = new Map(tasksById);
+    readyMap.set("g", { ...gate, status: "completed" });
+    expect(getTaskFilterStatusId(auto, registry, readyMap)).toBe("apply-now");
+    const readyEv = compileTaskFilterEvaluator({ includeAttributes: { statuses: ["apply-now"] }, statusRegistry: registry, tasksById: readyMap });
+    expect(readyEv.passes(auto)).toBe(true);
+  });
+
+  it("without a registry, filters behave as before", () => {
+    expect(getTaskFilterStatusId(custom)).toBe("apply-now");
+    expect(getTaskFilterStatusId({ ...custom, progress: 1 })).toBe("completed");
+    expect(getTaskFilterStatusId({ ...gate, status: "done" })).toBe("completed");
+    expect(getTaskFilterStatusId({ ...gate, status: "done" }, registry)).toBe("completed");
+  });
+
+  it("the overdue date scope reads a custom done status as done", () => {
+    const now = new Date("2026-02-01T12:00:00");
+    const ev = (statusRegistry?: typeof registry) =>
+      compileTaskFilterEvaluator({ exclusions: { dateScope: { mode: "overdue" } }, now, statusRegistry });
+    expect(ev().isExcluded(doneCustom)).toBe(true);
+    expect(ev(registry).isExcluded(doneCustom)).toBe(false);
+  });
+
+  it("status counts list custom statuses after the built-ins in board order", () => {
+    const summary = collectPlanAttributes([gate, auto, custom, doneCustom, unknown, { ...unknown, id: "u2", progress: 1 }], null, registry);
+    const ids = summary.statuses.map((s) => s.id);
+    expect(ids.slice(0, 11)).toEqual([
+      "not-started", "in-progress", "waiting", "on-hold", "attention-needed", "blocked", "submitted", "completed", "skipped", "canceled", "aborted"
+    ]);
+    expect(ids.slice(11)).toEqual(["apply-now", "waiting-ielts", "applied", "got-it", "later", "missed", "gone-status"]);
+    const count = (id: string) => summary.statuses.find((s) => s.id === id)!.count;
+    expect(count("apply-now")).toBe(1);
+    expect(count("waiting-ielts")).toBe(1);
+    expect(count("got-it")).toBe(1);
+    expect(count("completed")).toBe(1);
+    expect(summary.statuses.find((s) => s.id === "apply-now")!.label).toBe("Apply now");
+  });
+
+  it("status counts without a registry are unchanged", () => {
+    const summary = collectPlanAttributes([gate, custom]);
+    expect(summary.statuses.slice(11)).toEqual([{ id: "apply-now", label: "apply-now", color: "#64748B", count: 1 }]);
   });
 });

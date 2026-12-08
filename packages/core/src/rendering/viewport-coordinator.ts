@@ -17,6 +17,7 @@ import {
 } from "../types";
 import { diffDays, isTaskOnDate } from "../date-math";
 import { compileTaskFilterEvaluator } from "../task-filter";
+import type { StatusRegistry } from "../custom-status";
 import { buildViewportSnapshot, getTaskDisplayName, isTaskMatchingCategories } from "../utils";
 import { ChartBounds, computeChartBounds, resolveHeaderHeight } from "../layout";
 import {
@@ -72,6 +73,8 @@ export class ViewportCoordinator {
       people?: readonly Person[];
       teams?: readonly Team[];
       criticalTaskIds?: ReadonlySet<string>;
+      /** The plan's statuses: status filters match custom ids and resolved automatic statuses. */
+      statusRegistry?: StatusRegistry;
     }
   ): Task[] {
     let displayTasks = allTasks.some((t) => t._deleted) ? allTasks.filter((t) => !t._deleted) : allTasks;
@@ -89,7 +92,10 @@ export class ViewportCoordinator {
         teams: filterExtras.teams,
         criticalTaskIds: filterExtras.criticalTaskIds,
         knownTaskIds: allKnownTaskIds,
-        now: options.viewport?.currentTime
+        now: options.viewport?.currentTime,
+        ...(filterExtras.statusRegistry
+          ? { statusRegistry: filterExtras.statusRegistry, tasksById: new Map(allTasks.filter((t) => !t._deleted).map((t) => [t.id, t] as const)) }
+          : {})
       });
       if (evaluator.hasIncludeAttributes || evaluator.hasExclusions) {
         displayTasks = displayTasks.filter((t) => evaluator.passes(t));
