@@ -95,7 +95,7 @@ describe("board statuses editor", () => {
     act(() => setInputValue(q<HTMLSelectElement>('select[aria-label="Gate row 1"]'), "t1"));
     act(() => form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
 
-    const added = (last().meta?.statuses as Array<Record<string, unknown>>)[2];
+    const added = (last().meta?.statuses as unknown as Array<Record<string, unknown>>)[2];
     expect(added).toEqual({ id: "waiting-on-ielts", label: "Waiting on IELTS", color: "#64748b", category: "waiting", auto: { readyStatus: "apply-now", gates: ["t1"] } });
     expect(container.textContent).toContain('Automatic: shows "Apply now" once IELTS result is done');
   });
