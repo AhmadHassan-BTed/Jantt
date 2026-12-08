@@ -29,6 +29,7 @@ import {
   normalizeSelectedCategories,
   resolveTaskAssignee,
   isTaskDone,
+  getLogicStatus,
   filterDependsOn,
   sanitizeCssColor,
   sortTasks,
@@ -42,6 +43,7 @@ import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
 import type { DateFilterMode, CompletedFilterMode, EffectivePerson } from "../../types";
 import { deleteTasks, getPeerId, isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
 import { TaskStatusSelect, applyTaskStatus, getStatusValue, tintColor, formatShortRange } from "./KanbanView";
+import { useBoardStatuses } from "../../board-statuses";
 
 interface TasksViewProps {
   remotePresence?: RoomPresence[];
@@ -164,6 +166,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [showResourceLeveling]);
   const activeTasks = (parsedData.tasks || []).filter((t) => !t._deleted);
   const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
+  const boardStatuses = useBoardStatuses(parsedData);
 
   const filterEvaluator = React.useMemo(
     () =>
@@ -263,7 +266,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if (!requestEdit()) return;
     const task = parsedData.tasks.find(item => item.id === taskId);
     triggerHaptic(task?.milestone && status === "completed" ? "success" : "light");
-    handleChartCommit({ ...parsedData, tasks: applyTaskStatus(parsedData.tasks, taskId, status) });
+    handleChartCommit({ ...parsedData, tasks: applyTaskStatus(parsedData.tasks, taskId, status, boardStatuses.registry) });
   };
 
   const handleToggleDone = (t: Task) => handleStatusChange(t.id, isTaskDone(t) ? "in-progress" : "completed");
@@ -384,7 +387,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               {" • "}
               {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} completed
               {" • "}
-              {matchingFilteredTasks.filter((t) => !isTaskDone(t) && t.status === "in-progress").length} in progress
+              {matchingFilteredTasks.filter((t) => !isTaskDone(t) && getLogicStatus(t.status, boardStatuses.registry) === "in-progress").length} in progress
             </span>}
           </div>
         </div>
@@ -566,7 +569,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       onClick={() => setSelection({ action: "dates", ids: new Set([t.id]) })}>
                       <Calendar size={13} /> {dateLabel}
                     </button>
-                    <TaskStatusSelect task={t} value={getStatusValue(t)} disabled={isViewer} onStatusChange={status => handleStatusChange(t.id, status)} />
+                    <TaskStatusSelect task={t} value={getStatusValue(t, boardStatuses.registry)} statuses={boardStatuses} disabled={isViewer} onStatusChange={status => handleStatusChange(t.id, status)} />
                   </div>
                   <TaskPresenceTag users={remotePresence} taskId={t.id} />
                 </div>;
@@ -647,7 +650,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     <div className="tasks-todo-right">
                       <TaskStatusSelect
                         task={t}
-                        value={getStatusValue(t)}
+                        value={getStatusValue(t, boardStatuses.registry)}
+                        statuses={boardStatuses}
                         disabled={isViewer}
                         onStatusChange={(status) => handleStatusChange(t.id, status)}
                       />
@@ -701,7 +705,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     <span className="kanban-mobile-date">{formatShortRange(t.start, t.end, timeFormat)}</span>
                     {t.assignee && <span className="task-person-avatar" style={{ borderColor: assigneeInfo.avatarColor }}>{assigneeInfo.initials}</span>}
                     <span className="tasks-mobile-prog-chip">{progressPct}%</span>
-                    <TaskStatusSelect task={t} value={getStatusValue(t)} disabled={isViewer} onStatusChange={(status) => handleStatusChange(t.id, status)} />
+                    <TaskStatusSelect task={t} value={getStatusValue(t, boardStatuses.registry)} statuses={boardStatuses} disabled={isViewer} onStatusChange={(status) => handleStatusChange(t.id, status)} />
                     {renderDeleteButton(t)}
                   </div>
                   </> : <>
@@ -794,7 +798,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     {isMobile && <button type="button" className={`tasks-card-check-btn ${isCompleted ? "is-checked" : ""}`} disabled={isViewer} aria-pressed={isCompleted} aria-label={isCompleted ? "Mark as in progress" : "Mark as completed"} onClick={(e) => { e.stopPropagation(); handleToggleDone(t); }}>{isCompleted ? <Check size={11} /> : null}</button>}
                     <TaskStatusSelect
                       task={t}
-                      value={getStatusValue(t)}
+                      value={getStatusValue(t, boardStatuses.registry)}
+                      statuses={boardStatuses}
                       disabled={isViewer}
                       onStatusChange={(status) => handleStatusChange(t.id, status)}
                     />

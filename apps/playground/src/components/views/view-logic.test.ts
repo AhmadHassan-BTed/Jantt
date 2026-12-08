@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import type { Task } from "@jantt/core";
+import { getStatusRegistry, type Task } from "@jantt/core";
+import { buildBoardStatuses, withPlanStatuses } from "../../board-statuses";
 import { applyTaskStatus, getKanbanColumn, getStatusValue } from "./KanbanView";
 import { removeDependencyOn } from "./TasksView";
 import { formatFloatLabel } from "./BudgetKpiView";
@@ -60,6 +61,47 @@ describe("Kanban / Tasks status helpers", () => {
     const other = task({ id: "B" });
     const [, sameOther] = applyTaskStatus([task({ id: "A" }), other], "A", "completed");
     expect(sameOther).toBe(other);
+  });
+});
+
+describe("Kanban / Tasks status helpers with a board's own statuses", () => {
+  const statuses = [
+    { id: "sent", label: "Sent", color: "#22C55E", category: "done", base: "submitted" },
+    { id: "parked", label: "Parked", color: "#64748B", category: "closed" },
+    { id: "wait-a", label: "Wait on A", color: "#F59E0B", category: "waiting", auto: { readyStatus: "sent" } }
+  ];
+  const plan = (tasks: Task[]) => ({ meta: { title: "x", statuses }, tasks }) as unknown as Parameters<typeof buildBoardStatuses>[0];
+  const registry = getStatusRegistry(plan([]));
+
+  it("keeps a board status on the select, even on finished work, and sets progress from its base", () => {
+    expect(getStatusValue(task({ status: "sent", progress: 1 }), registry)).toBe("sent");
+    expect(getStatusValue(task({ status: "sent", progress: 1 }))).toBe("completed");
+    const [sent] = applyTaskStatus([task({ id: "A", progress: 0.2 })], "A", "sent", registry);
+    expect(sent.status).toBe("sent");
+    expect(sent.progress).toBeGreaterThanOrEqual(0.75);
+    expect(sent.progress).toBeLessThan(1);
+    const [parked] = applyTaskStatus([task({ id: "A", progress: 1 })], "A", "parked", registry);
+    expect(parked.status).toBe("parked");
+    expect(parked.progress).toBe(0);
+  });
+
+  it("places a board status in its own column and an automatic one where it resolves", () => {
+    const a = task({ id: "A", status: "in-progress" });
+    const b = task({ id: "B", status: "wait-a", dependsOn: ["A"] });
+    const waiting = buildBoardStatuses(plan([a, b]));
+    expect(getKanbanColumn(task({ status: "parked" }), waiting)).toBe("parked");
+    expect(getKanbanColumn(b, waiting)).toBe("wait-a");
+    const ready = buildBoardStatuses(plan([{ ...a, status: "completed", progress: 1 }, b]));
+    expect(getKanbanColumn(b, ready)).toBe("sent");
+    // Without the board's statuses, an unknown status still lands in To Do.
+    expect(getKanbanColumn(task({ status: "parked" }))).toBe("not-started");
+  });
+
+  it("withPlanStatuses cleans the list and drops an empty one", () => {
+    const base = plan([]) as unknown as Parameters<typeof withPlanStatuses>[0];
+    const next = withPlanStatuses(base, [...statuses, { id: "Bad Id", label: "x", color: "#000", category: "todo" }] as never);
+    expect((next.meta?.statuses as unknown[]).length).toBe(3);
+    expect(withPlanStatuses(base, []).meta).not.toHaveProperty("statuses");
   });
 });
 

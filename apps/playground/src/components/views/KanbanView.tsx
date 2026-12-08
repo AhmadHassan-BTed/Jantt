@@ -7,6 +7,7 @@ import { TaskPresenceTag } from "../cloud/RoomPresenceStack";
 import type { RoomPresence } from "../../firebase/types";
 import { Modal, ModalHeader, useMediaQuery } from "../modals/ModalHost";
 import { StatusSelect } from "../common/StatusSelect";
+import { describeTaskStatus, useBoardStatuses, type BoardStatuses } from "../../board-statuses";
 import "./board-tasks.css";
 import {
   SortAsc,
@@ -22,6 +23,7 @@ import {
   compileTaskFilterEvaluator,
   type AutoColorConfig,
   type JanttData,
+  type StatusRegistry,
   type Task,
   type TaskAttributeFilter,
   type TaskExclusionConfig,
@@ -58,29 +60,55 @@ export type WorkflowStatus = (typeof TASK_STATUS_OPTIONS)[number]["id"];
 
 const KNOWN_STATUSES = new Set<string>(TASK_STATUS_OPTIONS.map((o) => o.id));
 
-/** The status a select should show: aliases normalised, unknown values kept verbatim. */
-export function getStatusValue(task: Task): string {
-  if (isTaskDone(task)) return "completed";
+/**
+ * The status a select should show: aliases normalised, unknown values kept verbatim. A status of
+ * the board's own (`registry`) is kept as is, even on finished work (a "Sent" status of the done
+ * category stays "Sent").
+ */
+export function getStatusValue(task: Task, registry?: StatusRegistry): string {
   const raw = typeof task.status === "string" ? task.status.trim() : "";
+  if (raw && registry?.get(raw)?.custom) return raw;
+  if (isTaskDone(task)) return "completed";
   if (!raw) return "not-started";
   if (raw === "cancelled") return "canceled";
   return raw;
 }
 
-/** The board column a task lives in: finished work wins, unknown statuses fall back to To Do. */
-export function getKanbanColumn(task: Task): WorkflowStatus {
+/**
+ * The board column a task lives in: finished work wins, unknown statuses fall back to To Do. With
+ * the board's statuses, a row in one of the board's own statuses lives in that status's column, and
+ * an automatic status in the column of what it resolves to now (its ready status once every gate
+ * row is done).
+ */
+export function getKanbanColumn(task: Task, statuses?: BoardStatuses): string {
+  if (statuses && statuses.registry.custom.length > 0) {
+    const raw = typeof task.status === "string" ? task.status.trim() : "";
+    const own = raw ? statuses.registry.get(raw) : undefined;
+    if (own?.custom) return describeTaskStatus(task, statuses).resolved.id;
+  }
   if (isTaskDone(task)) return "completed";
   const status = getStatusValue(task);
   return KNOWN_STATUSES.has(status) ? (status as WorkflowStatus) : "not-started";
 }
 
-/** Returns `tasks` with one task moved to `status`, keeping progress consistent with it. */
-export function applyTaskStatus(tasks: Task[], taskId: string | ReadonlySet<string>, status: string): Task[] {
+/**
+ * Returns `tasks` with one task moved to `status`, keeping progress consistent with it. A status of
+ * the board's own (`registry`) keeps progress consistent with the built-in status it means (its base).
+ */
+export function applyTaskStatus(
+  tasks: Task[],
+  taskId: string | ReadonlySet<string>,
+  status: string,
+  registry?: StatusRegistry
+): Task[] {
+  const custom = registry?.get(status);
+  const logic = custom?.custom ? custom.base : status;
   return tasks.map((item) => {
     if (item._deleted || (typeof taskId === "string" ? item.id !== taskId : !taskId.has(item.id))) return item;
-    const next: Task = { ...item, ...syncTaskProgressAndStatus({ status }, item) };
+    const next: Task = { ...item, ...syncTaskProgressAndStatus({ status: logic }, item) };
+    if (logic !== status) next.status = status;
     // Re-opening finished work must actually re-open it (core keeps 100% for these statuses).
-    if (status !== "completed" && typeof next.progress === "number" && next.progress >= 1) {
+    if (logic !== "completed" && typeof next.progress === "number" && next.progress >= 1) {
       next.progress = 0.75;
     }
     return next;
@@ -133,6 +161,8 @@ export interface TaskStatusSelectProps {
   value: string;
   disabled?: boolean;
   optionPrefix?: string;
+  /** The board's statuses: offered in the menu, and an automatic status shown as it resolves now. */
+  statuses?: BoardStatuses;
   onStatusChange: (status: string) => void;
 }
 
@@ -142,17 +172,32 @@ export const TaskStatusSelect: React.FC<TaskStatusSelectProps> = ({
   value,
   disabled = false,
   optionPrefix = "",
+  statuses,
   onStatusChange
-}) => (
-  <StatusSelect
-    value={value}
-    disabled={disabled}
-    optionPrefix={optionPrefix}
-    ariaLabel={`Status of ${task.label || task.name || task.id}`}
-    title={disabled ? "Read-only: make a local copy to change status" : undefined}
-    onChange={onStatusChange}
-  />
-);
+}) => {
+  const hasCustom = Boolean(statuses && statuses.registry.custom.length > 0);
+  const options = React.useMemo(
+    () =>
+      statuses && hasCustom
+        ? statuses.registry.options.map((o) => ({ id: o.id, label: o.label, color: o.color, automatic: Boolean(o.auto) }))
+        : undefined,
+    [statuses, hasCustom]
+  );
+  const own = hasCustom && statuses ? statuses.registry.get(value) : undefined;
+  const described = own?.custom && statuses ? describeTaskStatus(task, statuses) : null;
+  return (
+    <StatusSelect
+      value={value}
+      options={options}
+      display={described ? { label: described.label, color: described.resolved.color, title: described.title } : undefined}
+      disabled={disabled}
+      optionPrefix={optionPrefix}
+      ariaLabel={`Status of ${task.label || task.name || task.id}`}
+      title={disabled ? "Read-only: make a local copy to change status" : undefined}
+      onChange={onStatusChange}
+    />
+  );
+};
 
 /** Keyboard activation (Enter / Space) for clickable, non-button containers. */
 export function onActivateKey(action: () => void) {
@@ -168,7 +213,7 @@ export function onActivateKey(action: () => void) {
 interface KanbanViewProps {
   remotePresence?: RoomPresence[];
   searchQuery?: string;
-  onQuickTask?: (status: WorkflowStatus) => void;
+  onQuickTask?: (status: string) => void;
   isMobile?: boolean;
   parsedData: JanttData;
   kanbanSortRules: KanbanSortRule[];
@@ -201,7 +246,15 @@ interface KanbanViewProps {
   onPromptFork?: () => void;
 }
 
-const KANBAN_COLUMNS: ReadonlyArray<{ id: WorkflowStatus; label: string; shortLabel: string }> = [
+interface KanbanColumnDef {
+  id: string;
+  label: string;
+  shortLabel: string;
+  /** Set for a column of one of the board's own statuses. */
+  color?: string;
+}
+
+const KANBAN_COLUMNS: ReadonlyArray<KanbanColumnDef> = [
   { id: "not-started", label: "To Do / Not Started", shortLabel: "To Do" },
   { id: "in-progress", label: "In Progress", shortLabel: "In Progress" },
   { id: "waiting", label: "Waiting", shortLabel: "Waiting" },
@@ -249,6 +302,19 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   onPromptFork
 }) => {
   const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
+  const boardStatuses = useBoardStatuses(parsedData);
+  const statusRegistry = boardStatuses.registry;
+  // The board's own statuses get a column each, after the built-in ones, in the board's order.
+  const kanbanColumns = React.useMemo<ReadonlyArray<KanbanColumnDef>>(
+    () =>
+      statusRegistry.custom.length === 0
+        ? KANBAN_COLUMNS
+        : [
+            ...KANBAN_COLUMNS,
+            ...statusRegistry.custom.map((o) => ({ id: o.id, label: o.label, shortLabel: o.label, color: o.color }))
+          ],
+    [statusRegistry]
+  );
   const filterEvaluator = React.useMemo(
     () =>
       compileTaskFilterEvaluator({
@@ -288,16 +354,16 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
 
   const [mobileActiveCol, setMobileActiveCol] = React.useState<string>(() => {
     const saved = storageService.getItem<{ mobileActiveCol?: string }>(STORAGE_KEYS.KANBAN_VIEW_STATE);
-    return KANBAN_COLUMNS.find(col => col.id === saved?.mobileActiveCol)?.id || "not-started";
+    return saved?.mobileActiveCol || "not-started";
   });
   React.useEffect(() => {
     storageService.setItem(STORAGE_KEYS.KANBAN_VIEW_STATE, { mobileActiveCol });
   }, [mobileActiveCol]);
-  const [limitColumn, setLimitColumn] = React.useState<WorkflowStatus | null>(null);
+  const [limitColumn, setLimitColumn] = React.useState<string | null>(null);
   const [limitDraft, setLimitDraft] = React.useState("");
   const rawLimits = parsedData.meta?.kanbanWipLimits;
   const limits = rawLimits && typeof rawLimits === "object" ? rawLimits as Record<string, unknown> : {};
-  const getLimit = (column: WorkflowStatus) => {
+  const getLimit = (column: string) => {
     const value = limits[column];
     return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
   };
@@ -310,15 +376,17 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   const [moveAnnouncement, setMoveAnnouncement] = React.useState("");
   const [sortOpen, setSortOpen] = React.useState(false);
   const [dragTaskId, setDragTaskId] = React.useState<string | null>(null);
-  const [dropColumn, setDropColumn] = React.useState<WorkflowStatus | null>(null);
+  const [dropColumn, setDropColumn] = React.useState<string | null>(null);
 
+  const columnOf = React.useCallback((t: Task) => getKanbanColumn(t, boardStatuses), [boardStatuses]);
   const tasksByColumn = React.useMemo(() => {
-    const groups = new Map<WorkflowStatus, Task[]>(KANBAN_COLUMNS.map((c) => [c.id, []]));
+    const groups = new Map<string, Task[]>(kanbanColumns.map((c) => [c.id, []]));
     for (const t of parsedData.tasks || []) {
-      if (!t._deleted) groups.get(getKanbanColumn(t))!.push(t);
+      if (t._deleted) continue;
+      (groups.get(columnOf(t)) ?? groups.get("not-started")!).push(t);
     }
     return groups;
-  }, [parsedData.tasks]);
+  }, [parsedData.tasks, kanbanColumns, columnOf]);
 
   const moveTask = (taskId: string, status: string) => {
     if (isViewer) {
@@ -326,11 +394,17 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
       return;
     }
     const task = (parsedData.tasks || []).find((t) => t.id === taskId && !t._deleted);
-    if (!task || (getKanbanColumn(task) === status && getStatusValue(task) === status)) return;
-    const statusName = TASK_STATUS_OPTIONS.find(option => option.id === status)?.label || status;
+    if (!task || (columnOf(task) === status && getStatusValue(task, statusRegistry) === status)) return;
+    const statusName = statusRegistry.get(status)?.label || status;
     setMoveAnnouncement(`${task.label || task.name || task.id} moved to ${statusName}`);
     triggerHaptic(task.milestone && status === "completed" ? "success" : "light");
-    handleChartCommit({ ...parsedData, tasks: applyTaskStatus(parsedData.tasks, taskId, status) });
+    handleChartCommit({ ...parsedData, tasks: applyTaskStatus(parsedData.tasks, taskId, status, statusRegistry) });
+  };
+
+  /** A card's select shows its column, or the board status stored on it (an automatic one shown resolved). */
+  const statusValueIn = (t: Task, columnId: string) => {
+    const stored = getStatusValue(t, statusRegistry);
+    return statusRegistry.get(stored)?.custom ? stored : columnId;
   };
 
   const endDrag = () => {
@@ -360,7 +434,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
     return isPersonSorting ? sortTasksByAssignee(sorted, effectivePeople, teams) : sorted;
   };
 
-  const columns = KANBAN_COLUMNS.map((col) => {
+  const columns = kanbanColumns.map((col) => {
     const colTasks = sortColumn(tasksByColumn.get(col.id) || []);
     const visibleTasks = colTasks.filter(isVisible);
     const nonExcludedTasks =
@@ -377,10 +451,10 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
     let insertion = -1;
     if (dropColumn === col.id && dragTaskId) {
       const dragged = parsedData.tasks.find(task => task.id === dragTaskId && !task._deleted);
-      if (dragged && getKanbanColumn(dragged) !== col.id) {
+      if (dragged && columnOf(dragged) !== col.id) {
         const candidates = new Set(visibleTasks.map(task => task.id));
         candidates.add(dragged.id);
-        const movedTasks = applyTaskStatus(parsedData.tasks.filter(task => candidates.has(task.id)), dragged.id, col.id);
+        const movedTasks = applyTaskStatus(parsedData.tasks.filter(task => candidates.has(task.id)), dragged.id, col.id, statusRegistry);
         const preview = sortColumn(movedTasks).filter(isVisible);
         insertion = preview.findIndex(task => task.id === dragged.id);
       }
@@ -394,10 +468,12 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   );
   const allBoardTasksHidden = liveTasksCount > 0 && columns.every((c) => c.visibleTasks.length === 0);
 
-  const selectedColumn = columns.find(({ col }) => col.id === mobileActiveCol);
+  // A remembered column of a status the board no longer has falls back to To Do.
+  const activeColumnId = columns.some(({ col }) => col.id === mobileActiveCol) ? mobileActiveCol : "not-started";
+  const selectedColumn = columns.find(({ col }) => col.id === activeColumnId);
   const visibleColumnId = searchQuery.trim() && !selectedColumn?.visibleTasks.length
-    ? columns.find(column => column.visibleTasks.length)?.col.id || mobileActiveCol
-    : mobileActiveCol;
+    ? columns.find(column => column.visibleTasks.length)?.col.id || activeColumnId
+    : activeColumnId;
   const page = usePhoneListPage(JSON.stringify([visibleColumnId, searchQuery, dateFilterMode, selectedPersonFilter, selectedCategoryFilter, attributeFilter, exclusions, exclusionBehavior, completedFilterMode]), isMobile && !isFoldable);
   const placeholder = <div className="board-drop-slot" aria-hidden="true" />;
   return (
@@ -564,6 +640,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
             }}
           >
             <div className="kanban-col-header">
+              {col.color && <span className="kanban-cat-dot" style={{ background: sanitizeCssColor(col.color, "var(--jantt-accent)") }} aria-hidden="true" />}
               <span className="kanban-col-title">{col.shortLabel}</span>
               {/* The total doubles as the WIP-limit button, which view-only viewers cannot use anyway. */}
               {!hideCounts && <button type="button" className={`kanban-col-count board-wip-limit ${getLimit(col.id) && count > getLimit(col.id)! ? "is-over" : ""}`}
@@ -642,7 +719,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                       <div className="kanban-mobile-row-bottom">
                         <span className="kanban-mobile-date">{shortRange}</span>
                         {t.assignee && <span className="task-person-avatar" style={{ borderColor: assigneeInfo.avatarColor }}>{assigneeInfo.initials}</span>}
-                        <span className="kanban-mobile-status-wrap"><TaskStatusSelect task={t} value={col.id} disabled={isViewer} optionPrefix="" onStatusChange={(status) => moveTask(t.id, status)} /></span>
+                        <span className="kanban-mobile-status-wrap"><TaskStatusSelect task={t} value={statusValueIn(t, col.id)} statuses={boardStatuses} disabled={isViewer} optionPrefix="" onStatusChange={(status) => moveTask(t.id, status)} /></span>
                       </div>
                     </> : <>
                     <div className="kanban-card-top">
@@ -745,7 +822,8 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                     <div className="kanban-card-footer">
                       <TaskStatusSelect
                         task={t}
-                        value={col.id}
+                        value={statusValueIn(t, col.id)}
+                        statuses={boardStatuses}
                         disabled={isViewer}
                         optionPrefix="Move to: "
                         onStatusChange={(status) => moveTask(t.id, status)}
@@ -778,7 +856,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
           handleChartCommit({ ...parsedData, meta: { ...parsedData.meta, kanbanWipLimits: nextLimits } });
           setLimitColumn(null);
         }}>
-          <label>{KANBAN_COLUMNS.find(col => col.id === limitColumn)?.shortLabel} column capacity
+          <label>{kanbanColumns.find(col => col.id === limitColumn)?.shortLabel} column capacity
             <input data-autofocus type="number" min={1} step={1} placeholder="Unlimited" value={limitDraft}
               onChange={event => setLimitDraft(event.target.value)} />
           </label>

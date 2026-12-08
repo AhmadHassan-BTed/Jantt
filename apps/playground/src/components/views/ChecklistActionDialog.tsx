@@ -23,6 +23,7 @@ import { OptionCombobox, type OptionComboboxItem } from "../common/OptionCombobo
 import { StatusSelect } from "../common/StatusSelect";
 import { TaskColorPicker } from "../common/TaskColorPicker";
 import { applyTaskStatus, getStatusValue } from "./KanbanView";
+import { useBoardStatuses } from "../../board-statuses";
 
 export const checklistActions = {
   status: "Set status",
@@ -51,6 +52,14 @@ interface Props {
 export function ChecklistActionDialog({ selection, plan, people, onCommit, onDelete, onClose }: Props) {
   const { action, ids } = selection;
   const tasks = plan.tasks.filter(task => !task._deleted && ids.has(task.id));
+  const { registry: statusRegistry } = useBoardStatuses(plan);
+  const statusOptions = useMemo(
+    () =>
+      statusRegistry.custom.length > 0
+        ? statusRegistry.options.map((o) => ({ id: o.id, label: o.label, color: o.color, automatic: Boolean(o.auto) }))
+        : undefined,
+    [statusRegistry]
+  );
   const first = tasks[0];
   const single = tasks.length === 1;
   const title = action === "dates" ? "Edit dates" : checklistActions[action];
@@ -79,7 +88,7 @@ export function ChecklistActionDialog({ selection, plan, people, onCommit, onDel
     if (action === "shift") return "1";
     if (action === "category") return first?.category || categoryItems[0]?.value || "";
     if (action === "color") return single ? sanitizeCssColor(first?.color) || "" : "";
-    if (action === "status") return first ? getStatusValue(first) : "not-started";
+    if (action === "status") return first ? getStatusValue(first, statusRegistry) : "not-started";
     if (action === "assignee" && single) return people.find(person => person.id === first.assignee || person.name === first.assignee)?.id || first.assignee || "";
     return "";
   });
@@ -97,7 +106,7 @@ export function ChecklistActionDialog({ selection, plan, people, onCommit, onDel
     if (action === "delete") { onDelete(ids); onClose(); return; }
     let next: Task[];
     let nextCategories = plan.categories;
-    if (action === "status") next = applyTaskStatus(plan.tasks, ids, value);
+    if (action === "status") next = applyTaskStatus(plan.tasks, ids, value, statusRegistry);
     else {
       let invalid = false;
       const nextStartVal = combine(startDate, startTime);
@@ -150,6 +159,7 @@ export function ChecklistActionDialog({ selection, plan, people, onCommit, onDel
           <span className="task-action-field-label">Status</span>
           <StatusSelect
             value={value}
+            options={statusOptions}
             ariaLabel="Bulk task status"
             className="task-action-status-select"
             onChange={(nextStatus) => setValue(nextStatus)}
