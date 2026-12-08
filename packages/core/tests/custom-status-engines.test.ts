@@ -7,6 +7,8 @@ import { calculateCriticalPath } from "../src/cpm";
 import { runMonteCarloSimulation } from "../src/monte-carlo";
 import { detectOverAllocations, levelResources } from "../src/resource-leveler";
 import { buildAutoColorPlanContext } from "../src/auto-color";
+import { validate } from "../src/validator";
+import { cleanPlanForSharing, compressPlanToUrlPayload, decompressPlanFromUrlPayload } from "../src/share-coder";
 import { collectPlanAttributes, compileTaskFilterEvaluator, getTaskFilterStatusId } from "../src/task-filter";
 import type { JanttData, Task } from "../src/types";
 
@@ -242,5 +244,59 @@ describe("task filter with custom statuses", () => {
   it("status counts without a registry are unchanged", () => {
     const summary = collectPlanAttributes([gate, custom]);
     expect(summary.statuses.slice(11)).toEqual([{ id: "apply-now", label: "apply-now", color: "#64748B", count: 1 }]);
+  });
+});
+
+describe("validator and share links with custom statuses", () => {
+  const base = (extra: Record<string, unknown>, status = "apply-now") => ({
+    meta: { title: "Board", ...extra },
+    categories: { x: { label: "X", color: "#3B82F6" } },
+    tasks: [{ id: "a", category: "x", start: "2026-01-01", end: "2026-01-02", status }]
+  });
+
+  it("accepts custom status ids defined in meta.statuses without warnings", () => {
+    const result = validate(base({ statuses: BOARD_STATUSES }));
+    expect(result.valid).toBe(true);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("warns (never errors) on a status defined nowhere", () => {
+    const result = validate(base({}, "gone-status"));
+    expect(result.valid).toBe(true);
+    expect(result.warnings?.map((w) => [w.code, w.path])).toEqual([["UNKNOWN_STATUS", "tasks[0].status"]]);
+    expect(validate(base({}, "done")).warnings).toEqual([]);
+    expect(validate(base({}, "in-progress")).warnings).toEqual([]);
+  });
+
+  it("warns on bad meta.statuses entries and keeps the plan valid", () => {
+    const result = validate(
+      base({
+        statuses: [
+          { id: "apply-now", label: "Apply now", color: "red;x", category: "active", base: "completed" },
+          { id: "apply-now", label: "Dup", category: "active" },
+          { id: "completed", label: "Shadow", category: "done" },
+          { id: "auto-bad", label: "Auto", category: "waiting", auto: { readyStatus: "auto-bad" } }
+        ]
+      })
+    );
+    expect(result.valid).toBe(true);
+    expect(result.warnings?.map((w) => [w.code, w.path])).toEqual([
+      ["INVALID_COLOR", "meta.statuses[0].color"],
+      ["SCHEMA_MISMATCH", "meta.statuses[0].base"],
+      ["SCHEMA_MISMATCH", "meta.statuses[1]"],
+      ["SCHEMA_MISMATCH", "meta.statuses[2]"],
+      ["SCHEMA_MISMATCH", "meta.statuses[3].auto"]
+    ]);
+    expect(validate(base({ statuses: "nope" }, "in-progress")).warnings?.map((w) => w.path)).toEqual(["meta.statuses"]);
+  });
+
+  it("share links keep meta.statuses and custom status values", () => {
+    const plan = base({ statuses: BOARD_STATUSES }) as unknown as JanttData;
+    const cleaned = cleanPlanForSharing(plan);
+    expect(cleaned.meta?.statuses).toEqual(BOARD_STATUSES);
+    expect(cleaned.tasks[0].status).toBe("apply-now");
+    const decoded = decompressPlanFromUrlPayload(compressPlanToUrlPayload(plan));
+    expect(decoded?.meta?.statuses).toEqual(BOARD_STATUSES);
+    expect(decoded?.tasks[0].status).toBe("apply-now");
   });
 });
