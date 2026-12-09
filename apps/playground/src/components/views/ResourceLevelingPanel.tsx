@@ -3,7 +3,7 @@ import { AllocationHeatmap } from "./AllocationHeatmap";
 import "./health.css";
 import { useI18n } from "../../i18n/I18nProvider";
 import { validationMessage } from "../../i18n/diagnostics";
-import { createCalendar, detectOverAllocations, hasDependencyCycle, levelResources, resolvePersonById, resolveSchedule, validate, type JanttData, type LevelingAdjustment, type LevelingResult, type Task } from "@jantt/core";
+import { createCalendar, detectOverAllocations, getStatusRegistry, hasDependencyCycle, levelResources, resolvePersonById, resolveSchedule, validate, type JanttData, type LevelingAdjustment, type LevelingResult, type Task } from "@jantt/core";
 
 interface Props {
   data: JanttData;
@@ -45,13 +45,16 @@ export const ResourceLevelingPanel: React.FC<Props> = ({ data, onCommit, readOnl
       people: data.people, useWorkingDays: data.meta?.useWorkingDays, defaultGapDays: data.meta?.defaultGapDays,
       defaultCapacity: data.meta?.defaultResourceCapacity, resourceCapacities: data.meta?.resourceCapacities };
   }, [data]);
+  // The board's statuses: a custom "in progress" status pins its row like the built-in one. Kept out of
+  // `options` (it carries functions); the worker builds it again from `meta.statuses`.
+  const statusRegistry = React.useMemo(() => getStatusRegistry(data), [data]);
   const allocation = React.useMemo(() => {
     const validation = validate(data);
     const problem = validation.errors.find((issue) => ["MISSING_TASKS", "INVALID_TASK_OBJECT", "MISSING_TASK_ID", "DUPLICATE_TASK_ID", "INVALID_DATE_FORMAT", "INVALID_DATE_RANGE", "INVALID_DEPENDENCY"].includes(issue.code))
       || validation.warnings?.find((warning) => warning.code === "INVALID_CALENDAR");
     if (problem) return { conflicts: [], error: validationMessage(problem, false, locale, t) };
-    return { conflicts: detectOverAllocations(data.tasks, options), error: "" };
-  }, [data, options, locale, t]);
+    return { conflicts: detectOverAllocations(data.tasks, { ...options, statusRegistry }), error: "" };
+  }, [data, options, statusRegistry, locale, t]);
   const resources = React.useMemo(() => {
     const map = new Map<string, { id: string; name: string }>();
     for (const task of data.tasks) {
@@ -111,7 +114,7 @@ export const ResourceLevelingPanel: React.FC<Props> = ({ data, onCommit, readOnl
     resolveSchedule(data.tasks, { ...options, diagnostics });
     if (diagnostics.length) { setError({ key: "health.leveling.scheduleError", detail: diagnostics.join(" ") }); return; }
     if (typeof Worker === "undefined") {
-      try { acceptResult(levelResources(data.tasks, options)); }
+      try { acceptResult(levelResources(data.tasks, { ...options, statusRegistry })); }
       catch (err) { setError({ key: "health.leveling.workerError", detail: err instanceof Error ? err.message : String(err) }); }
       return;
     }
@@ -134,7 +137,7 @@ export const ResourceLevelingPanel: React.FC<Props> = ({ data, onCommit, readOnl
         worker.terminate();
         workerRef.current = null;
       };
-      worker.postMessage({ tasks: data.tasks, options });
+      worker.postMessage({ tasks: data.tasks, options, statuses: data.meta?.statuses });
     } catch (err) {
       workerRef.current?.terminate();
       workerRef.current = null;

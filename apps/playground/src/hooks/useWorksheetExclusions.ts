@@ -3,6 +3,7 @@ import {
   collectPlanAttributes,
   collectPlanCategories,
   countActiveExclusionRules,
+  getStatusRegistry,
   hasActiveExclusions,
   isTaskMatchingAssignees,
   normalizeTaskDateScope,
@@ -120,8 +121,9 @@ export function useWorksheetExclusions(
   );
 
   const resolvedSummary = useMemo(
-    () => attributeSummary ?? collectPlanAttributes(parsedData?.tasks, criticalTaskIds),
-    [attributeSummary, parsedData?.tasks, criticalTaskIds]
+    () => attributeSummary ?? collectPlanAttributes(parsedData?.tasks, criticalTaskIds, getStatusRegistry(parsedData)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [attributeSummary, parsedData?.tasks, parsedData?.meta?.statuses, criticalTaskIds]
   );
 
   const { validCategories, hasUncategorized, validAssignees } = useMemo(() => {

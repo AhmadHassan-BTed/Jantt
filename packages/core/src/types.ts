@@ -51,6 +51,8 @@ export interface JanttMeta {
   showBaselines?: boolean;
   autoCascade?: boolean;
   autoColor?: AutoColorConfig;
+  /** Board-defined statuses (see custom-status.ts); built-ins always exist. */
+  statuses?: import("./custom-status").CustomStatusDef[];
   timeFormat?: TimeFormat;
   calendar?: WorkingCalendar | CalendarPreset;
   useWorkingDays?: boolean;
@@ -278,6 +280,8 @@ export interface ValidationError {
     | "INVALID_COLOR"
     /** A reference to an entity that does not exist (e.g. a note attached to a missing task). */
     | "DANGLING_REFERENCE"
+    /** A task status that is neither built-in nor defined in `meta.statuses` (a warning only). */
+    | "UNKNOWN_STATUS"
     | "SCHEMA_MISMATCH";
 }
 

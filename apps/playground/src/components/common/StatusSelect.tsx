@@ -5,14 +5,33 @@ import { taskStatusLabel } from "../../i18n/status";
 import { Check, ChevronDown } from "lucide-react";
 import { WORKFLOW_STATUS_OPTIONS, getTaskStatusMeta } from "@jantt/core";
 
+/** One status a picker offers (a built-in or one of the board's own). */
+export interface StatusSelectOption {
+  id: string;
+  label: string;
+  color: string;
+  /** The status is automatic ("until ready"): shown with a hint in the menu. */
+  automatic?: boolean;
+}
+
 export interface StatusSelectProps {
   value: string;
+  /** The statuses offered, in order (default: the built-ins). Pass the board's registry options. */
+  options?: ReadonlyArray<StatusSelectOption>;
+  /** What the closed control shows instead of the option's own label/color (an automatic status resolved now). */
+  display?: { label: string; color: string; title?: string };
   disabled?: boolean;
   optionPrefix?: string;
   ariaLabel: string;
   title?: string;
   className?: string;
   onChange: (status: string) => void;
+}
+
+/** A built-in status still carrying its default English label is shown in the UI language; a board's own label is shown as written. */
+function builtInLabel(t: Parameters<typeof taskStatusLabel>[0], opt: StatusSelectOption): string {
+  const meta = getTaskStatusMeta(opt.id);
+  return meta.isKnown && opt.label === meta.label ? taskStatusLabel(t, opt.id) : opt.label;
 }
 
 interface MenuCoords {
@@ -34,6 +53,8 @@ export const StatusSelect: React.FC<StatusSelectProps> = ({
   ariaLabel,
   title,
   className = "kanban-status-select",
+  options: offered,
+  display,
   onChange
 }) => {
   const { t } = useI18n();
@@ -45,18 +66,24 @@ export const StatusSelect: React.FC<StatusSelectProps> = ({
   const listboxId = useId();
 
   const options = useMemo(() => {
-    const known = WORKFLOW_STATUS_OPTIONS.some((opt) => opt.id === value);
-    const list: Array<{ id: string; label: string; color: string; isUnknown?: boolean }> = WORKFLOW_STATUS_OPTIONS.map(
-      (opt) => ({ id: opt.id, label: taskStatusLabel(t, opt.id), color: opt.color })
-    );
+    const base: ReadonlyArray<StatusSelectOption> = offered ?? WORKFLOW_STATUS_OPTIONS;
+    const known = base.some((opt) => opt.id === value);
+    const list: Array<StatusSelectOption & { isUnknown?: boolean }> = base.map((opt) => ({
+      id: opt.id,
+      label: builtInLabel(t, opt),
+      color: opt.color,
+      automatic: opt.automatic
+    }));
     if (!known && value) {
       list.unshift({ id: value, label: value, color: getTaskStatusMeta(value).color, isUnknown: true });
     }
     return list;
-  }, [value, t]);
+  }, [value, offered, t]);
 
   const currentMeta = getTaskStatusMeta(value);
-  const selectedLabel = options.find((opt) => opt.id === value)?.label ?? currentMeta.label;
+  const selectedOption = options.find((opt) => opt.id === value);
+  const selectedLabel = display?.label ?? selectedOption?.label ?? currentMeta.label;
+  const selectedColor = display?.color ?? selectedOption?.color ?? currentMeta.color;
 
   const updateCoords = () => {
     const btn = triggerRef.current;
@@ -197,6 +224,7 @@ export const StatusSelect: React.FC<StatusSelectProps> = ({
             <span className="jantt-status-opt-label">
               {optionPrefix}
               {opt.label}
+              {opt.automatic && <span className="jantt-status-opt-auto"> (automatic)</span>}
             </span>
             {isSelected && <Check size={12} className="jantt-status-check" aria-hidden="true" />}
           </button>
@@ -212,13 +240,13 @@ export const StatusSelect: React.FC<StatusSelectProps> = ({
         type="button"
         className={`${className} jantt-status-trigger is-colored-status`}
         data-status={value}
-        style={{ "--status-accent": currentMeta.color } as React.CSSProperties}
+        style={{ "--status-accent": selectedColor } as React.CSSProperties}
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         aria-label={ariaLabel}
-        title={title}
+        title={title ?? display?.title}
         onClick={(e) => {
           e.stopPropagation();
           if (open) setOpen(false);

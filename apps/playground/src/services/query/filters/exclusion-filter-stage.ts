@@ -11,7 +11,9 @@ export class ExclusionFilterStage implements ITaskFilterStage {
       exclusions: context.exclusions,
       people: context.effectivePeople || [],
       teams: context.teams || [],
-      criticalTaskIds: context.criticalTaskIds
+      criticalTaskIds: context.criticalTaskIds,
+      statusRegistry: context.statusRegistry,
+      tasksById: context.tasksById
     });
     return !evaluator.isExcluded(task);
   }

@@ -1,6 +1,7 @@
 import { useI18n } from "../../i18n/I18nProvider";
 import React, { useMemo } from "react";
-import { getDatePart, isTaskDone, isValidISODate, toEpochMinutes, type JanttData } from "@jantt/core";
+import { getDatePart, getStatusRegistry, isValidISODate, toEpochMinutes, type JanttData } from "@jantt/core";
+import { isRowDone } from "../../board-statuses";
 
 const MONTH_YEAR: Intl.DateTimeFormatOptions = { month: "short", year: "numeric", timeZone: "UTC" };
 
@@ -12,10 +13,11 @@ export function TimelineHeading({ data, onHealth, hideCounts = false }: { data: 
   const { t, formatDate } = useI18n();
   const summary = useMemo(() => {
     let total = 0, done = 0, start = "", end = "", minM = Infinity, maxM = -Infinity;
+    const statusRegistry = getStatusRegistry(data);
     for (const task of data.tasks) {
       if (task._deleted) continue;
       total++;
-      if (isTaskDone(task)) done++;
+      if (isRowDone(task, statusRegistry)) done++;
       if (isValidISODate(task.start)) {
         const m = toEpochMinutes(task.start);
         if (m < minM) { minM = m; start = getDatePart(task.start); }

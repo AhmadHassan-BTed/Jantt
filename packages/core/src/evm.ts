@@ -18,6 +18,7 @@ import { diffDays, getTodayISODate, isValidISODate } from "./date-math";
 import { getTaskDependencyRelations } from "./dependencies";
 import { isTaskDone } from "./utils";
 import { isDependencySatisfied } from "./schedule-health";
+import { toLogicTask, type StatusRegistry } from "./custom-status";
 
 export interface EVMOptions {
   /**
@@ -27,6 +28,11 @@ export interface EVMOptions {
   statusDate?: string;
   /** @deprecated Ignored: earned value does not depend on dependency gap spacing. */
   defaultGapDays?: number;
+  /**
+   * The plan's statuses (`getStatusRegistry(plan)`): a board's custom status is read as its base
+   * built-in status. Without it, an id that is not built-in reads as not started.
+   */
+  statusRegistry?: StatusRegistry;
 }
 
 /** EVM metrics plus the context needed to interpret them honestly. */
@@ -72,7 +78,10 @@ function plannedFraction(start: string, end: string, statusDate: string): number
 export function calculateEVM(tasks: Task[], options?: EVMOptions): EVMAnalysis {
   const taskMetrics = new Map<string, TaskEVMMetrics>();
 
-  const liveTasks = (Array.isArray(tasks) ? tasks : []).filter((t) => t && !t._deleted);
+  const statusRegistry = options?.statusRegistry;
+  const liveTasks = (Array.isArray(tasks) ? tasks : [])
+    .filter((t) => t && !t._deleted)
+    .map((t) => (statusRegistry ? toLogicTask(t, statusRegistry) : t));
 
   // 1. Determine Status Date (T_status)
   const requestedDate = typeof options?.statusDate === "string" ? options.statusDate.trim() : "";

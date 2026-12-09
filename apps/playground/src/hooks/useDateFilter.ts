@@ -8,9 +8,9 @@ import {
   type TimeScale,
   compileTaskFilterEvaluator,
   getTodayISODate,
-  isTaskDone,
   normalizeSelectedCategories
 } from "@jantt/core";
+import { isRowDone, useBoardStatuses } from "../board-statuses";
 import type { DateFilterMode, CompletedFilterMode, ActiveView, EffectivePerson } from "../types";
 import type { ExclusionBehavior } from "./useWorksheetExclusions";
 import { STORAGE_KEYS } from "../constants";
@@ -150,6 +150,9 @@ export function useDateFilter({
     [parsedData]
   );
 
+  const boardStatuses = useBoardStatuses(parsedData);
+  const statusRegistry = boardStatuses.registry;
+
   const filterEvaluator = useMemo(
     () =>
       compileTaskFilterEvaluator({
@@ -158,9 +161,11 @@ export function useDateFilter({
         people: effectivePeople,
         teams,
         criticalTaskIds,
-        knownTaskIds
+        knownTaskIds,
+        statusRegistry: boardStatuses.registry,
+        tasksById: boardStatuses.tasksById
       }),
-    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds, knownTaskIds]
+    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds, knownTaskIds, boardStatuses]
   );
 
   const isAttributeFiltering = filterEvaluator.hasIncludeAttributes;
@@ -246,7 +251,7 @@ export function useDateFilter({
 
   const isTaskHidden = useCallback(
     (task: Task): boolean => {
-      if (completedFilterMode === "filter" && isTaskDone(task)) return true;
+      if (completedFilterMode === "filter" && isRowDone(task, statusRegistry)) return true;
       if (isExclusionFiltering && exclusionBehavior === "hide" && isTaskExcluded(task)) return true;
       if (hasActiveIncludeFilter && dateFilterBehavior === "hide" && !isTaskMatchingInclude(task)) return true;
       if (isCriticalOnlyActive && (!criticalTaskIds || !criticalTaskIds.has(task.id))) return true;
@@ -254,6 +259,7 @@ export function useDateFilter({
     },
     [
       completedFilterMode,
+      statusRegistry,
       isExclusionFiltering,
       exclusionBehavior,
       isTaskExcluded,
@@ -268,7 +274,7 @@ export function useDateFilter({
   const isTaskDimmed = useCallback(
     (task: Task): boolean => {
       if (isTaskHidden(task)) return false;
-      if (completedFilterMode === "dim" && isTaskDone(task)) return true;
+      if (completedFilterMode === "dim" && isRowDone(task, statusRegistry)) return true;
       if (isExclusionFiltering && exclusionBehavior === "dim" && isTaskExcluded(task)) return true;
       if (hasActiveIncludeFilter && dateFilterBehavior === "dim" && !isTaskMatchingInclude(task)) return true;
       return false;
@@ -276,6 +282,7 @@ export function useDateFilter({
     [
       isTaskHidden,
       completedFilterMode,
+      statusRegistry,
       isExclusionFiltering,
       exclusionBehavior,
       isTaskExcluded,
@@ -290,10 +297,10 @@ export function useDateFilter({
     return (parsedData.tasks || [])
       .filter((t) => !t._deleted)
       .filter((t) => {
-        if (completedFilterMode === "filter" && isTaskDone(t)) return false;
+        if (completedFilterMode === "filter" && isRowDone(t, statusRegistry)) return false;
         return isTaskMatchingActiveFilter(t);
       }).length;
-  }, [parsedData, completedFilterMode, isTaskMatchingActiveFilter]);
+  }, [parsedData, completedFilterMode, isTaskMatchingActiveFilter, statusRegistry]);
 
   const excludedTasksCount = useMemo(() => {
     if (!parsedData || !isExclusionFiltering) return 0;

@@ -71,6 +71,7 @@ import {
   createTooltipController
 } from "../renderers";
 import { ViewportCoordinator, ViewportCoordinationState } from "./viewport-coordinator";
+import { getStatusRegistry } from "../custom-status";
 import { TaskScheduleCoordinator, ScheduleRunOptions } from "./task-schedule-coordinator";
 
 export interface JanttInstance {
@@ -572,6 +573,7 @@ export class JanttRendererEngine {
       autoColor: this.state.autoColor,
       // Same gap and working calendars as the cascade, so conflict hints match the drawn schedule
       scheduleOptions: TaskScheduleCoordinator.scheduleOptions(this.currentData),
+      statusRegistry: getStatusRegistry(this.currentData),
       customRenderer: this.currentOptions.renderDetail,
       onError: (error) => {
         this.notifyError(error);
@@ -1169,7 +1171,8 @@ export class JanttRendererEngine {
         exclusions: this.state.exclusions,
         people: this.currentData.people,
         teams: this.currentData.teams,
-        criticalTaskIds: masterCriticalResult.criticalTaskIds
+        criticalTaskIds: masterCriticalResult.criticalTaskIds,
+        statusRegistry: getStatusRegistry(this.currentData)
       }
     );
     const displayTasks = sortTasks(filteredTasks, this.state.taskSort);

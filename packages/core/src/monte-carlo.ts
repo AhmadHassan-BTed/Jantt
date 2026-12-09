@@ -28,6 +28,7 @@ import {
 } from "./dependencies";
 import { getEffectiveGap, isTaskDone } from "./utils";
 import { DEFAULT_GAP_DAYS } from "./constants";
+import { toLogicTask, type StatusRegistry } from "./custom-status";
 
 export interface TaskPertDistribution {
   optimistic: number; // O (days)
@@ -54,6 +55,11 @@ export interface MonteCarloOptions {
    * (default: DEFAULT_GAP_DAYS, the resolver's own default).
    */
   defaultGapDays?: number;
+  /**
+   * The plan's statuses (`getStatusRegistry(plan)`): a board's custom status is read as its base
+   * built-in status. Without it, an id that is not built-in reads as not started.
+   */
+  statusRegistry?: StatusRegistry;
 }
 
 export interface PercentileResult {
@@ -276,7 +282,10 @@ export function runMonteCarloSimulation(
   tasks: Task[],
   options?: MonteCarloOptions
 ): MonteCarloResult {
-  const liveTasks = (Array.isArray(tasks) ? tasks : []).filter((t) => t && !t._deleted);
+  const statusRegistry = options?.statusRegistry;
+  const liveTasks = (Array.isArray(tasks) ? tasks : [])
+    .filter((t) => t && !t._deleted)
+    .map((t) => (statusRegistry ? toLogicTask(t, statusRegistry) : t));
   if (liveTasks.length === 0) {
     return {
       iterations: 0,

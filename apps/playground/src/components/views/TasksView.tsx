@@ -30,7 +30,7 @@ import {
   normalizeTagsList,
   normalizeSelectedCategories,
   resolveTaskAssignee,
-  isTaskDone,
+  getLogicStatus,
   filterDependsOn,
   sanitizeCssColor,
   sortTasks,
@@ -44,6 +44,7 @@ import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
 import type { DateFilterMode, CompletedFilterMode, EffectivePerson } from "../../types";
 import { deleteTasks, getPeerId, isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
 import { TaskStatusSelect, applyTaskStatus, getStatusValue, tintColor, formatShortRange } from "./KanbanView";
+import { isRowDone, useBoardStatuses } from "../../board-statuses";
 
 interface TasksViewProps {
   remotePresence?: RoomPresence[];
@@ -167,6 +168,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [showResourceLeveling]);
   const activeTasks = (parsedData.tasks || []).filter((t) => !t._deleted);
   const autoColorCtx = React.useMemo(() => buildAutoColorPlanContext(parsedData, autoColor), [parsedData, autoColor]);
+  const boardStatuses = useBoardStatuses(parsedData);
 
   const filterEvaluator = React.useMemo(
     () =>
@@ -175,9 +177,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
         exclusions,
         people: effectivePeople,
         teams,
-        criticalTaskIds
+        criticalTaskIds,
+        statusRegistry: boardStatuses.registry,
+        tasksById: boardStatuses.tasksById
       }),
-    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds]
+    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds, boardStatuses]
   );
 
   const isPersonFiltering =
@@ -206,7 +210,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     (Array.isArray(t.tags) && t.tags.some((tag) => asLower(tag).includes(normalizedSearchQuery)));
 
   const matchingFilteredTasks = activeTasks.filter((t) => {
-    if (completedFilterMode === "filter" && isTaskDone(t)) return false;
+    if (completedFilterMode === "filter" && isRowDone(t, boardStatuses.registry)) return false;
     if (filterEvaluator.isExcluded(t)) return false;
     if (dateFilterMode !== "all" && !isTaskMatchingDateFilter(t)) return false;
     if (isPersonFiltering && !isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams)) return false;
@@ -241,7 +245,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }
 
   if (completedFilterMode === "filter") {
-    tasksToDisplay = tasksToDisplay.filter((t) => !isTaskDone(t));
+    tasksToDisplay = tasksToDisplay.filter((t) => !isRowDone(t, boardStatuses.registry));
   }
 
   if (normalizedSearchQuery) {
@@ -266,10 +270,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if (!requestEdit()) return;
     const task = parsedData.tasks.find(item => item.id === taskId);
     triggerHaptic(task?.milestone && status === "completed" ? "success" : "light");
-    handleChartCommit({ ...parsedData, tasks: applyTaskStatus(parsedData.tasks, taskId, status) });
+    handleChartCommit({ ...parsedData, tasks: applyTaskStatus(parsedData.tasks, taskId, status, boardStatuses.registry) });
   };
 
-  const handleToggleDone = (t: Task) => handleStatusChange(t.id, isTaskDone(t) ? "in-progress" : "completed");
+  const handleToggleDone = (t: Task) => handleStatusChange(t.id, isRowDone(t, boardStatuses.registry) ? "in-progress" : "completed");
 
   const deleteSelected = (ids: Set<string>) => {
     if (!requestEdit()) return;
@@ -361,7 +365,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               ? `${matchingFilteredTasks.length} of ${activeTasks.length} tasks`
               : `${matchingFilteredTasks.length} tasks`}
             {" • "}
-            {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} done
+            {matchingFilteredTasks.filter((t) => isRowDone(t, boardStatuses.registry)).length} done
           </span>}
           <div className="tasks-mobile-controls">
             <div className="tasks-mode-group" role="group" aria-label={tr("tasks.layout")}>
@@ -383,9 +387,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
               {matchingFilteredTasks.length} task{matchingFilteredTasks.length === 1 ? "" : "s"}
               {hasActiveConstraint ? ` of ${activeTasks.length} matching active filters` : " in project"}
               {" • "}
-              {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} completed
+              {matchingFilteredTasks.filter((t) => isRowDone(t, boardStatuses.registry)).length} completed
               {" • "}
-              {matchingFilteredTasks.filter((t) => !isTaskDone(t) && t.status === "in-progress").length} in progress
+              {matchingFilteredTasks.filter((t) => !isRowDone(t, boardStatuses.registry) && getLogicStatus(t.status, boardStatuses.registry) === "in-progress").length} in progress
             </span>}
           </div>
         </div>
@@ -467,7 +471,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         const pageTasks = tasksToDisplay.length > page.limit ? tasksToDisplay.slice(0, page.limit) : tasksToDisplay;
         const moreRows = <MoreTaskRows count={tasksToDisplay.length} limit={page.limit} onMore={page.loadMore} hideCount={hideCounts} />;
         const describeDim = (t: Task) => {
-          const isCompleted = isTaskDone(t);
+          const isCompleted = isRowDone(t, boardStatuses.registry);
           const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
           const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
           const isDateMatch = isTaskMatchingDateFilter(t);
@@ -567,7 +571,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       onClick={() => setSelection({ action: "dates", ids: new Set([t.id]) })}>
                       <Calendar size={13} /> {dateLabel}
                     </button>
-                    <TaskStatusSelect task={t} value={getStatusValue(t)} disabled={isViewer} onStatusChange={status => handleStatusChange(t.id, status)} />
+                    <TaskStatusSelect task={t} value={getStatusValue(t, boardStatuses.registry)} statuses={boardStatuses} disabled={isViewer} onStatusChange={status => handleStatusChange(t.id, status)} />
                   </div>
                   <TaskPresenceTag users={remotePresence} taskId={t.id} />
                 </div>;
@@ -648,7 +652,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     <div className="tasks-todo-right">
                       <TaskStatusSelect
                         task={t}
-                        value={getStatusValue(t)}
+                        value={getStatusValue(t, boardStatuses.registry)}
+                        statuses={boardStatuses}
                         disabled={isViewer}
                         onStatusChange={(status) => handleStatusChange(t.id, status)}
                       />
@@ -702,7 +707,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     <span className="kanban-mobile-date">{formatShortRange(t.start, t.end, timeFormat, locale)}</span>
                     {t.assignee && <span className="task-person-avatar" style={{ borderColor: assigneeInfo.avatarColor }}>{assigneeInfo.initials}</span>}
                     <span className="tasks-mobile-prog-chip">{progressPct}%</span>
-                    <TaskStatusSelect task={t} value={getStatusValue(t)} disabled={isViewer} onStatusChange={(status) => handleStatusChange(t.id, status)} />
+                    <TaskStatusSelect task={t} value={getStatusValue(t, boardStatuses.registry)} statuses={boardStatuses} disabled={isViewer} onStatusChange={(status) => handleStatusChange(t.id, status)} />
                     {renderDeleteButton(t)}
                   </div>
                   </> : <>
@@ -795,7 +800,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     {isMobile && <button type="button" className={`tasks-card-check-btn ${isCompleted ? "is-checked" : ""}`} disabled={isViewer} aria-pressed={isCompleted} aria-label={isCompleted ? tr("tasks.markInProgress") : tr("tasks.markCompleted")} onClick={(e) => { e.stopPropagation(); handleToggleDone(t); }}>{isCompleted ? <Check size={11} /> : null}</button>}
                     <TaskStatusSelect
                       task={t}
-                      value={getStatusValue(t)}
+                      value={getStatusValue(t, boardStatuses.registry)}
+                      statuses={boardStatuses}
                       disabled={isViewer}
                       onStatusChange={(status) => handleStatusChange(t.id, status)}
                     />

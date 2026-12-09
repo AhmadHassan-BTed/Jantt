@@ -1,4 +1,4 @@
-import type { Task, TaskAttributeFilter, TaskExclusionConfig, Team } from "@jantt/core";
+import type { StatusRegistry, Task, TaskAttributeFilter, TaskExclusionConfig, Team } from "@jantt/core";
 import type { DateFilterMode, CompletedFilterMode, EffectivePerson } from "../../types";
 
 export interface TaskQueryContext {
@@ -15,6 +15,10 @@ export interface TaskQueryContext {
   teams?: Team[];
   completedFilterMode: CompletedFilterMode;
   searchQuery?: string;
+  /** The board's statuses (getStatusRegistry(plan)): custom statuses filter by their own id and meaning. */
+  statusRegistry?: StatusRegistry;
+  /** Live rows by id, so an automatic status filters under what it resolves to now. */
+  tasksById?: ReadonlyMap<string, Task>;
 }
 
 /**

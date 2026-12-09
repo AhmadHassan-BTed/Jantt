@@ -25,6 +25,7 @@ import {
 import { getTaskStatusMeta, WORKFLOW_STATUS_OPTIONS } from "./status";
 import { resolveTaskAssignee } from "./team-resolver";
 import { isTaskDone, sanitizeCssColor } from "./utils";
+import { formatResolvedStatusLabel, getLogicStatus, getStatusRegistry, resolveTaskStatus } from "./custom-status";
 
 export { parseCssColorToRgb, toHexColorInputValue };
 
@@ -250,6 +251,8 @@ export function buildAutoColorPlanContext(
   const active = config.strategy !== "off";
   const muteCompleted = config.muteCompleted;
   const activeTasks = (data.tasks || []).filter((t) => t && !t._deleted);
+  // The board's statuses: a custom status reads as its base (done, blocked) and colors by its own color.
+  const statusRegistry = getStatusRegistry(data);
 
   const legendBuckets = new Map<string, AutoColorLegendEntry>();
   const touchLegend = (id: string, label: string, color: string) => {
@@ -266,7 +269,7 @@ export function buildAutoColorPlanContext(
       const catColor = getManualCategoryColor(data, task.category, fallbackColor);
       const savedManualColor = sanitizeCssColor(task.color);
       const manualColor = savedManualColor ?? catColor;
-      const done = isTaskDone(task);
+      const done = isTaskDone(task, statusRegistry);
       const fillColor = done ? MUTED_COMPLETED_COLOR : manualColor;
       return {
         fillColor,
@@ -354,7 +357,7 @@ export function buildAutoColorPlanContext(
   const resolveLensSignal = (
     task: Task
   ): { color: string; legendId: string; legendLabel: string; reason: string } => {
-    const done = isTaskDone(task);
+    const done = isTaskDone(task, statusRegistry);
 
     switch (config.strategy) {
       case "category": {
@@ -383,7 +386,7 @@ export function buildAutoColorPlanContext(
         const metrics = criticalResult?.metrics.get(task.id);
         const isCrit =
           hasLinks && (Boolean(criticalResult?.criticalTaskIds.has(task.id)) || (metrics !== undefined && metrics.totalFloat <= 0));
-        const incompletePreds = preds.filter((pid) => !isTaskDone(taskById.get(pid)));
+        const incompletePreds = preds.filter((pid) => !isTaskDone(taskById.get(pid), statusRegistry));
 
         if (isCrit) {
           const suffix = incompletePreds.length > 0 ? ` · waiting on ${incompletePreds.length}` : succs.length > 0 ? ` · unlocks ${succs.length}` : "";
@@ -394,7 +397,7 @@ export function buildAutoColorPlanContext(
             reason: `Critical chain driver (0d buffer${suffix})`
           };
         }
-        if (task.status === "blocked" || (!done && incompletePreds.length > 0)) {
+        if (getLogicStatus(task.status, statusRegistry) === "blocked" || (!done && incompletePreds.length > 0)) {
           return {
             color: "#A855F7",
             legendId: "dep:blocked",
@@ -578,6 +581,19 @@ export function buildAutoColorPlanContext(
       }
 
       case "status": {
+        // An automatic status shows what it resolves to now (its ready status once its rows are done).
+        const resolved = resolveTaskStatus(task, statusRegistry, taskById);
+        if (resolved.known && (resolved.custom || resolved.automatic)) {
+          const builtin = resolved.custom ? null : getTaskStatusMeta(resolved.id);
+          const label = builtin ? builtin.label : resolved.label;
+          const reasonLabel = resolved.blockers.length > 0 ? formatResolvedStatusLabel(resolved) : builtin ? builtin.sidebarLabel : resolved.label;
+          return {
+            color: builtin ? builtin.color : resolved.color,
+            legendId: `status:${resolved.id}`,
+            legendLabel: label,
+            reason: `Status: ${reasonLabel}`
+          };
+        }
         const meta = getTaskStatusMeta(task.status);
         return {
           color: meta.color,
@@ -626,7 +642,7 @@ export function buildAutoColorPlanContext(
     const catColor = getManualCategoryColor(data, task.category, fallbackColor);
     const savedManualColor = sanitizeCssColor(task.color);
     const manualColor = savedManualColor ?? catColor;
-    const done = isTaskDone(task);
+    const done = isTaskDone(task, statusRegistry);
 
     if (done && muteCompleted) {
       return {
@@ -675,7 +691,11 @@ export function buildAutoColorPlanContext(
     dependency: ["dep:critical", "dep:blocked", "dep:gatekeeper", "dep:chained", "dep:independent", "done:muted"],
     time: ["time:overdue", "time:active", "time:soon", "time:future", "time:done-late", "time:done-on-time", "done:muted"],
     importance: ["imp:critical", "imp:high", "imp:standard", "imp:low", "done:muted"],
-    status: [...WORKFLOW_STATUS_OPTIONS.map((o) => `status:${o.id}`), "done:muted"]
+    status: [
+      ...WORKFLOW_STATUS_OPTIONS.map((o) => `status:${o.id}`),
+      ...statusRegistry.custom.map((o) => `status:${o.id}`),
+      "done:muted"
+    ]
   };
 
   const orderList = STRATEGY_ORDER[config.strategy];

@@ -20,6 +20,7 @@ import {
 import { CALENDAR_PRESETS, normalizeWorkingDays, isSupportedRegion } from "./calendar";
 import { getEffectiveGap, sanitizeCssColor } from "./utils";
 import { DEFAULT_GAP_DAYS } from "./constants";
+import { getStatusRegistry, normalizePlanStatuses } from "./custom-status";
 
 const DEPENDENCY_SUGGESTION =
   "Use a task id ('task-a'), typed shorthand ('task-a:SS+2d'), or an object { \"id\": \"task-a\", \"type\": \"FS\", \"lag\": 0 } (lag within ±3650 days).";
@@ -105,6 +106,52 @@ export function validate(json: unknown): ValidationResult {
     Object.keys(data.categories).forEach((catKey) => definedCategories.add(catKey));
   }
   const namedCalendars = isPlainObject(data.calendars) ? data.calendars : {};
+  // Built-in statuses plus the board's own (meta.statuses); an unknown status id only warns.
+  const statusRegistry = getStatusRegistry(isPlainObject(data.meta) ? (data as { meta: { statuses?: unknown } }) : null);
+
+  /** Checks meta.statuses (tolerated when malformed: bad entries are dropped on read). */
+  const checkPlanStatuses = (raw: unknown) => {
+    if (raw === undefined || raw === null) return;
+    const entries = listEntries(raw);
+    if (!entries || (!Array.isArray(raw) && !entries.every(([k]) => /^\d+$/.test(k)))) {
+      warnings.push({
+        path: "meta.statuses",
+        code: "SCHEMA_MISMATCH",
+        message: "meta.statuses must be a list of custom statuses; it is ignored.",
+        suggestion: "Use \"statuses\": [ { \"id\": \"apply-now\", \"label\": \"Apply now\", \"color\": \"#16A34A\", \"category\": \"active\" } ]."
+      });
+      return;
+    }
+    const kept = new Map(normalizePlanStatuses(raw).map((d) => [d.id, d] as const));
+    const seen = new Set<string>();
+    for (const [key, item] of entries) {
+      const path = `meta.statuses[${key}]`;
+      const id = isPlainObject(item) && typeof item.id === "string" ? item.id.trim() : "";
+      const def = kept.get(id);
+      if (!def || seen.has(id)) {
+        warnings.push({
+          path,
+          code: "SCHEMA_MISMATCH",
+          message: seen.has(id)
+            ? `Custom status '${preview(id)}' is defined more than once; only the first definition is used.`
+            : `Custom status ${id ? `'${preview(id)}'` : "without an id"} is not usable and is ignored: it needs a lowercase id (letters, digits, '-' or '_') not taken by a built-in status, a label and a category (todo, active, waiting, done, closed).`,
+          suggestion: "Give each custom status a unique id such as \"apply-now\", a label and a category, or remove the entry."
+        });
+        continue;
+      }
+      seen.add(id);
+      const entry = item as Record<string, unknown>;
+      if (entry.color !== undefined && entry.color !== def.color) {
+        warnings.push({ path: `${path}.color`, code: "INVALID_COLOR", message: `Custom status '${id}' has an unusable color '${preview(entry.color)}'; a default color is used.`, suggestion: "Use a hex color such as '#16A34A'." });
+      }
+      if (entry.base !== undefined && entry.base !== def.base) {
+        warnings.push({ path: `${path}.base`, code: "SCHEMA_MISMATCH", message: `Custom status '${id}' has base '${preview(entry.base)}', which is not a built-in status of category '${def.category}'; the category's default is used.`, suggestion: "Set 'base' to a built-in status of the same category, or remove it." });
+      }
+      if (entry.auto !== undefined && entry.auto !== null && !def.auto) {
+        warnings.push({ path: `${path}.auto`, code: "SCHEMA_MISMATCH", message: `Custom status '${id}' is automatic but its ready status is missing, unknown, automatic or itself; it is used as a plain status.`, suggestion: "Set auto.readyStatus to another status id that is not automatic." });
+      }
+    }
+  };
 
   /** Checks a calendar reference (preset name, named calendar or inline object). */
   const checkCalendarRef = (value: unknown, path: string, taskId?: string) => {
@@ -266,6 +313,7 @@ export function validate(json: unknown): ValidationResult {
           checkDateYear(meta.targetDate, "meta.targetDate");
         }
         checkBaselineSnapshots(meta.baselines);
+        checkPlanStatuses(meta.statuses);
         if (meta.defaultGapDays !== undefined && meta.defaultGapDays !== null &&
             (typeof meta.defaultGapDays !== "number" || !Number.isFinite(meta.defaultGapDays))) {
           warnings.push({
@@ -428,6 +476,17 @@ export function validate(json: unknown): ValidationResult {
         code: "UNKNOWN_CATEGORY",
         message: `Task '${taskId || `index ${index}`}' references category '${task.category}', but '${task.category}' is not defined in the top-level 'categories' map (known: ${Array.from(definedCategories).join(", ")}).`,
         suggestion: `Define "${task.category}": { "label": "...", "color": "#hex" } in the 'categories' object or assign a defined category.`
+      });
+    }
+
+    // Status: built-in or defined in meta.statuses; anything else still loads (raw text, read as not started)
+    if (typeof task.status === "string" && task.status.trim() && !statusRegistry.get(task.status)) {
+      warnings.push({
+        path: `${path}.status`,
+        taskId,
+        code: "UNKNOWN_STATUS",
+        message: `Task '${taskId || `index ${index}`}' has status '${preview(task.status)}', which is neither a built-in status nor defined in meta.statuses; it is shown as written and counts as not started.`,
+        suggestion: "Use a built-in status (e.g. 'in-progress', 'completed') or define the status in meta.statuses."
       });
     }
 

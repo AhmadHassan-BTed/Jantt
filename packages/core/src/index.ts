@@ -15,6 +15,7 @@ export * from "./constants";
 export * from "./utils";
 export * from "./tags";
 export * from "./status";
+export * from "./custom-status";
 export * from "./custom-fields";
 export * from "./field-options";
 export * from "./auto-color";

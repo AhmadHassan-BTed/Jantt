@@ -14,7 +14,6 @@ import {
   purgeTombstones,
   readTimestamp,
   reconcilePlans,
-  sanitizePlanForJson,
   generateRoomId
 } from "@jantt/core";
 import { getTrustedAvatarUrl, isValidRoomId } from "../room-storage";
@@ -58,6 +57,9 @@ import {
   type FullRoomPayload,
   type RoomTeam
 } from "./dtos";
+
+import { sanitizeRoomPlan } from "./room-plan-sanitize";
+export { sanitizeRoomPlan } from "./room-plan-sanitize";
 
 /** Field limits mirror database.rules.json (titles and team names 200, display names 256). */
 const MAX_TITLE_LENGTH = 200;
@@ -271,7 +273,7 @@ export async function createRoom(
 
   const roomId = generateRoomId();
   const now = new Date().toISOString();
-  const sanitizedData = sanitizePlanForJson(initialData);
+  const sanitizedData = sanitizeRoomPlan(initialData);
   const taskCount = sanitizedData.tasks?.length || 0;
   const noteCount = sanitizedData.notes?.length || 0;
 
@@ -849,8 +851,8 @@ interface PlanPart {
 /** A part sanitized exactly as the whole-plan save sanitizes it inside a plan. */
 function sanitizePart(part: Pick<PlanPart, "kind" | "sub">, value: unknown): unknown {
   if (value === undefined) return undefined;
-  if (part.kind === "task") return sanitizePlanForJson({ tasks: [value] } as unknown as JanttData).tasks[0];
-  const plan = sanitizePlanForJson({ tasks: [], meta: { [part.sub as string]: value } } as unknown as JanttData);
+  if (part.kind === "task") return sanitizeRoomPlan({ tasks: [value] } as unknown as JanttData).tasks[0];
+  const plan = sanitizeRoomPlan({ tasks: [], meta: { [part.sub as string]: value } } as unknown as JanttData);
   return ((plan.meta ?? {}) as Record<string, unknown>)[part.sub as string];
 }
 
@@ -1066,8 +1068,8 @@ export async function saveRoomDataAtomic(
   options: SaveRoomDataOptions = {}
 ): Promise<{ success: boolean; revision: number; data: JanttData }> {
   assertRoomId(roomId);
-  const incoming = sanitizePlanForJson(updatedData);
-  const base = baseData ? sanitizePlanForJson(baseData) : undefined;
+  const incoming = sanitizeRoomPlan(updatedData);
+  const base = baseData ? sanitizeRoomPlan(baseData) : undefined;
   const clientId = user.username
     ? `@${user.username}`
     : user.displayUsername
@@ -1098,7 +1100,7 @@ export async function saveRoomDataAtomic(
       return encodePlanForRtdb(incoming);
     }
 
-    const remote = sanitizePlanForJson(decodePlanFromRtdb(raw as JanttData));
+    const remote = sanitizeRoomPlan(decodePlanFromRtdb(raw as JanttData));
     if (isSamePlanData(remote, incoming) || (base && isSamePlanData(incoming, base))) {
       // Already saved, or no local edits since the base: keep the server copy as is.
       unchanged = true;
@@ -1128,7 +1130,7 @@ export async function saveRoomDataAtomic(
 
     const merging = Boolean(base) && !isSamePlanData(remote, base);
     const written = merging
-      ? sanitizePlanForJson(withRoomOtherPartValues(reconcilePlans(base, incoming, remote, { clientId }), remote).data)
+      ? sanitizeRoomPlan(withRoomOtherPartValues(reconcilePlans(base, incoming, remote, { clientId }), remote).data)
       : incoming;
     nextData = withRoomDeletions(written, remote);
     if (merging) {

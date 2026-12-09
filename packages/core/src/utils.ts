@@ -1,6 +1,27 @@
 import { Task, ViewportOptions, TimeScale, TimeFormat, LinkRoutingStyle, RowHeightMode, AutoColorConfig, DayShadingConfig, TaskSortConfig, JanttMeta } from "./types";
 import { DAY_WIDTH_MIN, DAY_WIDTH_MAX, DEFAULT_GAP_DAYS, SCALE_DAY_WIDTHS } from "./constants";
 import { MINUTES_PER_DAY } from "./date-math";
+import type { StatusRegistry } from "./custom-status";
+import { WORKFLOW_STATUS_OPTIONS } from "./status";
+
+/** Built-in status ids and the aliases the progress rules read ("done", "cancelled"). */
+const BUILTIN_PROGRESS_STATUS_IDS = new Set<string>([...WORKFLOW_STATUS_OPTIONS.map((o) => o.id), "done", "cancelled"]);
+
+/**
+ * How the progress rules read a status: a built-in (or empty) status as itself; a board's custom
+ * status (known to `registry`) as its base, without ever rewriting the stored id; any other id
+ * (a custom status whose board is not known here, a typo) is left alone.
+ */
+function classifyProgressStatus(
+  status: unknown,
+  registry: StatusRegistry | undefined
+): { kind: "builtin" } | { kind: "custom"; base: string } | { kind: "unknown" } {
+  const raw = typeof status === "string" ? status.trim() : "";
+  if (!raw || BUILTIN_PROGRESS_STATUS_IDS.has(raw)) return { kind: "builtin" };
+  const opt = registry?.get(raw);
+  if (opt && opt.custom) return { kind: "custom", base: opt.base };
+  return { kind: "unknown" };
+}
 
 /**
  * Escapes HTML characters to prevent XSS. Safe for element text and quoted attribute values.
@@ -182,10 +203,15 @@ function normalizeProgress(value: unknown): number | undefined {
  * The result never contradicts itself: "in-progress" and "submitted" stay below 100%
  * (so isTaskDone() agrees with the status), "submitted" is at least 75%, and a non-finite
  * progress in the patch is dropped instead of being written to the task.
+ *
+ * A status that is not built-in is never rewritten by a progress change. Pass the plan's status
+ * `registry` so a custom status follows its base's progress rule; without it (or for an id the
+ * registry does not know) the status is left alone.
  */
 export function syncTaskProgressAndStatus(
   patch: Partial<Task>,
-  currentTask?: Partial<Task>
+  currentTask?: Partial<Task>,
+  registry?: StatusRegistry
 ): Partial<Task> {
   const result: Partial<Task> = { ...patch };
   const patchProg = normalizeProgress(patch.progress);
@@ -200,15 +226,21 @@ export function syncTaskProgressAndStatus(
       ? patch.status
       : currentTask?.status ?? "not-started";
 
-  // Case 1: Status explicitly provided in patch
+  // Case 1: Status explicitly provided in patch (a board's custom status follows its base's rule)
   if (patch.status !== undefined) {
-    if (patch.status === "completed" || patch.status === "done") {
+    const patchKind = classifyProgressStatus(patch.status, registry);
+    const ruleStatus = patchKind.kind === "custom" ? patchKind.base : patch.status;
+    if (patchKind.kind === "unknown") {
+      // A status this code does not know (a board's custom status read without its registry):
+      // progress is never guessed for it, only a progress given in the same patch is kept.
+      if (patchProg !== undefined) result.progress = patchProg;
+    } else if (ruleStatus === "completed" || ruleStatus === "done") {
       result.progress = 1.0;
-    } else if (patch.status === "not-started") {
+    } else if (ruleStatus === "not-started") {
       result.progress = 0.0;
-    } else if (patch.status === "submitted") {
+    } else if (ruleStatus === "submitted") {
       result.progress = Math.min(0.99, Math.max(0.75, currentProg || 0.75));
-    } else if (patch.status === "in-progress") {
+    } else if (ruleStatus === "in-progress") {
       if (patchProg === undefined) {
         result.progress = currentProg <= 0 || currentProg >= 1.0 ? 0.25 : currentProg;
       } else {
@@ -219,7 +251,7 @@ export function syncTaskProgressAndStatus(
     } else if (currentProg >= 1.0) {
       // Skipped / Canceled tasks moved from 100% Completed reset to 0%; paused/blocked states re-open at 75%.
       result.progress =
-        patch.status === "skipped" || patch.status === "canceled" || patch.status === "cancelled"
+        ruleStatus === "skipped" || ruleStatus === "canceled" || ruleStatus === "cancelled"
           ? 0.0
           : 0.75;
     }
@@ -228,8 +260,14 @@ export function syncTaskProgressAndStatus(
   else if (patchProg !== undefined) {
     const p = patchProg;
     result.progress = p;
+    const currentKind = classifyProgressStatus(currentStatus, registry);
 
-    if (p >= 1.0) {
+    if (currentKind.kind === "unknown") {
+      // A status this code does not know (a board's custom status) is never rewritten.
+    } else if (currentKind.kind === "custom") {
+      // A custom status keeps its id; progress keeps inside its base's range.
+      result.progress = clampProgressForBase(p, currentKind.base);
+    } else if (p >= 1.0) {
       result.status = "completed";
     } else if (p <= 0) {
       result.status = "not-started";
@@ -249,13 +287,37 @@ export function syncTaskProgressAndStatus(
 }
 
 /**
+ * Progress a custom status of base `base` may hold: base completed is 100%, base submitted 75-99%,
+ * base in-progress below 100%; any other base keeps the value.
+ */
+function clampProgressForBase(p: number, base: string): number {
+  if (base === "completed") return 1.0;
+  if (base === "submitted") return Math.min(0.99, Math.max(0.75, p));
+  if (base === "in-progress") return Math.min(0.99, p);
+  return p;
+}
+
+/**
  * Reconciles a full task snapshot (`{ status, progress }`) so 100% progress always
  * adjusts `status` to `"completed"` (unless already `"done"`/`"completed"`), and
- * `"completed"`/`"done"` tasks ensure `progress: 1.0`.
+ * `"completed"`/`"done"` tasks ensure `progress: 1.0`. A status that is not built-in is never
+ * rewritten: with the plan's `registry`, a custom status keeps its progress inside its base's range
+ * (base completed: 100%, submitted: 75-99%, in-progress: below 100%); an unknown one is left alone.
  */
-export function reconcileTaskStatusAndProgress(task: Partial<Task>): Partial<Task> {
+export function reconcileTaskStatusAndProgress(task: Partial<Task>, registry?: StatusRegistry): Partial<Task> {
   const progress = normalizeProgress(task.progress);
   const rawStatus = typeof task.status === "string" ? task.status.trim() : "";
+  const kind = classifyProgressStatus(rawStatus, registry);
+
+  // A status this code does not know (a board's custom status) is never rewritten.
+  if (kind.kind === "unknown") return {};
+  if (kind.kind === "custom") {
+    const target = clampProgressForBase(progress ?? 0, kind.base);
+    const next: Partial<Task> = {};
+    if (task.status !== rawStatus) next.status = rawStatus;
+    if (target !== (progress ?? 0)) next.progress = target;
+    return next;
+  }
 
   if (rawStatus === "completed" || rawStatus === "done") {
     const next: Partial<Task> = {};
@@ -281,11 +343,19 @@ export function reconcileTaskStatusAndProgress(task: Partial<Task>): Partial<Tas
 
 /**
  * Checks if a task is completed or done, either via status ("completed" or "done")
- * or via progress reaching 100% (1.0 or >= 1).
+ * or via progress reaching 100% (1.0 or >= 1). With the plan's status `registry`, a custom
+ * status whose base is "completed" counts done too.
  */
-export function isTaskDone(task?: { status?: string; progress?: number | null } | null): boolean {
+export function isTaskDone(
+  task?: { status?: string; progress?: number | null } | null,
+  registry?: StatusRegistry
+): boolean {
   if (!task) return false;
   if (task.status === "completed" || task.status === "done") return true;
+  if (registry && typeof task.status === "string" && task.status) {
+    const opt = registry.get(task.status);
+    if (opt && opt.custom && opt.base === "completed") return true;
+  }
   if (typeof task.progress === "number" && task.progress >= 1) return true;
   return false;
 }

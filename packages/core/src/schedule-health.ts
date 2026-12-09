@@ -17,6 +17,7 @@ import { getTaskDependencyRelations, DependencyRelation } from "./dependencies";
 import { WorkingCalendar, CalendarPreset, diffWorkingDays } from "./calendar";
 import { isTaskDone } from "./utils";
 import { formatTimelineLabel } from "./timeline-labels";
+import { toLogicTask, type StatusRegistry } from "./custom-status";
 
 export type ScheduleHealthMessageKey =
   "noTasks" |
@@ -62,6 +63,11 @@ export interface ScheduleHealthOptions {
    * working days). Without one, calendar days are converted at 5/7.
    */
   calendar?: WorkingCalendar | CalendarPreset;
+  /**
+   * The plan's statuses (`getStatusRegistry(plan)`): a board's custom status is read as its base
+   * built-in status. Without it, an id that is not built-in reads as not started.
+   */
+  statusRegistry?: StatusRegistry;
 }
 
 export type ScheduleHealthCheckId =
@@ -176,7 +182,10 @@ export function auditScheduleIntegrity(
   };
   const issues: ScheduleHealthIssue[] = [];
 
-  const liveTasks = (Array.isArray(tasks) ? tasks : []).filter((t) => t && !t._deleted);
+  const statusRegistry = options?.statusRegistry;
+  const liveTasks = (Array.isArray(tasks) ? tasks : [])
+    .filter((t) => t && !t._deleted)
+    .map((t) => (statusRegistry ? toLogicTask(t, statusRegistry) : t));
 
   if (liveTasks.length === 0) {
     return {

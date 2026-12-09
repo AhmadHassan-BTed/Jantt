@@ -288,6 +288,8 @@ export const ViewRouter: React.FC<ViewRouterProps> = ({
           onJumpToToday={handleJumpToToday}
           showTaskSidebar={showMobileTaskList}
           onToggleTaskSidebar={isMobile ? handleToggleMobileTaskList : undefined}
+          plan={parsedData}
+          onCommitPlan={isViewer ? undefined : commitFullPlan}
         />
       )}
       {activeView !== "notes" && autoColorCtx && (

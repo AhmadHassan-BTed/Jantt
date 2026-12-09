@@ -10,6 +10,7 @@ import {
   collectPlanTags,
   createTaskSidebar,
   ensureCategoryInMap,
+  getStatusRegistry,
   isTaskDone,
   TaskScheduleCoordinator,
   resolveSchedule
@@ -156,11 +157,13 @@ export function useTaskDetailSidebar({
           ? resolveSchedule(tasks, TaskScheduleCoordinator.scheduleOptions(data))
           : tasks;
 
+      const statusRegistry = getStatusRegistry(openedWith);
       const sidebarInstance = createTaskSidebar({
         locale,
         translate: key => getLocale(locale)?.sidebar?.[key],
         task,
         allTasks: openedWith.tasks,
+        statusRegistry,
         allTags: collectPlanTags(openedWith),
         people: peopleRef.current ?? openedWith.people,
         teams: teamsRef.current ?? openedWith.teams,
@@ -205,8 +208,9 @@ export function useTaskDetailSidebar({
             ...(nextCategories !== currentData.categories ? { categories: nextCategories } : {}),
             tasks: reschedule(nextTasks, currentData)
           });
-          if (updatedTask.status !== before.status || isTaskDone(updatedTask) !== isTaskDone(before)) {
-            triggerHaptic(updatedTask.milestone && isTaskDone(updatedTask) ? "success" : "light");
+          const done = (t: Task) => isTaskDone(t, getStatusRegistry(currentData));
+          if (updatedTask.status !== before.status || done(updatedTask) !== done(before)) {
+            triggerHaptic(updatedTask.milestone && done(updatedTask) ? "success" : "light");
           }
         },
         onDelete: (taskId) => {

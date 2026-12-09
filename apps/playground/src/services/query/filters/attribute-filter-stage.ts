@@ -11,7 +11,9 @@ export class AttributeFilterStage implements ITaskFilterStage {
       includeAttributes: context.attributeFilter,
       people: context.effectivePeople || [],
       teams: context.teams || [],
-      criticalTaskIds: context.criticalTaskIds
+      criticalTaskIds: context.criticalTaskIds,
+      statusRegistry: context.statusRegistry,
+      tasksById: context.tasksById
     });
     return evaluator.matchesIncludeAttributes(task);
   }

@@ -9,6 +9,7 @@ import {
   downloadCsv,
   syncTaskProgressAndStatus,
   reconcileTaskStatusAndProgress,
+  getStatusRegistry,
   calculatePlanHash,
   compositeTimestampToMillis,
   readTimestamp
@@ -146,6 +147,8 @@ export function stampLocalChanges(
 ): JanttData {
   const compositeTs = `${nowIso}#${peerId}`;
   const prevTaskMap = new Map<string, Task>((prev?.tasks || []).map((t) => [t.id, t]));
+  // The board's own statuses: a custom status keeps its meaning (a custom "done" stays at 100%).
+  const registry = syncStatusProgress ? getStatusRegistry(next) : undefined;
 
   const tasks = (next.tasks || []).map((t) => {
     const before = prevTaskMap.get(t.id);
@@ -156,18 +159,18 @@ export function stampLocalChanges(
     if (syncStatusProgress) {
       let synced: Partial<Task> | null = null;
       if (!before) {
-        synced = reconcileTaskStatusAndProgress(t);
+        synced = reconcileTaskStatusAndProgress(t, registry);
       } else {
         const statusChanged = before.status !== t.status;
         const progressChanged = before.progress !== t.progress;
         if (statusChanged && !progressChanged) {
-          synced = syncTaskProgressAndStatus({ status: t.status }, t);
+          synced = syncTaskProgressAndStatus({ status: t.status }, t, registry);
         } else if (!statusChanged && progressChanged) {
-          synced = syncTaskProgressAndStatus({ progress: t.progress }, t);
+          synced = syncTaskProgressAndStatus({ progress: t.progress }, t, registry);
         } else if (statusChanged && progressChanged) {
-          synced = reconcileTaskStatusAndProgress(t);
+          synced = reconcileTaskStatusAndProgress(t, registry);
         } else if (typeof t.progress === "number" && t.progress >= 1 && t.status !== "completed" && t.status !== "done") {
-          synced = reconcileTaskStatusAndProgress(t);
+          synced = reconcileTaskStatusAndProgress(t, registry);
         }
       }
       if (synced) {

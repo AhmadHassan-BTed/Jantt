@@ -109,6 +109,35 @@ describe("createRoom", () => {
   });
 });
 
+describe("room writes clean the board's custom statuses", () => {
+  const dirty = [
+    { id: "apply-now", label: "Apply now", color: "#16A34A", category: "active", description: "refused by the rules" },
+    { id: "Bad Id", label: "Bad", color: "#000000", category: "todo" },
+    ...Array.from({ length: 41 }, (_, i) => ({ id: `s${i}`, label: "x".repeat(70), color: "#000000", category: "todo" }))
+  ];
+  const withStatuses = (statuses: unknown) => ({ ...plan(), meta: { title: "Roadmap", statuses } }) as unknown as JanttData;
+  const expectClean = (stored: unknown) => {
+    const list = stored as Array<Record<string, unknown>>;
+    expect(list).toHaveLength(40);
+    expect(list[0]).toEqual({ id: "apply-now", label: "Apply now", color: "#16A34A", category: "active" });
+    expect(list.every((d) => (d.label as string).length <= 60 && /^[a-z0-9][a-z0-9_-]*$/.test(d.id as string))).toBe(true);
+  };
+
+  it("createRoom stores the cleaned list", async () => {
+    const room = await createRoom(alice, "Plan", withStatuses(dirty));
+    expectClean(fake.getAt(`rooms/${room.meta.roomId}/data/meta/statuses`));
+  });
+
+  it("saveRoomDataAtomic stores the cleaned list, and drops a list with nothing valid", async () => {
+    seedRoom();
+    await saveRoomDataAtomic(ROOM, edit(plan(), withStatuses(dirty)), bob, plan());
+    expectClean(fake.getAt(`rooms/${ROOM}/data/meta/statuses`));
+    const current = (await getRoom(ROOM))!.data;
+    await saveRoomDataAtomic(ROOM, edit(current, withStatuses([{ id: "Nope", label: "" }])), bob, current);
+    expect(fake.getAt(`rooms/${ROOM}/data/meta/statuses`) ?? null).toBeNull();
+  });
+});
+
 describe("legacy edit keys", () => {
   function seedLegacyRoom(roomId: string) {
     fake.seed(`rooms/${roomId}`, {

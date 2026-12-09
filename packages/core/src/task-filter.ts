@@ -7,6 +7,7 @@ import { WORKFLOW_STATUS_OPTIONS, getTaskStatusMeta } from "./status";
 import { normalizeTagsList } from "./tags";
 import { resolvePersonById, resolveTaskAssignee } from "./team-resolver";
 import { isTaskDone, isTaskMatchingCategories, normalizeSelectedCategories } from "./utils";
+import { resolveTaskStatus, type StatusRegistry } from "./custom-status";
 
 /** Sentinel assignee key matching tasks with no assigned person. */
 export const UNASSIGNED_PERSON_KEY = "__unassigned__";
@@ -377,7 +378,8 @@ function normalizeHandleToken(value: string): string {
 export function isTaskInDateScope(
   task: Task,
   scope: TaskDateScopeFilter | null | undefined,
-  now: Date = new Date()
+  now: Date = new Date(),
+  statusRegistry?: StatusRegistry
 ): boolean {
   const n = normalizeTaskDateScope(scope);
   if (!isTaskDateScopeActive(n)) return false;
@@ -389,7 +391,7 @@ export function isTaskInDateScope(
     return isTaskOnDate(taskStart, taskEnd, getTodayISODate(now));
   }
   if (n.mode === "overdue") {
-    return !isTaskDone(task) && getDatePart(taskEnd) < getTodayISODate(now);
+    return !isTaskDone(task, statusRegistry) && getDatePart(taskEnd) < getTodayISODate(now);
   }
   if (n.mode === "date") {
     return isTaskOnDate(taskStart, taskEnd, n.date);
@@ -533,6 +535,13 @@ export interface CompiledTaskFilterOptions {
   criticalTaskIds?: ReadonlySet<string> | null;
   knownTaskIds?: TaskIdLookup;
   now?: Date;
+  /**
+   * The plan's statuses (`getStatusRegistry(plan)`): status filters then match a board's custom
+   * status ids and what an automatic status resolves to, and "done" reads a custom status's base.
+   */
+  statusRegistry?: StatusRegistry;
+  /** Live rows by id, so an automatic status can check its gate rows (needed with `statusRegistry`). */
+  tasksById?: ReadonlyMap<string, Task>;
 }
 
 export interface CompiledTaskFilterEvaluator {
@@ -573,9 +582,33 @@ function compileAttributeSets(filter: NormalizedTaskAttributeFilter): CompiledAt
   return { active, statuses, priorities, flags, tagsLower, phasesLower, customFields };
 }
 
-function taskMatchesStatusSet(task: Task, statusesLower: Set<string>): boolean {
-  const effectiveStatus = isTaskDone(task) ? "completed" : getTaskStatusMeta(task.status).id;
-  return statusesLower.has(effectiveStatus.toLowerCase());
+/**
+ * The status id a row counts under in status filters and counts. Without a registry: a done row
+ * (status or 100% progress) is "completed", else its canonical status id (unknown ids as written).
+ * With the plan's registry: a board's custom status counts under its own id (an automatic one
+ * under what it resolves to now, given `tasksById`), and "done" reads a custom status's base.
+ */
+export function getTaskFilterStatusId(
+  task: Task,
+  registry?: StatusRegistry | null,
+  tasksById?: ReadonlyMap<string, Task> | null
+): string {
+  if (!registry) return isTaskDone(task) ? "completed" : getTaskStatusMeta(task.status).id;
+  const resolved = resolveTaskStatus(task, registry, tasksById ?? EMPTY_TASK_MAP);
+  if (resolved.known && resolved.custom) return resolved.id;
+  if (isTaskDone(task, registry)) return "completed";
+  return resolved.known ? resolved.id : getTaskStatusMeta(task.status).id;
+}
+
+const EMPTY_TASK_MAP: ReadonlyMap<string, Task> = new Map();
+
+function taskMatchesStatusSet(
+  task: Task,
+  statusesLower: Set<string>,
+  registry?: StatusRegistry,
+  tasksById?: ReadonlyMap<string, Task>
+): boolean {
+  return statusesLower.has(getTaskFilterStatusId(task, registry, tasksById).toLowerCase());
 }
 
 function taskMatchesPrioritySet(task: Task, prioritiesLower: Set<string>): boolean {
@@ -617,10 +650,12 @@ export function compileTaskFilterEvaluator(options: CompiledTaskFilterOptions): 
   const criticalTaskIds = options.criticalTaskIds;
   const knownTaskIds = options.knownTaskIds;
   const now = options.now ?? new Date();
+  const statusRegistry = options.statusRegistry;
+  const tasksById = options.tasksById;
 
   const matchesIncludeAttributes = (task: Task): boolean => {
     if (!incAttr.active) return true;
-    if (incAttr.statuses && !taskMatchesStatusSet(task, incAttr.statuses)) return false;
+    if (incAttr.statuses && !taskMatchesStatusSet(task, incAttr.statuses, statusRegistry, tasksById)) return false;
     if (incAttr.priorities && !taskMatchesPrioritySet(task, incAttr.priorities)) return false;
     if (incAttr.flags && !incAttr.flags.some((f) => matchesTaskFlag(task, f, criticalTaskIds, knownTaskIds))) {
       return false;
@@ -643,10 +678,10 @@ export function compileTaskFilterEvaluator(options: CompiledTaskFilterOptions): 
     if (hasExclAssignees && isTaskMatchingAssignees(task, excl.assignees, people, teams)) {
       return { dimension: "assignee", label: "Excluded: Assignee" };
     }
-    if (hasExclDate && isTaskInDateScope(task, excl.dateScope, now)) {
+    if (hasExclDate && isTaskInDateScope(task, excl.dateScope, now, statusRegistry)) {
       return { dimension: "date", label: "Excluded: Date" };
     }
-    if (exclAttr.statuses && taskMatchesStatusSet(task, exclAttr.statuses)) {
+    if (exclAttr.statuses && taskMatchesStatusSet(task, exclAttr.statuses, statusRegistry, tasksById)) {
       return { dimension: "status", label: "Excluded: Status" };
     }
     if (exclAttr.priorities && taskMatchesPrioritySet(task, exclAttr.priorities)) {
@@ -733,10 +768,13 @@ export interface PlanAttributeSummary {
  */
 export function collectPlanAttributes(
   tasks: readonly Task[] | null | undefined,
-  criticalTaskIds?: ReadonlySet<string> | null
+  criticalTaskIds?: ReadonlySet<string> | null,
+  statusRegistry?: StatusRegistry | null
 ): PlanAttributeSummary {
   const liveTasks = (tasks || []).filter((t) => t && !t._deleted);
   const knownIds = new Set(liveTasks.map((t) => t.id));
+  const liveById = statusRegistry ? new Map(liveTasks.map((t) => [t.id, t] as const)) : null;
+  const customStatusIds = new Set(statusRegistry ? statusRegistry.custom.map((o) => o.id) : []);
 
   const statusCounts = new Map<string, number>();
   const unknownStatuses = new Map<string, string>();
@@ -753,9 +791,10 @@ export function collectPlanAttributes(
   for (const task of liveTasks) {
     // Status (reconcile isTaskDone with completed)
     const statusMeta = getTaskStatusMeta(task.status);
-    const effectiveStatusId = isTaskDone(task) ? "completed" : statusMeta.id;
+    const effectiveStatusId = getTaskFilterStatusId(task, statusRegistry, liveById);
     statusCounts.set(effectiveStatusId, (statusCounts.get(effectiveStatusId) || 0) + 1);
-    if (!statusMeta.isKnown && effectiveStatusId) {
+    const listedElsewhere = statusRegistry ? customStatusIds.has(effectiveStatusId) || effectiveStatusId !== statusMeta.id : false;
+    if (!statusMeta.isKnown && effectiveStatusId && !listedElsewhere) {
       unknownStatuses.set(effectiveStatusId, statusMeta.label);
     }
 
@@ -823,6 +862,13 @@ export function collectPlanAttributes(
 
   const statuses: PlanStatusCountOption[] = [
     ...WORKFLOW_STATUS_OPTIONS.map((opt) => ({
+      id: opt.id,
+      label: opt.label,
+      color: opt.color,
+      count: statusCounts.get(opt.id) || 0
+    })),
+    // The board's own statuses, in the board's order
+    ...(statusRegistry ? statusRegistry.custom : []).map((opt) => ({
       id: opt.id,
       label: opt.label,
       color: opt.color,

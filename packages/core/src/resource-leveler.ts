@@ -25,6 +25,7 @@ import { CascadeResolveStage } from "./pipeline/stages/cascade-resolve-stage";
 import { PipelineContext } from "./pipeline/contracts";
 import { isTaskDone } from "./utils";
 import { resolvePersonById } from "./team-resolver";
+import { getLogicStatus, type StatusRegistry } from "./custom-status";
 
 export interface ResourceAllocation {
   resourceId: string;
@@ -78,6 +79,11 @@ export interface ResourceLevelingOptions {
   people?: Person[];
   /** Maximum leveling iteration passes to prevent infinite loops (default: 50). */
   maxIterations?: number;
+  /**
+   * The plan's statuses (`getStatusRegistry(plan)`): a board's custom status is read as its base
+   * built-in status (done, in flight). Without it, an id that is not built-in reads as not started.
+   */
+  statusRegistry?: StatusRegistry;
 }
 
 export interface LevelingResult {
@@ -126,11 +132,14 @@ export function getTaskAllocationUnits(task: Task): number {
 const isMilestone = (task: Task): boolean => Boolean(task.milestone) || diffDays(task.start, task.end) <= 0;
 
 /** Started or completed work: its dates are actuals and must not be rewritten. */
-const isInFlight = (task: Task): boolean =>
-  isTaskDone(task) || (typeof task.progress === "number" && task.progress > 0) || task.status === "in-progress";
+const isInFlight = (task: Task, registry?: StatusRegistry): boolean =>
+  isTaskDone(task, registry) ||
+  (typeof task.progress === "number" && task.progress > 0) ||
+  (registry ? getLogicStatus(task.status, registry) : task.status) === "in-progress";
 
 /** Tasks the leveler never defers. */
-const isImmovable = (task: Task): boolean => Boolean(task.locked) || isMilestone(task) || isInFlight(task);
+const isImmovable = (task: Task, registry?: StatusRegistry): boolean =>
+  Boolean(task.locked) || isMilestone(task) || isInFlight(task, registry);
 
 interface ResourceRef {
   /** Grouping key: one per real-world resource. */
@@ -157,8 +166,8 @@ interface LoadInterval {
 }
 
 /** The days a task loads its resource, or null when it carries no load. */
-function toLoadInterval(task: Task, order: number): LoadInterval | null {
-  if (isTaskDone(task)) return null;
+function toLoadInterval(task: Task, order: number, registry?: StatusRegistry): LoadInterval | null {
+  if (isTaskDone(task, registry)) return null;
   const explicit = readAllocation(task);
   const units = explicit ?? 1.0;
   if (units <= 0) return null;
@@ -262,7 +271,7 @@ export function detectOverAllocations(
   for (const group of groups.values()) {
     const intervals: LoadInterval[] = [];
     group.tasks.forEach((t, order) => {
-      const interval = toLoadInterval(t, order);
+      const interval = toLoadInterval(t, order, options?.statusRegistry);
       if (interval) intervals.push(interval);
     });
     appendOverloadedDays(overallocations, group.resourceId, intervals, capacityOf(group.key));
@@ -283,11 +292,12 @@ const priorityScore = (task: Task): number =>
 function compareLevelingPrecedence(
   a: Task,
   b: Task,
-  cpm: CriticalPathResult
+  cpm: CriticalPathResult,
+  registry?: StatusRegistry
 ): number {
   // 1. Locked / milestone / started tasks cannot be deferred
-  const aFixed = isImmovable(a);
-  const bFixed = isImmovable(b);
+  const aFixed = isImmovable(a, registry);
+  const bFixed = isImmovable(b, registry);
   if (aFixed !== bFixed) return aFixed ? -1 : 1;
 
   // 2. Priority ranking (urgent > high > medium > low)
@@ -396,6 +406,7 @@ export function levelResources(
       ? Math.max(1, Math.floor(options.maxIterations))
       : 50;
   const people = options?.people;
+  const statusRegistry = options?.statusRegistry;
   // Same rule as the cascade: an explicit `useWorkingDays: false` wins over a calendar
   const globalWorkingDays = options?.useWorkingDays ?? Boolean(options?.calendar);
   const calendarContext = { people, calendars: options?.calendars, defaultCalendar: options?.calendar };
@@ -436,7 +447,7 @@ export function levelResources(
 
   /** Cascades successors with the plan's gap and calendars; started/completed work stays put. */
   const cascade = (current: Task[]): Task[] => {
-    const pinned = new Set(current.filter((t) => !t.locked && isInFlight(t)).map((t) => t.id));
+    const pinned = new Set(current.filter((t) => !t.locked && isInFlight(t, statusRegistry)).map((t) => t.id));
     const input = pinned.size > 0 ? current.map((t) => (pinned.has(t.id) ? { ...t, locked: true } : t)) : current;
     const resolved = cascadeStage.process(input, cascadeContext);
     if (pinned.size === 0) return resolved;
@@ -472,19 +483,19 @@ export function levelResources(
       const conflictingTasks = conflict.tasks
         .map((id) => byId.get(id))
         .filter((t): t is Task => Boolean(t))
-        .sort((a, b) => compareLevelingPrecedence(a, b, cpm));
+        .sort((a, b) => compareLevelingPrecedence(a, b, cpm, statusRegistry));
 
       if (conflictingTasks.length > 1) {
         // Defer the lowest-precedence movable task that has a slot
         for (let k = conflictingTasks.length - 1; k >= 0 && !deferral; k--) {
           const candidate = conflictingTasks[k];
-          if (isImmovable(candidate)) continue;
+          if (isImmovable(candidate, statusRegistry)) continue;
           const ref = describeResource(candidate.assignee, people);
           const group = ref ? groups.get(ref.key) : undefined;
           if (!ref || !group) continue;
           const others: LoadInterval[] = [];
           group.tasks.forEach((t, order) => {
-            const interval = t === candidate ? null : toLoadInterval(t, order);
+            const interval = t === candidate ? null : toLoadInterval(t, order, statusRegistry);
             if (interval) others.push(interval);
           });
           const slot = findSlot(candidate, others, capacityOf(ref.key));
