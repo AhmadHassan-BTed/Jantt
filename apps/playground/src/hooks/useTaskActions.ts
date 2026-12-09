@@ -11,6 +11,7 @@ import {
   validate,
   reconcileTaskStatusAndProgress,
   syncTaskProgressAndStatus,
+  getStatusRegistry,
   compareWbsHierarchy
 } from "@jantt/core";
 import type {
@@ -114,8 +115,9 @@ export function useTaskActions({
       }
     }
     // Reconcile 100% progress / completed status without downgrading 1.0 -> 0.99
+    const statusRegistry = getStatusRegistry(parsedData);
     let tasks = baseTasks.map((t) => {
-      const synced = reconcileTaskStatusAndProgress(t);
+      const synced = reconcileTaskStatusAndProgress(t, statusRegistry);
       return Object.keys(synced).length > 0 ? { ...t, ...synced } : t;
     });
     if (!summarySortConfig.column || !summarySortConfig.direction) return tasks;
@@ -227,7 +229,7 @@ export function useTaskActions({
       gapDays: parsedData.meta?.defaultGapDays ?? 2
     };
 
-    if (draft?.status) Object.assign(newTask, syncTaskProgressAndStatus({ status: draft.status }, newTask));
+    if (draft?.status) Object.assign(newTask, syncTaskProgressAndStatus({ status: draft.status }, newTask, getStatusRegistry(parsedData)));
 
     // Soft-deleted tombstone tasks are kept so the deletion keeps propagating to collaborators
     const cascade = autoCascade ?? isAutoCascadeEnabled();

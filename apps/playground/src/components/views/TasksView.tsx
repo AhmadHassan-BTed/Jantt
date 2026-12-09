@@ -28,7 +28,6 @@ import {
   normalizeTagsList,
   normalizeSelectedCategories,
   resolveTaskAssignee,
-  isTaskDone,
   getLogicStatus,
   filterDependsOn,
   sanitizeCssColor,
@@ -43,7 +42,7 @@ import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
 import type { DateFilterMode, CompletedFilterMode, EffectivePerson } from "../../types";
 import { deleteTasks, getPeerId, isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter, sortTasksByAssignee } from "../../utils";
 import { TaskStatusSelect, applyTaskStatus, getStatusValue, tintColor, formatShortRange } from "./KanbanView";
-import { useBoardStatuses } from "../../board-statuses";
+import { isRowDone, useBoardStatuses } from "../../board-statuses";
 
 interface TasksViewProps {
   remotePresence?: RoomPresence[];
@@ -175,9 +174,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
         exclusions,
         people: effectivePeople,
         teams,
-        criticalTaskIds
+        criticalTaskIds,
+        statusRegistry: boardStatuses.registry,
+        tasksById: boardStatuses.tasksById
       }),
-    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds]
+    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds, boardStatuses]
   );
 
   const isPersonFiltering =
@@ -206,7 +207,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     (Array.isArray(t.tags) && t.tags.some((tag) => asLower(tag).includes(normalizedSearchQuery)));
 
   const matchingFilteredTasks = activeTasks.filter((t) => {
-    if (completedFilterMode === "filter" && isTaskDone(t)) return false;
+    if (completedFilterMode === "filter" && isRowDone(t, boardStatuses.registry)) return false;
     if (filterEvaluator.isExcluded(t)) return false;
     if (dateFilterMode !== "all" && !isTaskMatchingDateFilter(t)) return false;
     if (isPersonFiltering && !isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams)) return false;
@@ -241,7 +242,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }
 
   if (completedFilterMode === "filter") {
-    tasksToDisplay = tasksToDisplay.filter((t) => !isTaskDone(t));
+    tasksToDisplay = tasksToDisplay.filter((t) => !isRowDone(t, boardStatuses.registry));
   }
 
   if (normalizedSearchQuery) {
@@ -269,7 +270,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     handleChartCommit({ ...parsedData, tasks: applyTaskStatus(parsedData.tasks, taskId, status, boardStatuses.registry) });
   };
 
-  const handleToggleDone = (t: Task) => handleStatusChange(t.id, isTaskDone(t) ? "in-progress" : "completed");
+  const handleToggleDone = (t: Task) => handleStatusChange(t.id, isRowDone(t, boardStatuses.registry) ? "in-progress" : "completed");
 
   const deleteSelected = (ids: Set<string>) => {
     if (!requestEdit()) return;
@@ -363,7 +364,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               ? `${matchingFilteredTasks.length} of ${activeTasks.length} tasks`
               : `${matchingFilteredTasks.length} tasks`}
             {" • "}
-            {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} done
+            {matchingFilteredTasks.filter((t) => isRowDone(t, boardStatuses.registry)).length} done
           </span>}
           <div className="tasks-mobile-controls">
             <div className="tasks-mode-group" role="group" aria-label="Task layout">
@@ -385,9 +386,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
               {matchingFilteredTasks.length} task{matchingFilteredTasks.length === 1 ? "" : "s"}
               {hasActiveConstraint ? ` of ${activeTasks.length} matching active filters` : " in project"}
               {" • "}
-              {matchingFilteredTasks.filter((t) => isTaskDone(t)).length} completed
+              {matchingFilteredTasks.filter((t) => isRowDone(t, boardStatuses.registry)).length} completed
               {" • "}
-              {matchingFilteredTasks.filter((t) => !isTaskDone(t) && getLogicStatus(t.status, boardStatuses.registry) === "in-progress").length} in progress
+              {matchingFilteredTasks.filter((t) => !isRowDone(t, boardStatuses.registry) && getLogicStatus(t.status, boardStatuses.registry) === "in-progress").length} in progress
             </span>}
           </div>
         </div>
@@ -469,7 +470,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         const pageTasks = tasksToDisplay.length > page.limit ? tasksToDisplay.slice(0, page.limit) : tasksToDisplay;
         const moreRows = <MoreTaskRows count={tasksToDisplay.length} limit={page.limit} onMore={page.loadMore} hideCount={hideCounts} />;
         const describeDim = (t: Task) => {
-          const isCompleted = isTaskDone(t);
+          const isCompleted = isRowDone(t, boardStatuses.registry);
           const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
           const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
           const isDateMatch = isTaskMatchingDateFilter(t);

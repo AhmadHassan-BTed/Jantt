@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import {
   formatResolvedStatusLabel,
   getStatusRegistry,
+  isTaskDone,
   normalizePlanStatuses,
   resolveTaskStatus,
   type CustomStatusDef,
@@ -33,6 +34,18 @@ export function useBoardStatuses(plan: JanttData | null | undefined): BoardStatu
   const tasks = plan?.tasks;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => buildBoardStatuses(plan), [statuses, tasks]);
+}
+
+/**
+ * True when a row counts as finished on this board: the core rule (completed, 100%) or a status of
+ * the board's own whose category is done (a "Sent" status stays done, never rewritten to completed).
+ */
+export function isRowDone(task: Task | null | undefined, registry: StatusRegistry): boolean {
+  if (!task) return false;
+  if (isTaskDone(task, registry)) return true;
+  const raw = typeof task.status === "string" ? task.status.trim() : "";
+  const opt = raw ? registry.get(raw) : undefined;
+  return Boolean(opt?.custom && opt.category === "done");
 }
 
 /** What a row's status shows now, with the label to display (blocking rows named). */
