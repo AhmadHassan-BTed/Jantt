@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   collectPlanAttributes,
   countActiveAttributeRules,
+  getStatusRegistry,
   hasActiveAttributeFilter,
   normalizeTaskAttributeFilter,
   type JanttData,
@@ -169,8 +170,9 @@ export function useWorksheetAttributeFilter(
   );
 
   const attributeSummary = useMemo(
-    () => collectPlanAttributes(parsedData?.tasks, criticalTaskIds),
-    [parsedData?.tasks, criticalTaskIds]
+    () => collectPlanAttributes(parsedData?.tasks, criticalTaskIds, getStatusRegistry(parsedData)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [parsedData?.tasks, parsedData?.meta?.statuses, criticalTaskIds]
   );
 
   const attributeFilter = useMemo(() => {

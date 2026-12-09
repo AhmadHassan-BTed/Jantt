@@ -7,7 +7,7 @@ import { TaskPresenceTag } from "../cloud/RoomPresenceStack";
 import type { RoomPresence } from "../../firebase/types";
 import { Modal, ModalHeader, useMediaQuery } from "../modals/ModalHost";
 import { StatusSelect } from "../common/StatusSelect";
-import { describeTaskStatus, useBoardStatuses, type BoardStatuses } from "../../board-statuses";
+import { describeTaskStatus, isRowDone, useBoardStatuses, type BoardStatuses } from "../../board-statuses";
 import "./board-tasks.css";
 import {
   SortAsc,
@@ -322,9 +322,11 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
         exclusions,
         people: effectivePeople,
         teams,
-        criticalTaskIds
+        criticalTaskIds,
+        statusRegistry: boardStatuses.registry,
+        tasksById: boardStatuses.tasksById
       }),
-    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds]
+    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds, boardStatuses]
   );
 
   const isPersonFiltering =
@@ -423,7 +425,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
     searchQuery: normalizedQuery
   };
   const isVisible = (task: Task) => {
-    if (completedFilterMode === "filter" && isTaskDone(task)) return false;
+    if (completedFilterMode === "filter" && isRowDone(task, statusRegistry)) return false;
     if (isExclusionFiltering && exclusionBehavior === "hide" && filterEvaluator.isExcluded(task)) return false;
     if (hasActiveIncludeFilter && dateFilterBehavior === "hide" && !isTaskMatchingInclude(task)) return false;
     return !normalizedQuery || boardSearch.matches(task, searchContext) ||
@@ -442,11 +444,11 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
         ? colTasks.filter((t) => !filterEvaluator.isExcluded(t))
         : colTasks;
     const matchingCount = nonExcludedTasks.filter((t) => {
-      if (completedFilterMode === "filter" && isTaskDone(t)) return false;
+      if (completedFilterMode === "filter" && isRowDone(t, statusRegistry)) return false;
       return isTaskActiveMatch(t);
     }).length;
     const displayTotal =
-      completedFilterMode === "filter" ? nonExcludedTasks.filter((t) => !isTaskDone(t)).length : nonExcludedTasks.length;
+      completedFilterMode === "filter" ? nonExcludedTasks.filter((t) => !isRowDone(t, statusRegistry)).length : nonExcludedTasks.length;
     // Existing sort rules determine where a moved card lands. Show that exact slot while dragging.
     let insertion = -1;
     if (dropColumn === col.id && dragTaskId) {
@@ -663,7 +665,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                 const catColor = visualColor.isAutoColored
                   ? visualColor.fillColor
                   : visualColor.savedManualColor || baseCatColor;
-                const isCompleted = isTaskDone(t);
+                const isCompleted = isRowDone(t, statusRegistry);
                 const isPersonMatch = isTaskMatchingPerson(t);
                 const isCategoryMatch = isTaskMatchingCategory(t);
                 const isDateMatch = isTaskMatchingDateFilter(t);
