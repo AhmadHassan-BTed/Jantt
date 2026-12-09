@@ -13,6 +13,7 @@ import { useDateFilter } from "../../hooks/useDateFilter";
 import { TaskQueryPipeline } from "../../services/query";
 import { buildBoardStatuses, isRowDone } from "../../board-statuses";
 import { levelFromWorkerMessage } from "../../workers/resource-leveling";
+import { TaskRuleBuilder } from "../layout/TaskRuleBuilder";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -164,6 +165,38 @@ describe("M1: filters and the status summary know the board's statuses", () => {
     // The saved filter survives load (statuses are never pruned against the summary).
     expect(controls!.attributeFilter.statuses).toEqual(["unused", "apply-now"]);
     expect(excl).not.toBeNull();
+  });
+
+  it("the rule builder's status picker shows a board status by its label and a built-in translated", () => {
+    function Harness() {
+      const controls = useWorksheetAttributeFilter("proj", plan());
+      const noop = () => {};
+      return (
+        <TaskRuleBuilder
+          mode="include"
+          activeCount={2}
+          onClearAll={noop}
+          attributes={{
+            value: { ...controls.attributeFilter, statuses: ["apply-now", "not-started"] },
+            summary: controls.attributeSummary,
+            onToggleStatus: noop,
+            onTogglePriority: noop,
+            onToggleFlag: noop,
+            onToggleTag: noop,
+            onTogglePhase: noop,
+            onToggleCustomFieldValue: noop,
+            onToggleCustomFieldPresence: noop,
+            onRemoveCustomField: noop,
+            onClear: noop
+          }}
+        />
+      );
+    }
+    act(() => root.render(<Harness />));
+    const pills = Array.from(container.querySelectorAll(".toolbar-picker-selected-pills span")).map((el) => el.textContent);
+    expect(pills).toContain("Apply now");
+    expect(pills).toContain("To Do");
+    expect(container.textContent).not.toContain("apply-now");
   });
 
   it("useDateFilter: a status exclusion and the completed filter read custom statuses", () => {

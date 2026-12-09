@@ -18,6 +18,7 @@ import {
 import {
   NO_PRIORITY_KEY,
   UNASSIGNED_PERSON_KEY,
+  getTaskStatusMeta,
   type NormalizedTaskAttributeFilter,
   type PlanAttributeSummary,
   type TaskFlagKey
@@ -198,7 +199,12 @@ export const TaskRuleBuilder: React.FC<TaskRuleBuilderProps> = ({
     );
     return buildPickerOptions(
       ordered,
-      (st) => ({ key: st.id, label: taskStatusLabel(t, st.id), color: st.color, count: st.count }),
+      (st) => {
+        // A built-in still carrying its default English label is translated; a board's own label is shown as written.
+        const meta = getTaskStatusMeta(st.id);
+        const label = meta.isKnown && st.label === meta.label ? taskStatusLabel(t, st.id) : st.label;
+        return { key: st.id, label, color: st.color, count: st.count };
+      },
       selectedStatusesLower,
       oppositeStatusesLower
     );
