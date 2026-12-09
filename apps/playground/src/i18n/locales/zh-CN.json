@@ -2425,6 +2425,7 @@
   "editor.diagnostics.DUPLICATE_TASK_ID": "每个任务都需要不同的 ID。",
   "editor.diagnostics.MISSING_CATEGORY": "请为此任务添加 'category' 字符串。",
   "editor.diagnostics.UNKNOWN_CATEGORY": "请选择计划的 'categories' 对象中已定义的分类。",
+  "editor.diagnostics.UNKNOWN_STATUS": "Use a built-in status or define this status in the plan's 'meta.statuses' list.",
   "editor.diagnostics.INVALID_DATE_FORMAT": "请输入有效日期，格式为 YYYY-MM-DD。",
   "editor.diagnostics.INVALID_DATE_RANGE": "结束日期不能早于开始日期。",
   "editor.diagnostics.INVALID_BASELINE_DATE": "请输入有效的基线日期，格式为 YYYY-MM-DD。",

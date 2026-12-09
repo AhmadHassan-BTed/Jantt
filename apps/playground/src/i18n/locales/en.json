@@ -2425,6 +2425,7 @@
   "editor.diagnostics.DUPLICATE_TASK_ID": "Each task needs a different ID.",
   "editor.diagnostics.MISSING_CATEGORY": "Add a 'category' string to this task.",
   "editor.diagnostics.UNKNOWN_CATEGORY": "Assign a category defined in the plan's 'categories' object.",
+  "editor.diagnostics.UNKNOWN_STATUS": "Use a built-in status or define this status in the plan's 'meta.statuses' list.",
   "editor.diagnostics.INVALID_DATE_FORMAT": "Enter a valid calendar date in YYYY-MM-DD format.",
   "editor.diagnostics.INVALID_DATE_RANGE": "The end date must be on or after the start date.",
   "editor.diagnostics.INVALID_BASELINE_DATE": "Enter valid baseline dates in YYYY-MM-DD format.",
