@@ -104,10 +104,12 @@ export const MonteCarloModal: React.FC<MonteCarloModalProps> = ({
   const rawGapDays = parsedData?.meta?.defaultGapDays;
   const gapDays = typeof rawGapDays === "number" && Number.isFinite(rawGapDays) ? rawGapDays : DEFAULT_GAP_DAYS;
 
+  const statuses = parsedData?.meta?.statuses;
+
   // Content signature of the simulated schedule; only computed while the dialog is visible.
   const planSignature = useMemo(
-    () => (show ? `${gapDays}|${JSON.stringify(liveTasks)}` : ""),
-    [show, gapDays, liveTasks]
+    () => (show ? `${gapDays}|${JSON.stringify(statuses ?? null)}|${JSON.stringify(liveTasks)}` : ""),
+    [show, gapDays, liveTasks, statuses]
   );
 
   // Terminating is the only way to stop a simulation that is already running in the worker.
@@ -147,8 +149,10 @@ export const MonteCarloModal: React.FC<MonteCarloModalProps> = ({
     const client = (clientRef.current ??= createScheduleWorkerClient(monteCarloWorkerUrl, {
       timeoutMs: SIMULATION_TIMEOUT_MS
     }));
+    // Sent as a plan with its statuses, so the worker reads a board's custom statuses as their base.
+    const input = { tasks: liveTasks, meta: statuses === undefined ? {} : { statuses } } as JanttData;
     client
-      .runMonteCarlo(liveTasks, {
+      .runMonteCarlo(input, {
         iterations,
         defaultOptimisticVariance: preset.optimistic,
         defaultPessimisticVariance: preset.pessimistic,
@@ -164,7 +168,7 @@ export const MonteCarloModal: React.FC<MonteCarloModalProps> = ({
             setError(describeSimulationError(err));
           })
       );
-  }, [liveTasks, gapDays, iterations, uncertainty, planSignature, cancelPendingRun, disposeWorker]);
+  }, [liveTasks, statuses, gapDays, iterations, uncertainty, planSignature, cancelPendingRun, disposeWorker]);
 
   const isPlanStale = run !== null && run.planSignature !== planSignature;
   const isSettingsStale = run !== null && (run.iterations !== iterations || run.uncertainty !== uncertainty);

@@ -26,7 +26,6 @@ import {
   type Team,
   type ScheduleHealthOptions,
   resolveTaskAssignee,
-  isTaskDone,
   calculateCriticalPath,
   calculateEVM,
   auditScheduleIntegrity,
@@ -37,6 +36,7 @@ import {
   sanitizeCssColor
 } from "@jantt/core";
 import type { ExclusionBehavior } from "../../hooks/useWorksheetExclusions";
+import { isRowDone, useBoardStatuses } from "../../board-statuses";
 import type { SummarySortConfig, CompletedFilterMode, EffectivePerson } from "../../types";
 import { isTaskMatchingCategoryFilter, isTaskMatchingPersonFilter } from "../../utils";
 import { ResourceLevelingPanel } from "./ResourceLevelingPanel";
@@ -193,6 +193,9 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
     });
   }, [allProjectTasks, targetDate, parsedData.meta, parsedData.calendars, parsedData.people]);
 
+  const boardStatuses = useBoardStatuses(parsedData);
+  const statusRegistry = boardStatuses.registry;
+
   const filterEvaluator = useMemo(
     () =>
       compileTaskFilterEvaluator({
@@ -200,24 +203,26 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
         exclusions,
         people: effectivePeople,
         teams,
-        criticalTaskIds: criticalTaskIds ?? cpm.criticalTaskIds
+        criticalTaskIds: criticalTaskIds ?? cpm.criticalTaskIds,
+        statusRegistry: boardStatuses.registry,
+        tasksById: boardStatuses.tasksById
       }),
-    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds, cpm.criticalTaskIds]
+    [attributeFilter, exclusions, effectivePeople, teams, criticalTaskIds, cpm.criticalTaskIds, boardStatuses]
   );
 
-  const evm = useMemo(() => calculateEVM(allProjectTasks), [allProjectTasks]);
+  const evm = useMemo(() => calculateEVM(allProjectTasks, { statusRegistry }), [allProjectTasks, statusRegistry]);
 
   // DCMA float/duration thresholds are working days: measure them on the plan's calendar when it
   // schedules in working days (same rule as the cascade: explicit useWorkingDays wins, else a calendar).
   const planCalendar = parsedData.meta?.calendar;
   const usesWorkingDays = parsedData.meta?.useWorkingDays ?? Boolean(planCalendar);
   const planCalendars = parsedData.calendars;
-  const healthOptions = useMemo<ScheduleHealthOptions | undefined>(() => {
-    if (!usesWorkingDays) return undefined;
+  const healthOptions = useMemo<ScheduleHealthOptions>(() => {
+    if (!usesWorkingDays) return { statusRegistry };
     // A string calendar may name an entry of `calendars` as well as a preset.
     const named = typeof planCalendar === "string" ? planCalendars?.[planCalendar] : undefined;
-    return { calendar: named ?? planCalendar ?? "standard" };
-  }, [usesWorkingDays, planCalendar, planCalendars]);
+    return { calendar: named ?? planCalendar ?? "standard", statusRegistry };
+  }, [usesWorkingDays, planCalendar, planCalendars, statusRegistry]);
 
   const audit = useMemo(
     () => auditScheduleIntegrity(allProjectTasks, cpm, healthOptions),
@@ -230,12 +235,12 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
     const ready = new Set<string>();
     const blocked = new Set<string>();
     for (const t of summaryKpiTasks) {
-      if (isTaskDone(t)) continue;
+      if (isRowDone(t, statusRegistry)) continue;
       if (evm.taskMetrics.get(t.id)?.isBlocked) blocked.add(t.id);
       else ready.add(t.id);
     }
     return { readyTaskIds: ready, blockedTaskIds: blocked };
-  }, [summaryKpiTasks, evm]);
+  }, [summaryKpiTasks, evm, statusRegistry]);
 
   // The quick filter belongs to Essential mode; it never silently narrows the Advanced table.
   const activeQuickFilter: QuickFilter = viewMode === "essential" ? quickFilter : "all";
@@ -263,7 +268,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
     }
 
     if (completedFilterMode === "filter") {
-      tasks = tasks.filter((t) => !isTaskDone(t));
+      tasks = tasks.filter((t) => !isRowDone(t, statusRegistry));
     }
 
     if (summarySortConfig.column === "buffer" && summarySortConfig.direction) {
@@ -276,7 +281,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
     }
 
     return tasks;
-  }, [sortedSummaryTasks, summaryKpiTasks, exclusionBehavior, dateFilterBehavior, filterEvaluator, summarySortConfig, cpm, activeQuickFilter, completedFilterMode, readyTaskIds, blockedTaskIds]);
+  }, [sortedSummaryTasks, summaryKpiTasks, exclusionBehavior, dateFilterBehavior, filterEvaluator, summarySortConfig, cpm, activeQuickFilter, completedFilterMode, readyTaskIds, blockedTaskIds, statusRegistry]);
 
   // Time remaining is counted to the date that is shown (forecast finish), with the target alongside.
   const today = getTodayISODate();
@@ -724,7 +729,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
             <div className="summary-mobile-card-list">
               {displayTasks.slice(0, taskLimit).map((task) => {
                 const metric = cpm.metrics.get(task.id);
-                const completed = isTaskDone(task);
+                const completed = isRowDone(task, statusRegistry);
                 const progress = completed ? 100 : Math.round(Math.min(1, Math.max(0, Number(task.progress) || 0)) * 100);
                 const blocked = blockedTaskIds.has(task.id);
                 const critical = Boolean(metric?.isCritical);
@@ -846,7 +851,7 @@ export const BudgetKpiView: React.FC<BudgetKpiViewProps> = ({
           <tbody>
             {displayTasks.map((t) => {
               const cat = parsedData.categories?.[t.category];
-              const isCompleted = isTaskDone(t);
+              const isCompleted = isRowDone(t, statusRegistry);
               const effectiveProgress = isCompleted ? 1.0 : Math.min(1, Math.max(0, Number(t.progress) || 0));
               const isPersonMatch = isTaskMatchingPersonFilter(t, selectedPersonFilter, effectivePeople, teams);
               const isCategoryMatch = isTaskMatchingCategoryFilter(t, selectedCategoryFilter);
