@@ -22,7 +22,7 @@ Every exporter skips soft-deleted (`_deleted`) tasks and uses `label`, then `nam
 | `id` | Text1 "Jantt ID" (import falls back to `t<UID>`) | `task_code` (renamed on cross-project collisions) | `ID` |
 | `label` / `name` | `Name` | `task_name` | `Label` |
 | `start`, `end` | `Start`, `Finish`, `Duration`, SNET constraint | actual → early → target dates | `Start`, `End` |
-| `progress` | `PercentComplete` | `phys_complete_pct`, `status_code` | `Progress` (`45%`, `0.45` or `45`) |
+| `progress` | `PercentComplete` | `status_code`; in-progress activities follow `complete_pct_type`: planned and remaining duration (`CP_Drtn`), actual and remaining labor and nonlabor units (`CP_Units`), else `phys_complete_pct` (exports write `phys_complete_pct`) | `Progress` (`45%`, `0.45` or `45`) |
 | `milestone` | `Milestone` | `task_type` `TT_Mile` / `TT_FinMile` | `Milestone` (`TRUE`; import also accepts `yes`, `y`, `1`, `x`) |
 | `category` | Text2 "Jantt Category"; on import of other files, the enclosing summary task's name | WBS node (`wbs_short_name`) | `Category` |
 | `dependsOn` (type & lag) | `PredecessorLink` (`LagFormat` and `MinutesPerDay` honored) | `TASKPRED` (lag in calendar hours) | `DependsOn` (`a; b:SS+2d`) |
