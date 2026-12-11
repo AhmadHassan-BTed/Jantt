@@ -336,6 +336,7 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("atlascloud");
     expect(ids).toContain("opendesign-go");
     expect(ids).toContain("worldrouter");
+    expect(ids).toContain("atlara");
     expect(ids).toContain("openai-compatible");
   });
 
@@ -358,10 +359,13 @@ describe("AI Copilot - provider-registry", () => {
 
     const worldrouterModels = getModelsForProvider("worldrouter");
     expect(worldrouterModels.find((m) => m.recommended)?.id).toBe("claude-sonnet-4-6:value-lite");
+
+    const atlaraModels = getModelsForProvider("atlara");
+    expect(atlaraModels.find((m) => m.recommended)?.id).toBe("DeepSeek-V4.1-Flash");
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");
@@ -583,6 +587,39 @@ describe("AI Copilot - dynamic model-discovery", () => {
       expect.objectContaining({
         method: "GET",
         headers: { Authorization: "Bearer sk-wr-test" }
+      })
+    );
+  });
+
+  it("discovers live Atlara models from the default OpenAI-compatible endpoint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          { id: "DeepSeek-V4.1-Flash" },
+          { id: "GLM-5.3" }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_atlara",
+      providerId: "atlara" as const,
+      label: "Atlara Test",
+      apiKey: "sk-atlara-test",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models.map((m) => m.id)).toEqual(["DeepSeek-V4.1-Flash", "GLM-5.3"]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.atlara.ai/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer sk-atlara-test" }
       })
     );
   });
