@@ -511,6 +511,37 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  atlara: {
+    id: "atlara",
+    label: "Atlara",
+    description: "Local-first, OpenAI-compatible AI API via Atlara",
+    defaultBaseUrl: "https://api.atlara.ai/v1",
+    supportsCustomBaseUrl: true,
+    models: [
+      {
+        id: "DeepSeek-V4.1-Flash",
+        label: "DeepSeek V4.1 Flash",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "GLM-5.3",
+        label: "GLM 5.3",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "qwen/qwen3.8-27b",
+        label: "Qwen 3.8 27B",
+        contextWindow: 256000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -602,6 +633,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   atlascloud: new OpenAiCompatibleAdapter("atlascloud", "https://api.atlascloud.ai/v1"),
   "opendesign-go": new OpenAiCompatibleAdapter("opendesign-go", "https://amr-link.open-design.ai/v1"),
   worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
+  atlara: new OpenAiCompatibleAdapter("atlara", "https://api.atlara.ai/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };

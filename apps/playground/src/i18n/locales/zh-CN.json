@@ -2704,6 +2704,7 @@
   "rules.autoColor.assignee.description": "为每位负责人或团队分配不同的颜色。",
   "copilot.providerDesc.aimlapi": "通过 AI/ML API 接入兼容 OpenAI 的多模型网关",
   "copilot.providerDesc.worldrouter": "通过 WorldRouter 接入兼容 OpenAI 的多模型网关",
+  "copilot.providerDesc.atlara": "通过 Atlara 接入本地优先、兼容 OpenAI 的 AI API",
   "copilot.apiKeyPlaceholderAimlapi": "AI/ML API 的 API 密钥…",
   "copilot.added": "新增",
   "copilot.modified": "修改",

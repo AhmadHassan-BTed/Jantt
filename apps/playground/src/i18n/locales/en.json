@@ -2704,6 +2704,7 @@
   "rules.autoColor.assignee.description": "Assigns a distinct color per task owner or team.",
   "copilot.providerDesc.aimlapi": "OpenAI-compatible multi-model gateway via AI/ML API",
   "copilot.providerDesc.worldrouter": "OpenAI-compatible multi-model gateway via WorldRouter",
+  "copilot.providerDesc.atlara": "Local-first, OpenAI-compatible AI API via Atlara",
   "copilot.apiKeyPlaceholderAimlapi": "API key from AI/ML API...",
   "copilot.added": "Added",
   "copilot.modified": "Modified",
