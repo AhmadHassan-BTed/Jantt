@@ -14,6 +14,7 @@ export type ProviderId =
   | "atlascloud"
   | "opendesign-go"
   | "worldrouter"
+  | "bf16"
   | "ollama"
   | "openai-compatible";
 

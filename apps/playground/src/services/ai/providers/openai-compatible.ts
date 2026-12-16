@@ -41,6 +41,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           else if (this.providerId === "atlascloud") baseUrl = "https://api.atlascloud.ai/v1";
           else if (this.providerId === "opendesign-go") baseUrl = "https://amr-link.open-design.ai/v1";
           else if (this.providerId === "worldrouter") baseUrl = "https://inference-api.worldrouter.ai/v1";
+          else if (this.providerId === "bf16") baseUrl = "https://api.bf16.ai/v1";
           else if (this.providerId === "ollama") baseUrl = "http://localhost:11434/v1";
           else {
             callbacks.onError({
@@ -85,6 +86,8 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
               ? "deepseek-v4.1-flash"
               : this.providerId === "worldrouter"
               ? "claude-sonnet-4-6:value-lite"
+              : this.providerId === "bf16"
+              ? "deepseek/deepseek-v4.1-flash-uncensored"
               : "llama-3.3-70b-versatile"),
           messages: messages.map((m) => ({ role: m.role, content: m.content })),
           temperature: options?.temperature ?? 0.2,

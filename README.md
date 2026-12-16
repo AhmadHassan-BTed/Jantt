@@ -823,12 +823,15 @@ Contributors need Node.js `^22.22.2 || ^24.15.0 || >=26` for the Vite 8 / Vitest
 
 ---
 
-## Author & Maintainer
+## Author & Maintainers
 
-**Ahmad Hassan (B-Ted)**  
+**Ahmad Hassan (B-Ted)** — Creator & Lead Maintainer  
 - Email: [ahmadhassan.bted@gmail.com](mailto:ahmadhassan.bted@gmail.com)
 - GitHub: [@AhmadHassan-BTed](https://github.com/AhmadHassan-BTed)
 - Repository: [https://github.com/AhmadHassan-BTed/Jantt](https://github.com/AhmadHassan-BTed/Jantt)
+
+**Olu babacamp** — Maintainer  
+- GitHub: [@olu-babacamp-12-88](https://github.com/olu-babacamp-12-88)
 
 If Jantt saves you hours of fighting spreadsheets or expensive project management tools, consider starring the repository to help others discover it.
 
