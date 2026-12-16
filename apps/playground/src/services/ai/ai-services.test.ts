@@ -337,6 +337,7 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("opendesign-go");
     expect(ids).toContain("worldrouter");
     expect(ids).toContain("atlara");
+    expect(ids).toContain("bf16");
     expect(ids).toContain("openai-compatible");
   });
 
@@ -362,10 +363,13 @@ describe("AI Copilot - provider-registry", () => {
 
     const atlaraModels = getModelsForProvider("atlara");
     expect(atlaraModels.find((m) => m.recommended)?.id).toBe("DeepSeek-V4.1-Flash");
+
+    const bf16Models = getModelsForProvider("bf16");
+    expect(bf16Models.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4.1-flash-uncensored");
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "bf16", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");
@@ -620,6 +624,45 @@ describe("AI Copilot - dynamic model-discovery", () => {
       expect.objectContaining({
         method: "GET",
         headers: { Authorization: "Bearer sk-atlara-test" }
+      })
+    );
+  });
+
+  it("discovers live bf16.ai models from the default OpenAI-compatible endpoint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          { id: "deepseek/deepseek-v4.1-flash-uncensored", context_window: 1048576 },
+          { id: "qwen/qwen4-35b-a3b-uncensored", context_window: 1048576 },
+          { id: "zai-org/glm-5.3-uncensored", context_window: 1048576 }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_bf16",
+      providerId: "bf16" as const,
+      label: "bf16.ai Test",
+      apiKey: "sk-bf16-test",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models.map((m) => m.id)).toEqual([
+      "deepseek/deepseek-v4.1-flash-uncensored",
+      "qwen/qwen4-35b-a3b-uncensored",
+      "zai-org/glm-5.3-uncensored"
+    ]);
+    expect(live.models[0].contextWindow).toBe(1048576);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.bf16.ai/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer sk-bf16-test" }
       })
     );
   });
