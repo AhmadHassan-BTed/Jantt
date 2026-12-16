@@ -511,6 +511,51 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  bf16: {
+    id: "bf16",
+    label: "bf16.ai",
+    description: "OpenAI-compatible multi-model gateway via bf16.ai",
+    defaultBaseUrl: "https://api.bf16.ai/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "deepseek/deepseek-v4.1-flash-uncensored",
+        label: "DeepSeek V4.1 Flash (Uncensored)",
+        contextWindow: 1048576,
+        outputLimit: 131072,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "qwen/qwen4-35b-a3b-uncensored",
+        label: "Qwen4 35B-A3B (Uncensored)",
+        contextWindow: 1048576,
+        outputLimit: 131072,
+        supportsStreaming: true
+      },
+      {
+        id: "zai-org/glm-5.3-uncensored",
+        label: "GLM-5.3 (Uncensored)",
+        contextWindow: 1048576,
+        outputLimit: 131072,
+        supportsStreaming: true
+      },
+      {
+        id: "moonshotai/kimi-k3.1-pro-uncensored",
+        label: "Kimi K3.1 Pro (Uncensored)",
+        contextWindow: 1048576,
+        outputLimit: 131072,
+        supportsStreaming: true
+      },
+      {
+        id: "bf16/auto",
+        label: "BF16 Auto (Smart Router)",
+        contextWindow: 1048576,
+        outputLimit: 131072,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -602,6 +647,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   atlascloud: new OpenAiCompatibleAdapter("atlascloud", "https://api.atlascloud.ai/v1"),
   "opendesign-go": new OpenAiCompatibleAdapter("opendesign-go", "https://amr-link.open-design.ai/v1"),
   worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
+  bf16: new OpenAiCompatibleAdapter("bf16", "https://api.bf16.ai/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };
