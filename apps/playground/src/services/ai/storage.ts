@@ -27,6 +27,7 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "atlascloud",
   "opendesign-go",
   "worldrouter",
+  "atlara",
   "bf16",
   "ollama",
   "openai-compatible"
