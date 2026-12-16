@@ -238,8 +238,6 @@ export function importPrimaveraXer(content: string | ArrayBuffer | Uint8Array, o
     usedIds.add(id);
 
     const status = row.status_code;
-    const pct = parseFloat(row.phys_complete_pct);
-    const progress = status === "TK_Complete" ? 1 : (Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) / 100 : 0);
     const wbs = wbsById.get(row.wbs_id);
 
     const task: Task = {
@@ -248,7 +246,7 @@ export function importPrimaveraXer(content: string | ArrayBuffer | Uint8Array, o
       category: (wbs && wbs.proj_node_flag !== "Y" && (wbs.wbs_short_name || wbs.wbs_name)) || "default",
       start,
       end,
-      progress,
+      progress: activityProgress(row),
       ...(isMilestone ? { milestone: true } : {}),
       ...(status === "TK_Complete" ? { status: "completed" } : status === "TK_Active" ? { status: "in-progress" } : {})
     };
@@ -326,6 +324,43 @@ function parseXerTables(text: string): Map<string, Record<string, string>[]> {
   }
 
   return tables;
+}
+
+/**
+ * Progress (0 to 1) as P6 shows it in "Activity % Complete": an in-progress activity follows its
+ * percent complete type. phys_complete_pct is used for every other type, and when the columns a
+ * type needs are missing or add up to nothing.
+ */
+function activityProgress(row: Record<string, string>): number {
+  if (row.status_code === "TK_Complete") return 1;
+
+  let progress = NaN;
+  if (row.status_code === "TK_Active" && row.complete_pct_type === "CP_Drtn") {
+    const planned = xerNumber(row.target_drtn_hr_cnt);
+    progress = fractionOf(planned - xerNumber(row.remain_drtn_hr_cnt), planned);
+  } else if (row.status_code === "TK_Active" && row.complete_pct_type === "CP_Units") {
+    const [labor, laborLeft] = unitsPair(row.act_work_qty, row.remain_work_qty);
+    const [nonlabor, nonlaborLeft] = unitsPair(row.act_equip_qty, row.remain_equip_qty);
+    const actual = labor + nonlabor;
+    progress = fractionOf(actual, actual + laborLeft + nonlaborLeft);
+  }
+  if (!Number.isFinite(progress)) progress = xerNumber(row.phys_complete_pct) / 100;
+  return Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
+}
+
+/** part / total, or NaN when there is no positive total to divide by. */
+function fractionOf(part: number, total: number): number {
+  return total > 0 ? part / total : NaN;
+}
+
+/** Actual and remaining units of one resource kind; a kind with neither value has no units. */
+function unitsPair(actual: string | undefined, remaining: string | undefined): [number, number] {
+  return actual || remaining ? [xerNumber(actual), xerNumber(remaining)] : [0, 0];
+}
+
+/** Parses an XER number, which may use a decimal comma; NaN when the value is missing. */
+function xerNumber(value: string | undefined): number {
+  return parseFloat((value || "").replace(",", "."));
 }
 
 /** First valid YYYY-MM-DD among XER date values ("2026-11-01 08:00"). */
