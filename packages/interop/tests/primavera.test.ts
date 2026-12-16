@@ -180,6 +180,78 @@ describe("Oracle Primavera P6 XER Interoperability", () => {
     expect(warnings.join("\n")).toMatch(/duplicated/);
   });
 
+  /** Progress of one imported activity; pass undefined to leave a column out of the file. */
+  const progressOf = (columns: Record<string, string | undefined>, projectDefault = "CP_Drtn") => {
+    const row = Object.entries({ task_id: "1", proj_id: "1", task_code: "A1", target_start_date: "2026-11-02 08:00", status_code: "TK_Active", ...columns })
+      .filter(([, value]) => value !== undefined);
+    const xer = [
+      "ERMHDR\t19.12",
+      "%T\tPROJECT",
+      "%F\tproj_id\tdef_complete_pct_type",
+      `%R\t1\t${projectDefault}`,
+      "%T\tTASK",
+      ["%F", ...row.map(([field]) => field)].join("\t"),
+      ["%R", ...row.map(([, value]) => value)].join("\t"),
+      "%E"
+    ].join("\r\n");
+    return importPrimaveraXer(xer).tasks[0].progress;
+  };
+  const duration = (target: string | undefined, remaining: string | undefined, physical = "0") =>
+    ({ complete_pct_type: "CP_Drtn", phys_complete_pct: physical, target_drtn_hr_cnt: target, remain_drtn_hr_cnt: remaining });
+  const units = (labor: [string, string], nonlabor: [string, string], physical = "0") => ({
+    complete_pct_type: "CP_Units", phys_complete_pct: physical, target_drtn_hr_cnt: "80", remain_drtn_hr_cnt: "80",
+    act_work_qty: labor[0], remain_work_qty: labor[1], act_equip_qty: nonlabor[0], remain_equip_qty: nonlabor[1]
+  });
+
+  it.each([
+    ["nothing done", duration("80", "80"), 0],
+    ["a quarter done", duration("80", "60"), 0.25],
+    ["all done but not finished", duration("80", "0"), 1],
+    ["a different physical %", duration("40", "24", "60"), 0.4],
+    ["more remaining than planned", duration("80", "120", "30"), 0],
+    ["comma decimals", duration("8,0", "0,5"), 0.9375]
+  ])("reads duration percent complete of an in-progress CP_Drtn activity: %s", (_name, columns, expected) => {
+    expect(progressOf(columns)).toBe(expected);
+  });
+
+  it.each([
+    ["nothing done", units(["0", "100"], ["0", "0"]), 0],
+    ["labor only", units(["25", "75"], ["", ""]), 0.25],
+    ["nonlabor only", units(["0", "0"], ["75", "25"]), 0.75],
+    ["labor and nonlabor", units(["10", "30"], ["20", "40"], "90"), 0.3],
+    ["all done but not finished", units(["100", "0"], ["0", "0"]), 1]
+  ])("reads units percent complete of an in-progress CP_Units activity: %s", (_name, columns, expected) => {
+    expect(progressOf(columns)).toBe(expected);
+  });
+
+  it.each([
+    ["physical type", { ...duration("80", "60", "50"), complete_pct_type: "CP_Phys" }],
+    ["no type column (project default only)", { ...duration("80", "60", "50"), complete_pct_type: undefined }],
+    ["empty type", { ...duration("80", "60", "50"), complete_pct_type: "" }],
+    ["unknown type", { ...duration("80", "60", "50"), complete_pct_type: "CP_Scope" }],
+    ["zero planned duration", duration("0", "0", "50")],
+    ["no planned duration column", duration(undefined, "60", "50")],
+    ["empty remaining duration", duration("80", "", "50")],
+    ["non-numeric remaining duration", duration("80", "n/a", "50")],
+    ["no units", units(["0", "0"], ["0", "0"], "50")],
+    ["actual units without remaining units", units(["25", ""], ["0", "0"], "50")],
+    ["not started", { ...duration("80", "60", "50"), status_code: "TK_NotStart" }]
+  ])("keeps phys_complete_pct: %s", (_name, columns) => {
+    expect(progressOf(columns)).toBe(0.5);
+  });
+
+  it("imports completed activities as 100% whatever their percent complete type", () => {
+    for (const columns of [duration("80", "80"), units(["0", "100"], ["0", "0"]), { complete_pct_type: "CP_Phys" }]) {
+      expect(progressOf({ ...columns, status_code: "TK_Complete" })).toBe(1);
+    }
+  });
+
+  it("keeps progress through an export and import", () => {
+    const progress = [0, 0.25, 0.6, 0.99, 1];
+    const tasks = progress.map((value, i) => ({ id: `T${i}`, label: `T${i}`, category: "dev", start: "2026-11-02", end: "2026-11-04", progress: value }));
+    expect(importPrimaveraXer(exportPrimaveraXer({ tasks })).tasks.map((t) => t.progress)).toEqual(progress);
+  });
+
   it("imports a single project when projectId is given", () => {
     const beta = importPrimaveraXer(realWorldXer, { projectId: "BETA" });
     expect(beta.meta?.title).toBe("Beta Pipeline");

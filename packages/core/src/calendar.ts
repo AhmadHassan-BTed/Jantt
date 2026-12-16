@@ -212,6 +212,15 @@ function observeHolidays(seeds: HolidaySeed[], rule: SubstituteRule, observedSuf
 
 /** UK (England & Wales) one-off changes to the regular bank holiday pattern. */
 const UK_ONE_OFF_CHANGES: Record<number, { moved?: Record<string, string>; added?: HolidaySeed[] }> = {
+  2002: {
+    moved: { "Spring Bank Holiday": "2002-06-04" },
+    added: [{ date: "2002-06-03", name: "Golden Jubilee Bank Holiday" }]
+  },
+  2011: { added: [{ date: "2011-04-29", name: "Royal Wedding Bank Holiday" }] },
+  2012: {
+    moved: { "Spring Bank Holiday": "2012-06-04" },
+    added: [{ date: "2012-06-05", name: "Diamond Jubilee Bank Holiday" }]
+  },
   2020: { moved: { "Early May Bank Holiday": "2020-05-08" } },
   2022: {
     moved: { "Spring Bank Holiday": "2022-06-02" },
