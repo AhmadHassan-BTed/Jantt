@@ -109,6 +109,7 @@ describe("service worker policy", () => {
       "https://amr-link.open-design.ai/v1/chat/completions",
       "https://inference-api.worldrouter.ai/v1/chat/completions",
       "https://api.atlara.ai/v1/chat/completions",
+      "https://aigrow.gg/v1/chat/completions",
       "https://api.bf16.ai/v1/chat/completions",
       "http://localhost:11434/api/generate",
       "http://127.0.0.1:11434/api/generate",

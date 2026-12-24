@@ -542,6 +542,44 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  aigrow: {
+    id: "aigrow",
+    label: "AIGROW",
+    description: "OpenAI-compatible multi-model gateway via AIGROW",
+    defaultBaseUrl: "https://aigrow.gg/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "claude-haiku-5.5",
+        label: "Claude Haiku 5.5",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "claude-sonnet-5.5",
+        label: "Claude Sonnet 5.5",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "gpt-6.1-sol",
+        label: "GPT-6.1 Sol",
+        contextWindow: 1050000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "gemini-3.8-flash",
+        label: "Gemini 3.8 Flash",
+        contextWindow: 1048576,
+        outputLimit: 65536,
+        supportsStreaming: true
+      }
+    ]
+  },
   bf16: {
     id: "bf16",
     label: "bf16.ai",
@@ -679,6 +717,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   "opendesign-go": new OpenAiCompatibleAdapter("opendesign-go", "https://amr-link.open-design.ai/v1"),
   worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
   atlara: new OpenAiCompatibleAdapter("atlara", "https://api.atlara.ai/v1"),
+  aigrow: new OpenAiCompatibleAdapter("aigrow", "https://aigrow.gg/v1"),
   bf16: new OpenAiCompatibleAdapter("bf16", "https://api.bf16.ai/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
