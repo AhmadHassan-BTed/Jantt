@@ -955,6 +955,7 @@
   "copilot.getKeyGroq": "获取免费的 Groq API 密钥",
   "copilot.getKeyDeepseek": "获取 DeepSeek API 密钥",
   "copilot.getKeyOpenrouter": "获取 OpenRouter API 密钥（支持浏览器内 200+ 模型）",
+  "copilot.getKeyOpenDesign": "获取 OpenDesign Router API 密钥（支持 100+ 模型，OpenAI 兼容）",
   "copilot.getKeyMistral": "获取 Mistral API 密钥",
   "copilot.getKeyXai": "获取 xAI API 密钥",
   "copilot.ollamaHint": "本地运行的 Ollama。默认地址：http://localhost:11434",
