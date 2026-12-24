@@ -955,6 +955,7 @@
   "copilot.getKeyGroq": "Get free Groq API Key",
   "copilot.getKeyDeepseek": "Get DeepSeek API Key",
   "copilot.getKeyOpenrouter": "Get OpenRouter API Key (supports 200+ models in-browser)",
+  "copilot.getKeyOpenDesign": "Get OpenDesign Router API Key (100+ models, OpenAI-compatible)",
   "copilot.getKeyMistral": "Get Mistral API Key",
   "copilot.getKeyXai": "Get xAI API Key",
   "copilot.ollamaHint": "Local Ollama running on your machine. Default: http://localhost:11434",

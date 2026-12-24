@@ -422,7 +422,13 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
               <span>{t("copilot.gatewayHint")}</span>
             )}
             {selectedProvider === "opendesign-go" && (
-              <span>{t("copilot.gatewayHint")}</span>
+              <a
+                href="https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_035&ref=98d1becf773a4eb1b160c47d86c39c1c"
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t("copilot.getKeyOpenDesign")} <ExternalLink size={10} />
+              </a>
             )}
             {selectedProvider === "worldrouter" && (
               <span>{t("copilot.gatewayHint")}</span>
