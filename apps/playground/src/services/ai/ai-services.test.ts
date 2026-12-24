@@ -338,6 +338,7 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("worldrouter");
     expect(ids).toContain("atlara");
     expect(ids).toContain("bf16");
+    expect(ids).toContain("flatkey");
     expect(ids).toContain("openai-compatible");
   });
 
@@ -366,10 +367,13 @@ describe("AI Copilot - provider-registry", () => {
 
     const bf16Models = getModelsForProvider("bf16");
     expect(bf16Models.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4.1-flash-uncensored");
+
+    const flatkeyModels = getModelsForProvider("flatkey");
+    expect(flatkeyModels.find((m) => m.recommended)?.id).toBe("deepseek-v4-1-flash-1214");
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "bf16", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "bf16", "flatkey", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");
@@ -624,6 +628,39 @@ describe("AI Copilot - dynamic model-discovery", () => {
       expect.objectContaining({
         method: "GET",
         headers: { Authorization: "Bearer sk-atlara-test" }
+      })
+    );
+  });
+
+  it("discovers live Flatkey models from the default OpenAI-compatible endpoint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          { id: "deepseek-v4-1-flash-1214" },
+          { id: "glm-5.3" }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_flatkey",
+      providerId: "flatkey" as const,
+      label: "Flatkey Test",
+      apiKey: "sk-test",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models.map((m) => m.id)).toEqual(["deepseek-v4-1-flash-1214", "glm-5.3"]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://router.flatkey.ai/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer sk-test" }
       })
     );
   });

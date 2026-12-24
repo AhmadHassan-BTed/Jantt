@@ -367,6 +367,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? "sk-..."
                 : selectedProvider === "bf16"
                 ? "sk-bf16-..."
+                : selectedProvider === "flatkey"
+                ? "sk-..."
                 : selectedProvider === "ollama"
                 ? t("copilot.apiKeyPlaceholderOllama")
                 : t("copilot.apiKeyPlaceholderGeneric")
@@ -431,6 +433,9 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
               <span>{t("copilot.gatewayHint")}</span>
             )}
             {selectedProvider === "bf16" && (
+              <span>{t("copilot.gatewayHint")}</span>
+            )}
+            {selectedProvider === "flatkey" && (
               <span>{t("copilot.gatewayHint")}</span>
             )}
             {selectedProvider === "ollama" && (
