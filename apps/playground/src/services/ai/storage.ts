@@ -28,6 +28,7 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "opendesign-go",
   "worldrouter",
   "atlara",
+  "aigrow",
   "bf16",
   "ollama",
   "openai-compatible"

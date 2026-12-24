@@ -42,6 +42,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           else if (this.providerId === "opendesign-go") baseUrl = "https://amr-link.open-design.ai/v1";
           else if (this.providerId === "worldrouter") baseUrl = "https://inference-api.worldrouter.ai/v1";
           else if (this.providerId === "atlara") baseUrl = "https://api.atlara.ai/v1";
+          else if (this.providerId === "aigrow") baseUrl = "https://aigrow.gg/v1";
           else if (this.providerId === "bf16") baseUrl = "https://api.bf16.ai/v1";
           else if (this.providerId === "ollama") baseUrl = "http://localhost:11434/v1";
           else {
@@ -89,6 +90,8 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
               ? "claude-sonnet-4-6:value-lite"
               : this.providerId === "atlara"
               ? "DeepSeek-V4.1-Flash"
+              : this.providerId === "aigrow"
+              ? "claude-haiku-5.5"
               : this.providerId === "bf16"
               ? "deepseek/deepseek-v4.1-flash-uncensored"
               : "llama-3.3-70b-versatile"),
