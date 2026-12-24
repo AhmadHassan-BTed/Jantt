@@ -338,6 +338,7 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("worldrouter");
     expect(ids).toContain("atlara");
     expect(ids).toContain("bf16");
+    expect(ids).toContain("martllm");
     expect(ids).toContain("openai-compatible");
   });
 
@@ -366,10 +367,13 @@ describe("AI Copilot - provider-registry", () => {
 
     const bf16Models = getModelsForProvider("bf16");
     expect(bf16Models.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4.1-flash-uncensored");
+
+    const martllmModels = getModelsForProvider("martllm");
+    expect(martllmModels.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4-flash");
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "bf16", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "bf16", "martllm", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");

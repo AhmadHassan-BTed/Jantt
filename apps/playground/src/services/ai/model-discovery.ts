@@ -227,6 +227,9 @@ export function parseOpenAiStyleModelsPayload(providerId: ProviderId, payload: u
     } else if (providerId === "aimlapi") {
       // AI/ML API lists every model type (image, video, audio, embeddings); keep chat completions only
       if (typeof rec.type === "string" && rec.type !== "openai/chat-completions") continue;
+    } else if (providerId === "martllm") {
+      // MartLLM tags every catalog entry with a type; keep chat models only
+      if (typeof rec.type === "string" && rec.type !== "chat") continue;
     }
 
     const preset = catalogById.get(id);

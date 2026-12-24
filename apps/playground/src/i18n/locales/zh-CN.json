@@ -2706,6 +2706,7 @@
   "copilot.providerDesc.worldrouter": "通过 WorldRouter 接入兼容 OpenAI 的多模型网关",
   "copilot.providerDesc.atlara": "通过 Atlara 接入本地优先、兼容 OpenAI 的 AI API",
   "copilot.providerDesc.bf16": "通过 bf16.ai 接入兼容 OpenAI 的多模型网关",
+  "copilot.providerDesc.martllm": "通过 MartLLM 接入兼容 OpenAI 的多模型 API",
   "copilot.apiKeyPlaceholderAimlapi": "AI/ML API 的 API 密钥…",
   "copilot.added": "新增",
   "copilot.modified": "修改",

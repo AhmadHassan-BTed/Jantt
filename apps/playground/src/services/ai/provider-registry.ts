@@ -587,6 +587,44 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  martllm: {
+    id: "martllm",
+    label: "MartLLM",
+    description: "OpenAI-compatible multi-model API via MartLLM",
+    defaultBaseUrl: "https://api.martllm.com/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "deepseek/deepseek-v4-flash",
+        label: "DeepSeek V4 Flash",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "deepseek/deepseek-v4-pro",
+        label: "DeepSeek V4 Pro",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "z-ai/glm-5.3",
+        label: "GLM 5.3",
+        contextWindow: 1000000,
+        outputLimit: 131072,
+        supportsStreaming: true
+      },
+      {
+        id: "qwen/qwen3-coder-next",
+        label: "Qwen3 Coder Next",
+        contextWindow: 256000,
+        outputLimit: 16000,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -680,6 +718,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
   atlara: new OpenAiCompatibleAdapter("atlara", "https://api.atlara.ai/v1"),
   bf16: new OpenAiCompatibleAdapter("bf16", "https://api.bf16.ai/v1"),
+  martllm: new OpenAiCompatibleAdapter("martllm", "https://api.martllm.com/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };
