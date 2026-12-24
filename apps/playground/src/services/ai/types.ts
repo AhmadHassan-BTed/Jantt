@@ -16,6 +16,7 @@ export type ProviderId =
   | "worldrouter"
   | "atlara"
   | "bf16"
+  | "martllm"
   | "ollama"
   | "openai-compatible";
 
