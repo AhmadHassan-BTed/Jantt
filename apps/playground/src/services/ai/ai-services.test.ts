@@ -338,6 +338,7 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("worldrouter");
     expect(ids).toContain("atlara");
     expect(ids).toContain("bf16");
+    expect(ids).toContain("trustedrouter");
     expect(ids).toContain("openai-compatible");
   });
 
@@ -366,10 +367,13 @@ describe("AI Copilot - provider-registry", () => {
 
     const bf16Models = getModelsForProvider("bf16");
     expect(bf16Models.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4.1-flash-uncensored");
+
+    const trustedrouterModels = getModelsForProvider("trustedrouter");
+    expect(trustedrouterModels.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4-flash");
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "bf16", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "bf16", "trustedrouter", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");
@@ -624,6 +628,56 @@ describe("AI Copilot - dynamic model-discovery", () => {
       expect.objectContaining({
         method: "GET",
         headers: { Authorization: "Bearer sk-atlara-test" }
+      })
+    );
+  });
+
+  it("discovers live TrustedRouter text models and skips other model types", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          {
+            id: "deepseek/deepseek-v4-flash",
+            name: "DeepSeek: DeepSeek V4 Flash 0423",
+            created: 0,
+            context_length: 1048576,
+            architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+            top_provider: { max_completion_tokens: 393216 }
+          },
+          {
+            id: "qwen/qwen3-embedding-8b",
+            architecture: { input_modalities: ["text"], output_modalities: ["embeddings"] }
+          }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_trustedrouter",
+      providerId: "trustedrouter" as const,
+      label: "TrustedRouter Test",
+      apiKey: "sk-trustedrouter-test",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models).toEqual([
+      expect.objectContaining({
+        id: "deepseek/deepseek-v4-flash",
+        contextWindow: 1048576,
+        outputLimit: 393216,
+        recommended: true
+      })
+    ]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.trustedrouter.com/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer sk-trustedrouter-test" }
       })
     );
   });

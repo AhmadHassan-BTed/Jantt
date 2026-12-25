@@ -587,6 +587,65 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  trustedrouter: {
+    id: "trustedrouter",
+    label: "TrustedRouter",
+    description: "OpenAI-compatible multi-model gateway via TrustedRouter",
+    defaultBaseUrl: "https://api.trustedrouter.com/v1",
+    supportsCustomBaseUrl: true,
+    models: [
+      {
+        id: "deepseek/deepseek-v4-flash",
+        label: "DeepSeek V4 Flash",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "google/gemini-3.8-flash",
+        label: "Gemini 3.8 Flash",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "z-ai/glm-5.4",
+        label: "GLM 5.4",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "moonshotai/kimi-k3.1-pro",
+        label: "Kimi K3.1 Pro",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "x-ai/grok-4.7",
+        label: "Grok 4.7",
+        contextWindow: 500000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "minimax/minimax-m4",
+        label: "MiniMax M4",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "mistralai/mistral-large-4",
+        label: "Mistral Large 4",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -680,6 +739,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
   atlara: new OpenAiCompatibleAdapter("atlara", "https://api.atlara.ai/v1"),
   bf16: new OpenAiCompatibleAdapter("bf16", "https://api.bf16.ai/v1"),
+  trustedrouter: new OpenAiCompatibleAdapter("trustedrouter", "https://api.trustedrouter.com/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };
