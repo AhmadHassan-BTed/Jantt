@@ -587,6 +587,44 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  flatkey: {
+    id: "flatkey",
+    label: "Flatkey",
+    description: "OpenAI-compatible multi-model gateway via Flatkey",
+    defaultBaseUrl: "https://router.flatkey.ai/v1",
+    supportsCustomBaseUrl: true,
+    models: [
+      {
+        id: "deepseek-v4-1-flash-1214",
+        label: "DeepSeek V4.1 Flash",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "glm-5.3",
+        label: "GLM 5.3",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "qwen3.8-max",
+        label: "Qwen 3.8 Max",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "qwen3.8-flash",
+        label: "Qwen 3.8 Flash",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -680,6 +718,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
   atlara: new OpenAiCompatibleAdapter("atlara", "https://api.atlara.ai/v1"),
   bf16: new OpenAiCompatibleAdapter("bf16", "https://api.bf16.ai/v1"),
+  flatkey: new OpenAiCompatibleAdapter("flatkey", "https://router.flatkey.ai/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };

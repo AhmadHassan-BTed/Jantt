@@ -43,6 +43,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           else if (this.providerId === "worldrouter") baseUrl = "https://inference-api.worldrouter.ai/v1";
           else if (this.providerId === "atlara") baseUrl = "https://api.atlara.ai/v1";
           else if (this.providerId === "bf16") baseUrl = "https://api.bf16.ai/v1";
+          else if (this.providerId === "flatkey") baseUrl = "https://router.flatkey.ai/v1";
           else if (this.providerId === "ollama") baseUrl = "http://localhost:11434/v1";
           else {
             callbacks.onError({
@@ -91,6 +92,8 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
               ? "DeepSeek-V4.1-Flash"
               : this.providerId === "bf16"
               ? "deepseek/deepseek-v4.1-flash-uncensored"
+              : this.providerId === "flatkey"
+              ? "deepseek-v4-1-flash-1214"
               : "llama-3.3-70b-versatile"),
           messages: messages.map((m) => ({ role: m.role, content: m.content })),
           temperature: options?.temperature ?? 0.2,
