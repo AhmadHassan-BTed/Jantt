@@ -227,6 +227,10 @@ export function parseOpenAiStyleModelsPayload(providerId: ProviderId, payload: u
     } else if (providerId === "aimlapi") {
       // AI/ML API lists every model type (image, video, audio, embeddings); keep chat completions only
       if (typeof rec.type === "string" && rec.type !== "openai/chat-completions") continue;
+    } else if (providerId === "trustedrouter") {
+      // TrustedRouter lists every model type (image, video, speech, embeddings); keep text output only
+      const output = (rec.architecture as { output_modalities?: unknown } | undefined)?.output_modalities;
+      if (Array.isArray(output) && !output.includes("text")) continue;
     }
 
     const preset = catalogById.get(id);

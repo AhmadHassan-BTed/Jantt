@@ -29,6 +29,7 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "worldrouter",
   "atlara",
   "bf16",
+  "trustedrouter",
   "ollama",
   "openai-compatible"
 ];
