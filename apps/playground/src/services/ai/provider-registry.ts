@@ -587,6 +587,51 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  droprouter: {
+    id: "droprouter",
+    label: "DropRouter",
+    description: "OpenAI-compatible multi-model gateway via DropRouter",
+    defaultBaseUrl: "https://droprouter.com/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "deepseek-v4.1-flash",
+        label: "DeepSeek V4.1 Flash",
+        contextWindow: 128000,
+        outputLimit: 128000,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "glm-5.4",
+        label: "GLM-5.4",
+        contextWindow: 128000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "kimi-k3.2-flash",
+        label: "Kimi K3.2 Flash",
+        contextWindow: 128000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-haiku-5-5",
+        label: "Claude Haiku 5.5",
+        contextWindow: 128000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-sonnet-5-6",
+        label: "Claude Sonnet 5.6",
+        contextWindow: 128000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -680,6 +725,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
   atlara: new OpenAiCompatibleAdapter("atlara", "https://api.atlara.ai/v1"),
   bf16: new OpenAiCompatibleAdapter("bf16", "https://api.bf16.ai/v1"),
+  droprouter: new OpenAiCompatibleAdapter("droprouter", "https://droprouter.com/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };
