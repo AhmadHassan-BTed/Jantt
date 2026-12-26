@@ -587,6 +587,65 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  xindu: {
+    id: "xindu",
+    label: "Xindu",
+    description: "OpenAI-compatible multi-model gateway via Xindu",
+    defaultBaseUrl: "https://xindu.xyz/v1",
+    supportsCustomBaseUrl: true,
+    models: [
+      {
+        id: "deepseek-v3.2",
+        label: "DeepSeek V3.2",
+        contextWindow: 128000,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "gpt-5.4",
+        label: "GPT-5.4",
+        contextWindow: 128000,
+        outputLimit: 16384,
+        supportsStreaming: true
+      },
+      {
+        id: "gpt-5.4-mini",
+        label: "GPT-5.4 Mini",
+        contextWindow: 128000,
+        outputLimit: 16384,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-sonnet-4-6",
+        label: "Claude Sonnet 4.6",
+        contextWindow: 200000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-opus-4-6",
+        label: "Claude Opus 4.6",
+        contextWindow: 200000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "gemini-2.5-pro",
+        label: "Gemini 2.5 Pro",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "gemini-2.5-flash",
+        label: "Gemini 2.5 Flash",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -680,6 +739,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
   atlara: new OpenAiCompatibleAdapter("atlara", "https://api.atlara.ai/v1"),
   bf16: new OpenAiCompatibleAdapter("bf16", "https://api.bf16.ai/v1"),
+  xindu: new OpenAiCompatibleAdapter("xindu", "https://xindu.xyz/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };

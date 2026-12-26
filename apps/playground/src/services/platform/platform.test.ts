@@ -110,6 +110,7 @@ describe("service worker policy", () => {
       "https://inference-api.worldrouter.ai/v1/chat/completions",
       "https://api.atlara.ai/v1/chat/completions",
       "https://api.bf16.ai/v1/chat/completions",
+      "https://xindu.xyz/v1/chat/completions",
       "http://localhost:11434/api/generate",
       "http://127.0.0.1:11434/api/generate",
       "https://example.firebaseio.com/.json"

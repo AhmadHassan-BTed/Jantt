@@ -1,5 +1,106 @@
-import type { ProviderAdapter, ProviderId, StreamCallbacks, StreamChatOptions } from "../types";
+import type { ProviderAdapter, ProviderError, ProviderId, StreamCallbacks, StreamChatOptions } from "../types";
 import { notice } from "../../../notices";
+
+export function resolveChatCompletionsEndpoint(rawBaseUrl: string): string {
+  const clean = rawBaseUrl.trim().replace(/\/+$/, "");
+  if (clean.endsWith("/chat/completions")) return clean;
+  if (clean.endsWith("/models")) {
+    return `${clean.slice(0, -"/models".length)}/chat/completions`;
+  }
+  if (/\/v\d+$/i.test(clean)) {
+    return `${clean}/chat/completions`;
+  }
+  return `${clean}/v1/chat/completions`;
+}
+
+export function extractOpenAiPayloadError(payload: unknown): ProviderError | null {
+  if (!payload || typeof payload !== "object") return null;
+  const rec = payload as Record<string, unknown>;
+  const choices = Array.isArray(rec.choices) ? rec.choices : [];
+  const firstChoice = choices[0] && typeof choices[0] === "object" ? (choices[0] as Record<string, unknown>) : undefined;
+  const rawErr = rec.error !== null && rec.error !== undefined ? rec.error : firstChoice?.error;
+  if (rawErr === null || rawErr === undefined) return null;
+
+  let detail = "";
+  let statusNum: number | undefined;
+  let errorTag = "";
+
+  if (typeof rawErr === "string") {
+    detail = rawErr.trim();
+    if (!detail) return null;
+  } else if (typeof rawErr === "object") {
+    const errObj = rawErr as Record<string, unknown>;
+    const msg = typeof errObj.message === "string" ? errObj.message.trim() : "";
+    const errType = typeof errObj.type === "string" ? errObj.type.trim() : "";
+    const rawCode = errObj.code ?? errObj.status;
+    if (typeof rawCode === "number" && Number.isFinite(rawCode)) {
+      statusNum = rawCode;
+    } else if (typeof rawCode === "string" && rawCode.trim()) {
+      const parsedNum = Number(rawCode.trim());
+      if (Number.isInteger(parsedNum) && parsedNum >= 100 && parsedNum <= 599) {
+        statusNum = parsedNum;
+      } else {
+        errorTag = rawCode.trim();
+      }
+    }
+    if (errType) {
+      errorTag = errorTag ? `${errorTag} ${errType}` : errType;
+    }
+    detail = msg || errType || (typeof rawCode === "string" ? rawCode.trim() : "");
+    if (!detail && statusNum === undefined) return null;
+    if (!detail) detail = `HTTP ${statusNum}`;
+  } else {
+    return null;
+  }
+
+  const classifier = `${errorTag} ${detail}`;
+  if (
+    statusNum === 401 ||
+    statusNum === 403 ||
+    /(?:auth|invalid[_ -]?api[_ -]?key|unauthorized|forbidden|permission[_ -]?denied)/i.test(classifier)
+  ) {
+    return {
+      code: "AUTH",
+      message: notice("services.ai.openai.authFailed", {
+        status: statusNum ?? 401,
+        detail: detail || notice("services.ai.invalidKey")
+      })
+    };
+  }
+
+  if (
+    statusNum === 429 ||
+    /(?:rate[_ -]?limit|too[_ -]?many[_ -]?requests|insufficient[_ -]?quota|quota[_ -]?exceeded)/i.test(classifier)
+  ) {
+    return {
+      code: "RATE_LIMIT",
+      message: notice("services.ai.openai.rateLimit", {
+        detail: detail || notice("services.ai.tooManyRequests")
+      })
+    };
+  }
+
+  if (
+    statusNum === 413 ||
+    /(?:context[_ -]?length|context[_ -]?window|maximum context length|tokens? limit|prompt is too long)/i.test(classifier)
+  ) {
+    return {
+      code: "CONTEXT_TOO_LONG",
+      message: notice("services.ai.openai.requestFailed", {
+        status: statusNum ?? 400,
+        detail
+      })
+    };
+  }
+
+  return {
+    code: "UNKNOWN",
+    message: notice("services.ai.openai.requestFailed", {
+      status: statusNum ?? 200,
+      detail
+    })
+  };
+}
 
 export class OpenAiCompatibleAdapter implements ProviderAdapter {
   constructor(readonly providerId: ProviderId, readonly defaultEndpoint?: string) {}
@@ -29,7 +130,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           return;
         }
 
-        let baseUrl = options?.baseUrl || this.defaultEndpoint;
+        let baseUrl = options?.baseUrl?.trim() || this.defaultEndpoint;
         if (!baseUrl) {
           if (this.providerId === "openai") baseUrl = "https://api.openai.com/v1";
           else if (this.providerId === "groq") baseUrl = "https://api.groq.com/openai/v1";
@@ -43,6 +144,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           else if (this.providerId === "worldrouter") baseUrl = "https://inference-api.worldrouter.ai/v1";
           else if (this.providerId === "atlara") baseUrl = "https://api.atlara.ai/v1";
           else if (this.providerId === "bf16") baseUrl = "https://api.bf16.ai/v1";
+          else if (this.providerId === "xindu") baseUrl = "https://xindu.xyz/v1";
           else if (this.providerId === "ollama") baseUrl = "http://localhost:11434/v1";
           else {
             callbacks.onError({
@@ -53,15 +155,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           }
         }
 
-        baseUrl = baseUrl.replace(/\/+$/, "");
-        let endpoint = baseUrl;
-        if (endpoint.endsWith("/chat/completions")) {
-          // already full path
-        } else if (endpoint.endsWith("/v1")) {
-          endpoint = `${endpoint}/chat/completions`;
-        } else {
-          endpoint = `${endpoint}/v1/chat/completions`;
-        }
+        const endpoint = resolveChatCompletionsEndpoint(baseUrl);
 
         const headers: Record<string, string> = {
           "Content-Type": "application/json"
@@ -91,6 +185,8 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
               ? "DeepSeek-V4.1-Flash"
               : this.providerId === "bf16"
               ? "deepseek/deepseek-v4.1-flash-uncensored"
+              : this.providerId === "xindu"
+              ? "deepseek-v3.2"
               : "llama-3.3-70b-versatile"),
           messages: messages.map((m) => ({ role: m.role, content: m.content })),
           temperature: options?.temperature ?? 0.2,
@@ -144,33 +240,91 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
         const reader = response.body.getReader();
         const decoder = new TextDecoder("utf-8");
         let buffer = "";
+        let rawNonSseBody = "";
+        let sawSseFrame = false;
         let accumulatedFullText = "";
+
+        const processLine = (line: string): ProviderError | null => {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) return null;
+
+          sawSseFrame = true;
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr || jsonStr === "[DONE]") return null;
+
+          try {
+            const data = JSON.parse(jsonStr);
+            const payloadError = extractOpenAiPayloadError(data);
+            if (payloadError) {
+              return payloadError;
+            }
+            const textChunk = data?.choices?.[0]?.delta?.content;
+            if (typeof textChunk === "string" && textChunk.length > 0) {
+              accumulatedFullText += textChunk;
+              callbacks.onToken(textChunk);
+            }
+          } catch {
+            // Ignore partial frames
+          }
+          return null;
+        };
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
 
-          buffer += decoder.decode(value, { stream: true });
+          const decoded = decoder.decode(value, { stream: true });
+          if (!sawSseFrame && rawNonSseBody.length < 262_144) {
+            rawNonSseBody += decoded;
+          }
+          buffer += decoded;
           const lines = buffer.split("\n");
           buffer = lines.pop() || "";
 
           for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith("data:")) continue;
-
-            const jsonStr = trimmed.slice(5).trim();
-            if (!jsonStr || jsonStr === "[DONE]") continue;
-
-            try {
-              const data = JSON.parse(jsonStr);
-              const textChunk = data?.choices?.[0]?.delta?.content;
-              if (textChunk) {
-                accumulatedFullText += textChunk;
-                callbacks.onToken(textChunk);
-              }
-            } catch {
-              // Ignore partial frames
+            const streamErr = processLine(line);
+            if (streamErr) {
+              void reader.cancel().catch(() => {});
+              callbacks.onError(streamErr);
+              return;
             }
+          }
+        }
+
+        const tail = decoder.decode();
+        if (tail) {
+          if (!sawSseFrame && rawNonSseBody.length < 262_144) {
+            rawNonSseBody += tail;
+          }
+          buffer += tail;
+        }
+
+        if (buffer.trim()) {
+          for (const line of buffer.split("\n")) {
+            const streamErr = processLine(line);
+            if (streamErr) {
+              callbacks.onError(streamErr);
+              return;
+            }
+          }
+        }
+
+        if (!sawSseFrame && rawNonSseBody.trim()) {
+          try {
+            const parsed = JSON.parse(rawNonSseBody.trim());
+            const payloadError = extractOpenAiPayloadError(parsed);
+            if (payloadError) {
+              callbacks.onError(payloadError);
+              return;
+            }
+            const messageContent =
+              parsed?.choices?.[0]?.message?.content ?? parsed?.choices?.[0]?.delta?.content;
+            if (typeof messageContent === "string" && messageContent.length > 0) {
+              accumulatedFullText += messageContent;
+              callbacks.onToken(messageContent);
+            }
+          } catch {
+            // Non-JSON non-SSE body falls through to onDone
           }
         }
 
