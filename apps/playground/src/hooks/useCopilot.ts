@@ -36,6 +36,7 @@ import {
   PROVIDER_CATALOG
 } from "../services/ai/provider-registry";
 import {
+  computeAccountDiscoveryScope,
   fetchLiveModelsForAccount,
   getCachedDiscoveredModels,
   getEffectiveModelsForAccount,
@@ -105,7 +106,7 @@ export function useCopilot({
   const [discoveredModelsByAccount, setDiscoveredModelsByAccount] = useState<Record<string, ModelDiscoveryResult>>(() => {
     const initial: Record<string, ModelDiscoveryResult> = {};
     for (const acc of getProviderAccounts()) {
-      const cached = getCachedDiscoveredModels(acc.id);
+      const cached = getCachedDiscoveredModels(acc.id, computeAccountDiscoveryScope(acc));
       if (cached) {
         initial[acc.id] = {
           models: mergeCustomModels(acc.providerId, cached.models),
@@ -235,19 +236,46 @@ export function useCopilot({
 
   const updateAccount = useCallback(
     (id: string, partial: Partial<ProviderAccount>) => {
+      const prevAcc = getProviderAccounts().find((a) => a.id === id);
+      const providerChanged = Boolean(prevAcc && partial.providerId !== undefined && partial.providerId !== prevAcc.providerId);
+      const credentialsOrEndpointChanged = Boolean(
+        prevAcc &&
+          (providerChanged ||
+            (partial.apiKey !== undefined && partial.apiKey.trim() !== (prevAcc.apiKey || "").trim()) ||
+            (partial.customBaseUrl !== undefined && (partial.customBaseUrl || "").trim() !== (prevAcc.customBaseUrl || "").trim()) ||
+            (partial.proxyUrl !== undefined && (partial.proxyUrl || "").trim() !== (prevAcc.proxyUrl || "").trim()))
+      );
+
       updateProviderAccount(id, partial);
       const updated = getProviderAccounts();
       setAccounts(updated);
+      if (credentialsOrEndpointChanged) {
+        setDiscoveredModelsByAccount((prev) => {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }
       const activeId = getActiveAccountId();
       if (activeId === id) {
-        setConfigState((prev) => ({
-          ...prev,
-          providerId: partial.providerId !== undefined ? partial.providerId : prev.providerId,
-          apiKey: partial.apiKey !== undefined ? partial.apiKey : prev.apiKey,
-          modelId: partial.selectedModelId !== undefined ? partial.selectedModelId : prev.modelId,
-          customBaseUrl: partial.customBaseUrl !== undefined ? partial.customBaseUrl : prev.customBaseUrl,
-          proxyUrl: partial.proxyUrl !== undefined ? partial.proxyUrl : prev.proxyUrl
-        }));
+        setConfigState((prev) => {
+          const nextProvider = partial.providerId !== undefined ? partial.providerId : prev.providerId;
+          const fallbackModel = PROVIDER_CATALOG[nextProvider]?.models[0]?.id || "";
+          return {
+            ...prev,
+            providerId: nextProvider,
+            apiKey: partial.apiKey !== undefined ? partial.apiKey : prev.apiKey,
+            modelId:
+              partial.selectedModelId !== undefined
+                ? partial.selectedModelId
+                : providerChanged
+                ? fallbackModel
+                : prev.modelId,
+            customBaseUrl: partial.customBaseUrl !== undefined ? partial.customBaseUrl : prev.customBaseUrl,
+            proxyUrl: partial.proxyUrl !== undefined ? partial.proxyUrl : prev.proxyUrl
+          };
+        });
       }
       if (
         partial.apiKey !== undefined ||

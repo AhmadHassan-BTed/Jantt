@@ -29,6 +29,7 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "worldrouter",
   "atlara",
   "bf16",
+  "xindu",
   "ollama",
   "openai-compatible"
 ];
@@ -242,8 +243,24 @@ export function updateProviderAccount(id: string, partial: Partial<ProviderAccou
   const accounts = getProviderAccounts();
   const idx = accounts.findIndex((a) => a.id === id);
   if (idx !== -1) {
-    accounts[idx] = { ...accounts[idx], ...partial };
+    const prev = accounts[idx];
+    const providerChanged = partial.providerId !== undefined && partial.providerId !== prev.providerId;
+    const credentialsOrEndpointChanged =
+      providerChanged ||
+      (partial.apiKey !== undefined && partial.apiKey.trim() !== (prev.apiKey || "").trim()) ||
+      (partial.customBaseUrl !== undefined && (partial.customBaseUrl || "").trim() !== (prev.customBaseUrl || "").trim()) ||
+      (partial.proxyUrl !== undefined && (partial.proxyUrl || "").trim() !== (prev.proxyUrl || "").trim());
+
+    accounts[idx] = {
+      ...prev,
+      ...partial,
+      ...(providerChanged && partial.selectedModelId === undefined ? { selectedModelId: "" } : {})
+    };
     saveProviderAccounts(accounts);
+
+    if (credentialsOrEndpointChanged) {
+      getStorage()?.removeItem(`${STORAGE_PREFIX}discovered_models_${id}`);
+    }
   }
 }
 
