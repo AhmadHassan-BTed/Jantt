@@ -597,7 +597,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       {
         id: "deepseek-v4.1-flash",
         label: "DeepSeek V4.1 Flash",
-        contextWindow: 128000,
+        contextWindow: 1048576,
         outputLimit: 128000,
         supportsStreaming: true,
         recommended: true
@@ -605,28 +605,28 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       {
         id: "glm-5.4",
         label: "GLM-5.4",
-        contextWindow: 128000,
+        contextWindow: 1048576,
         outputLimit: 128000,
         supportsStreaming: true
       },
       {
         id: "kimi-k3.2-flash",
         label: "Kimi K3.2 Flash",
-        contextWindow: 128000,
+        contextWindow: 1048576,
         outputLimit: 128000,
         supportsStreaming: true
       },
       {
         id: "claude-haiku-5-5",
         label: "Claude Haiku 5.5",
-        contextWindow: 128000,
+        contextWindow: 1000000,
         outputLimit: 128000,
         supportsStreaming: true
       },
       {
         id: "claude-sonnet-5-6",
         label: "Claude Sonnet 5.6",
-        contextWindow: 128000,
+        contextWindow: 1000000,
         outputLimit: 128000,
         supportsStreaming: true
       }
