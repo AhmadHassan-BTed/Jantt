@@ -120,6 +120,18 @@ describe("Oracle Primavera P6 XER Interoperability", () => {
     expect(parsed.tasks[1].dependsOn).toEqual([{ id: "render-3d", type: "FS", lagDays: 2 }]);
   });
 
+  it.each([
+    ["ends at midnight", "2026-11-02T00:00", "2026-11-03T00:00", "2026-11-02", "2026-11-02", "8.0"],
+    ["ends during the day", "2026-11-02T09:00", "2026-11-03T12:30", "2026-11-02", "2026-11-03", "16.0"],
+    ["has UTC offsets", "2026-11-02T22:00-05:00", "2026-11-05T03:00+05:00", "2026-11-03", "2026-11-04", "16.0"]
+  ])("exports the days covered by a timed task that %s", (_case, start, end, firstDay, lastDay, hours) => {
+    const lines = exportPrimaveraXer({ tasks: [{ id: "a", category: "dev", start, end }] }).split("\n");
+    const project = lines.find((l) => l.startsWith("%R\t1001\t"))!.split("\t");
+    const task = lines.find((l) => l.startsWith("%R\t2001\t"))!.split("\t");
+    expect(project[5]).toBe(`${firstDay} 08:00`);
+    expect(task.slice(11, 14)).toEqual([`${firstDay} 08:00`, `${lastDay} 17:00`, hours]);
+  });
+
   it("skips tombstones on export", () => {
     const xer = exportPrimaveraXer({
       tasks: [
