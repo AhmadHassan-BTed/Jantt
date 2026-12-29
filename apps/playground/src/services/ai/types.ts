@@ -17,6 +17,7 @@ export type ProviderId =
   | "atlara"
   | "aigrow"
   | "bf16"
+  | "martllm"
   | "ollama"
   | "openai-compatible";
 

@@ -30,6 +30,7 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "atlara",
   "aigrow",
   "bf16",
+  "martllm",
   "ollama",
   "openai-compatible"
 ];

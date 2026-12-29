@@ -2707,6 +2707,7 @@
   "copilot.providerDesc.atlara": "Local-first, OpenAI-compatible AI API via Atlara",
   "copilot.providerDesc.aigrow": "OpenAI-compatible multi-model gateway via AIGROW",
   "copilot.providerDesc.bf16": "OpenAI-compatible multi-model gateway via bf16.ai",
+  "copilot.providerDesc.martllm": "OpenAI-compatible multi-model API via MartLLM",
   "copilot.apiKeyPlaceholderAimlapi": "API key from AI/ML API...",
   "copilot.added": "Added",
   "copilot.modified": "Modified",
