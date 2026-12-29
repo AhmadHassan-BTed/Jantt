@@ -13,6 +13,7 @@ import {
   fetchLiveModelsForAccount,
   clearCachedDiscoveredModels,
   getEffectiveModelsForAccount,
+  computeAccountDiscoveryScope,
   normalizeModelsEndpoint
 } from "./model-discovery";
 import {
@@ -841,6 +842,23 @@ describe("AI Copilot - dynamic model-discovery", () => {
         headers: { Authorization: "Bearer sk-xindu-test" }
       })
     );
+  });
+
+  it("normalizes trailing slashes consistently for discovery and cache lookups", () => {
+    const account = {
+      providerId: "openai-compatible" as const,
+      apiKey: "mock-key",
+      customBaseUrl: "https://gateway.example.com/team/v2",
+      proxyUrl: "https://proxy.example.com/path"
+    };
+    const pasted = {
+      ...account,
+      customBaseUrl: "  https://gateway.example.com/team/v2/// ",
+      proxyUrl: " https://proxy.example.com/path// "
+    };
+    expect(computeAccountDiscoveryScope(pasted)).toBe(computeAccountDiscoveryScope(account));
+    expect(normalizeModelsEndpoint(pasted.customBaseUrl)).toBe("https://gateway.example.com/team/v2/models");
+    expect(computeAccountDiscoveryScope({ ...account, proxyUrl: "" })).not.toBe(computeAccountDiscoveryScope(account));
   });
 
   it("scopes model discovery cache by provider, endpoint, and credential fingerprint", async () => {

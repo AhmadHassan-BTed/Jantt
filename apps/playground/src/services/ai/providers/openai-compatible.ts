@@ -1,8 +1,9 @@
+import { trimEndpoint } from "../endpoint";
 import type { ProviderAdapter, ProviderError, ProviderId, StreamCallbacks, StreamChatOptions } from "../types";
 import { notice } from "../../../notices";
 
 export function resolveChatCompletionsEndpoint(rawBaseUrl: string): string {
-  const clean = rawBaseUrl.trim().replace(/\/+$/, "");
+  const clean = trimEndpoint(rawBaseUrl);
   if (clean.endsWith("/chat/completions")) return clean;
   if (clean.endsWith("/models")) {
     return `${clean.slice(0, -"/models".length)}/chat/completions`;

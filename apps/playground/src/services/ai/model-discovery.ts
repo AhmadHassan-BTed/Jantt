@@ -1,3 +1,4 @@
+import { trimEndpoint } from "./endpoint";
 import type { ModelDefinition, ProviderAccount, ProviderId } from "./types";
 import { notice, type Notice } from "../../notices";
 import { PROVIDER_CATALOG, getModelsForProvider } from "./provider-registry";
@@ -26,8 +27,8 @@ function hashCredentialFingerprint(value: string): string {
 export function computeAccountDiscoveryScope(
   account: Pick<ProviderAccount, "providerId" | "apiKey" | "customBaseUrl" | "proxyUrl">
 ): string {
-  const base = (account.customBaseUrl || "").trim().replace(/\/+$/, "");
-  const proxy = (account.proxyUrl || "").trim().replace(/\/+$/, "");
+  const base = trimEndpoint(account.customBaseUrl || "");
+  const proxy = trimEndpoint(account.proxyUrl || "");
   const keyHash = hashCredentialFingerprint((account.apiKey || "").trim());
   return `${account.providerId}|${hashCredentialFingerprint(base)}|${hashCredentialFingerprint(proxy)}|${keyHash}`;
 }
@@ -347,7 +348,7 @@ export function parseOllamaTagsPayload(payload: unknown): ModelDefinition[] {
 /* -------------------------------------------------------------------------- */
 
 export function normalizeModelsEndpoint(rawBaseUrl: string): string {
-  const clean = rawBaseUrl.trim().replace(/\/+$/, "");
+  const clean = trimEndpoint(rawBaseUrl);
   if (clean.endsWith("/models")) return clean;
   if (clean.endsWith("/chat/completions")) {
     return `${clean.slice(0, -"/chat/completions".length)}/models`;
@@ -358,13 +359,13 @@ export function normalizeModelsEndpoint(rawBaseUrl: string): string {
 
 function resolveDefaultModelsUrl(providerId: ProviderId, customBaseUrl?: string, proxyUrl?: string): string {
   if (providerId === "anthropic") {
-    const base = (proxyUrl || customBaseUrl || "https://api.anthropic.com").trim().replace(/\/+$/, "");
+    const base = trimEndpoint(proxyUrl || customBaseUrl || "https://api.anthropic.com");
     if (base.endsWith("/v1/messages")) return `${base.slice(0, -"/v1/messages".length)}/v1/models`;
     if (base.endsWith("/v1")) return `${base}/models`;
     return `${base}/v1/models`;
   }
   if (providerId === "deepseek") {
-    const base = (customBaseUrl || "https://api.deepseek.com").trim().replace(/\/+$/, "");
+    const base = trimEndpoint(customBaseUrl || "https://api.deepseek.com");
     return base.endsWith("/models") ? base : `${base}/models`;
   }
   const catalogBase = PROVIDER_CATALOG[providerId]?.defaultBaseUrl || "";
@@ -453,7 +454,7 @@ export async function fetchLiveModelsForAccount(
     }
 
     if (providerId === "ollama") {
-      const baseRaw = (account.customBaseUrl || "http://localhost:11434/v1").trim().replace(/\/+$/, "");
+      const baseRaw = trimEndpoint(account.customBaseUrl || "http://localhost:11434/v1");
       const origin = baseRaw.replace(/\/v1(?:\/.*)?$/, "");
       const headers: Record<string, string> = cleanKey ? { Authorization: `Bearer ${cleanKey}` } : {};
 
