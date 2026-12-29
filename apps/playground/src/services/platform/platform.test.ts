@@ -112,6 +112,7 @@ describe("service worker policy", () => {
       "https://aigrow.gg/v1/chat/completions",
       "https://api.bf16.ai/v1/chat/completions",
       "https://api.martllm.com/v1/chat/completions",
+      "https://router.flatkey.ai/v1/chat/completions",
       "http://localhost:11434/api/generate",
       "http://127.0.0.1:11434/api/generate",
       "https://example.firebaseio.com/.json"

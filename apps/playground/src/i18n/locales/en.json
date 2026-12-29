@@ -2708,6 +2708,7 @@
   "copilot.providerDesc.aigrow": "OpenAI-compatible multi-model gateway via AIGROW",
   "copilot.providerDesc.bf16": "OpenAI-compatible multi-model gateway via bf16.ai",
   "copilot.providerDesc.martllm": "OpenAI-compatible multi-model API via MartLLM",
+  "copilot.providerDesc.flatkey": "OpenAI-compatible multi-model gateway via Flatkey",
   "copilot.apiKeyPlaceholderAimlapi": "API key from AI/ML API...",
   "copilot.added": "Added",
   "copilot.modified": "Modified",

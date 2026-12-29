@@ -45,6 +45,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           else if (this.providerId === "aigrow") baseUrl = "https://aigrow.gg/v1";
           else if (this.providerId === "bf16") baseUrl = "https://api.bf16.ai/v1";
           else if (this.providerId === "martllm") baseUrl = "https://api.martllm.com/v1";
+          else if (this.providerId === "flatkey") baseUrl = "https://router.flatkey.ai/v1";
           else if (this.providerId === "ollama") baseUrl = "http://localhost:11434/v1";
           else {
             callbacks.onError({
@@ -97,6 +98,8 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
               ? "deepseek/deepseek-v4.1-flash-uncensored"
               : this.providerId === "martllm"
               ? "deepseek/deepseek-v4-flash"
+              : this.providerId === "flatkey"
+              ? "deepseek-v4-1-flash-1214"
               : "llama-3.3-70b-versatile"),
           messages: messages.map((m) => ({ role: m.role, content: m.content })),
           temperature: options?.temperature ?? 0.2,
