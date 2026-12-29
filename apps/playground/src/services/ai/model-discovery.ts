@@ -266,6 +266,9 @@ export function parseOpenAiStyleModelsPayload(providerId: ProviderId, payload: u
       // TrustedRouter lists every model type (image, video, speech, embeddings); keep text output only
       const output = (rec.architecture as { output_modalities?: unknown } | undefined)?.output_modalities;
       if (Array.isArray(output) && !output.includes("text")) continue;
+    } else if (providerId === "droprouter") {
+      // DropRouter also lists image, video and embedding models; only chat rows carry type "chat"
+      if (rec.type !== "chat") continue;
     }
 
     const preset = catalogById.get(id);

@@ -21,6 +21,7 @@ export type ProviderId =
   | "flatkey"
   | "trustedrouter"
   | "xindu"
+  | "droprouter"
   | "ollama"
   | "openai-compatible";
 
