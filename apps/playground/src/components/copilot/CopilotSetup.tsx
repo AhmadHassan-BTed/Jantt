@@ -378,6 +378,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? "sk-..."
                 : selectedProvider === "trustedrouter"
                 ? "sk-..."
+                : selectedProvider === "xindu"
+                ? "sk-..."
                 : selectedProvider === "ollama"
                 ? t("copilot.apiKeyPlaceholderOllama")
                 : t("copilot.apiKeyPlaceholderGeneric")
@@ -455,6 +457,11 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
             )}
             {selectedProvider === "trustedrouter" && (
               <span>{t("copilot.gatewayHint")}</span>
+            )}
+            {selectedProvider === "xindu" && (
+              <a href="https://xindu.xyz" target="_blank" rel="noreferrer">
+                {t("copilot.getKeyXindu")} <ExternalLink size={10} />
+              </a>
             )}
             {selectedProvider === "ollama" && (
               <span>{t("copilot.ollamaHint")}</span>

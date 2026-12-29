@@ -125,3 +125,30 @@ it("reverts the canonical commit while preserving subsequent edits and new task 
   expect(undone.tasks[1].notes).toBe("Teammate estimate");
   expect(undone.tasks[3].dependsOn).toBe("c");
 });
+
+it("resets active modelId to the new provider default when an edited account switches providerId", () => {
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    ok: false,
+    status: 401,
+    statusText: "Unauthorized",
+    json: async () => ({ error: { message: "Invalid key" } })
+  } as Response);
+
+  try {
+    expect(state.config.providerId).toBe("ollama");
+    expect(state.config.modelId).toBe("local-model");
+
+    act(() => {
+      state.updateAccount("local", {
+        providerId: "groq",
+        apiKey: "gsk_test_key",
+        customBaseUrl: ""
+      });
+    });
+
+    expect(state.config.providerId).toBe("groq");
+    expect(state.config.modelId).toBe("llama-3.3-70b-versatile");
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});

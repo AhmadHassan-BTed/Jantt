@@ -114,6 +114,7 @@ describe("service worker policy", () => {
       "https://api.martllm.com/v1/chat/completions",
       "https://router.flatkey.ai/v1/chat/completions",
       "https://api.trustedrouter.com/v1/chat/completions",
+      "https://xindu.xyz/v1/chat/completions",
       "http://localhost:11434/api/generate",
       "http://127.0.0.1:11434/api/generate",
       "https://example.firebaseio.com/.json"
