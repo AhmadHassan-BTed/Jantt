@@ -152,3 +152,25 @@ it("resets active modelId to the new provider default when an edited account swi
     fetchSpy.mockRestore();
   }
 });
+
+it("ignores a late model list after switching providers", async () => {
+  let finishFirst!: (value: Response) => void;
+  const slow = new Promise<Response>((resolve) => { finishFirst = resolve; });
+  const response = (id: string) => new Response(JSON.stringify({ data: [{ id }] }), { status: 200 });
+  const fetchSpy = vi.spyOn(globalThis, "fetch")
+    .mockReturnValueOnce(slow)
+    .mockResolvedValueOnce(response("new-model"));
+  try {
+    await act(async () => {
+      state.updateAccount("local", { providerId: "flatkey", apiKey: "first-test-key" });
+      state.updateAccount("local", { providerId: "xindu", apiKey: "second-test-key" });
+      await state.refreshModelsForAccount("local");
+    });
+    await act(async () => { finishFirst(response("old-model")); });
+    expect(state.discoveredModelsByAccount.local.models[0].id).toBe("new-model");
+    expect(state.config.modelId).toBe("new-model");
+    expect(localStorage.getItem("jantt_copilot_discovered_models_local")).not.toContain("old-model");
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});

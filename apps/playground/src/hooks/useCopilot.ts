@@ -118,7 +118,10 @@ export function useCopilot({
     return initial;
   });
   const [loadingModelsByAccount, setLoadingModelsByAccount] = useState<Record<string, boolean>>({});
-  const inFlightDiscoveryRef = useRef<Map<string, Promise<ModelDiscoveryResult | null>>>(new Map());
+  const inFlightDiscoveryRef = useRef(new Map<string, {
+    controller: AbortController;
+    promise: Promise<ModelDiscoveryResult | null>;
+  }>());
 
   // 1. Configuration State
   const [config, setConfigState] = useState<CopilotConfig>(() => {
@@ -167,22 +170,25 @@ export function useCopilot({
     const acc = getProviderAccounts().find((a) => a.id === accountId);
     if (!acc || !isAccountConfigured(acc)) return null;
 
-    if (!force && inFlightDiscoveryRef.current.has(accountId)) {
-      return inFlightDiscoveryRef.current.get(accountId)!;
-    }
-
+    const pending = inFlightDiscoveryRef.current.get(accountId);
+    if (!force && pending) return pending.promise;
+    pending?.controller.abort();
+    const controller = new AbortController();
     const promise = (async () => {
       setLoadingModelsByAccount((prev) => ({ ...prev, [accountId]: true }));
       try {
         const started = performance.now();
-        const response = await fetchLiveModelsForAccount(acc, { force });
+        const response = await fetchLiveModelsForAccount(acc, { force, signal: controller.signal });
+        // A provider switch can finish before the previous discovery request.
+        if (controller.signal.aborted) return null;
+        const latestAcc = getProviderAccounts().find((a) => a.id === accountId);
+        if (!latestAcc || computeAccountDiscoveryScope(latestAcc) !== computeAccountDiscoveryScope(acc)) return null;
         const result = response.source === "live" ? { ...response, latencyMs: Math.round(performance.now() - started) } : response;
         setDiscoveredModelsByAccount((prev) => ({ ...prev, [accountId]: result }));
 
         // If this account has no selected model yet (or placeholder "custom") and live models loaded, pick the first live model.
         if (result.source === "live" && result.models.length > 0) {
-          const latestAcc = getProviderAccounts().find((a) => a.id === accountId);
-          const currentSelected = latestAcc?.selectedModelId || "";
+          const currentSelected = latestAcc.selectedModelId || "";
           if (!currentSelected || currentSelected === "custom") {
             const preferred = result.models[0].id;
             updateProviderAccount(accountId, { selectedModelId: preferred });
@@ -194,12 +200,14 @@ export function useCopilot({
         }
         return result;
       } finally {
-        inFlightDiscoveryRef.current.delete(accountId);
-        setLoadingModelsByAccount((prev) => ({ ...prev, [accountId]: false }));
+        if (inFlightDiscoveryRef.current.get(accountId)?.controller === controller) {
+          inFlightDiscoveryRef.current.delete(accountId);
+          setLoadingModelsByAccount((prev) => ({ ...prev, [accountId]: false }));
+        }
       }
     })();
 
-    inFlightDiscoveryRef.current.set(accountId, promise);
+    inFlightDiscoveryRef.current.set(accountId, { promise, controller });
     return promise;
   }, []);
 
@@ -290,6 +298,7 @@ export function useCopilot({
   );
 
   const deleteAccount = useCallback((id: string) => {
+    inFlightDiscoveryRef.current.get(id)?.controller.abort();
     deleteProviderAccount(id);
     const updated = getProviderAccounts();
     setAccounts(updated);

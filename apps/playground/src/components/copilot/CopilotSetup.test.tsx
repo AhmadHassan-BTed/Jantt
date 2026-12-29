@@ -102,3 +102,19 @@ it("keeps a typed base URL for a provider that supports one", async () => {
     expect.objectContaining({ providerId: "openai-compatible", customBaseUrl: typedUrl })
   );
 });
+
+it("requires a fresh key and endpoint when switching between editable providers", async () => {
+  await render();
+  await type("copilot-base-url", typedUrl);
+  await type("copilot-api-key", "previous-test-key");
+  await chooseProvider("Flatkey");
+  const key = host.querySelector<HTMLInputElement>("#copilot-api-key")!;
+  const url = host.querySelector<HTMLInputElement>("#copilot-base-url")!;
+  expect(key.value).toBe("");
+  expect(url.value).toBe("");
+  await save();
+  expect(onAddAccount).not.toHaveBeenCalled();
+  await type("copilot-api-key", "flatkey-test-key");
+  await chooseProvider("Flatkey");
+  expect(key.value).toBe("flatkey-test-key");
+});

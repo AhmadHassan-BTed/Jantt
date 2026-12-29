@@ -93,6 +93,11 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
     selectedProvider === "openai-compatible" || selectedProvider === "ollama" || activeProviderDef.supportsCustomBaseUrl;
 
   const handleProviderChange = (pId: ProviderId) => {
+    if (pId === selectedProvider) return;
+    // A key, custom endpoint or proxy belongs to the previous provider.
+    setApiKey("");
+    setCustomBaseUrl("");
+    setProxyUrl("");
     setSelectedProvider(pId);
     const def = providers.find((p) => p.id === pId);
     if (isCreatingNew || !accountLabel.trim()) {

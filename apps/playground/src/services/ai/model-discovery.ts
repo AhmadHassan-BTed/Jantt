@@ -29,7 +29,7 @@ export function computeAccountDiscoveryScope(
   const base = (account.customBaseUrl || "").trim().replace(/\/+$/, "");
   const proxy = (account.proxyUrl || "").trim().replace(/\/+$/, "");
   const keyHash = hashCredentialFingerprint((account.apiKey || "").trim());
-  return `${account.providerId}|${base}|${proxy}|${keyHash}`;
+  return `${account.providerId}|${hashCredentialFingerprint(base)}|${hashCredentialFingerprint(proxy)}|${keyHash}`;
 }
 
 export interface ModelDiscoveryResult {
@@ -63,7 +63,7 @@ export function getCachedDiscoveredModels(accountId: string, expectedScope?: str
   try {
     const parsed = JSON.parse(raw) as Partial<DiscoveredModelsCacheEntry>;
     if (Array.isArray(parsed.models) && parsed.models.length > 0 && typeof parsed.fetchedAt === "number") {
-      if (expectedScope && typeof parsed.scope === "string" && parsed.scope !== expectedScope) {
+      if (expectedScope && parsed.scope !== expectedScope) {
         return null;
       }
       return {
@@ -448,7 +448,7 @@ export async function fetchLiveModelsForAccount(
       const models = parseGeminiModelsPayload(res.data);
       if (models.length === 0) return fallbackResult(notice("services.ai.discovery.geminiEmpty"));
       const now = Date.now();
-      setCachedDiscoveredModels(account.id, models, now, scope);
+      if (!options.signal?.aborted) setCachedDiscoveredModels(account.id, models, now, scope);
       return { models: mergeCustomModels(providerId, models), source: "live", fetchedAt: now };
     }
 
@@ -464,7 +464,7 @@ export async function fetchLiveModelsForAccount(
           const models = parseOllamaTagsPayload(tagsRes.data);
           if (models.length > 0) {
             const now = Date.now();
-            setCachedDiscoveredModels(account.id, models, now, scope);
+            if (!options.signal?.aborted) setCachedDiscoveredModels(account.id, models, now, scope);
             return { models: mergeCustomModels(providerId, models), source: "live", fetchedAt: now };
           }
         }
@@ -480,7 +480,7 @@ export async function fetchLiveModelsForAccount(
       const models = parseOpenAiStyleModelsPayload("ollama", compatRes.data);
       if (models.length === 0) return fallbackResult(notice("services.ai.discovery.ollamaEmpty"));
       const now = Date.now();
-      setCachedDiscoveredModels(account.id, models, now, scope);
+      if (!options.signal?.aborted) setCachedDiscoveredModels(account.id, models, now, scope);
       return { models: mergeCustomModels(providerId, models), source: "live", fetchedAt: now };
     }
 
@@ -503,7 +503,7 @@ export async function fetchLiveModelsForAccount(
       const models = parseOpenAiStyleModelsPayload("anthropic", res.data);
       if (models.length === 0) return fallbackResult(notice("services.ai.discovery.anthropicEmpty"));
       const now = Date.now();
-      setCachedDiscoveredModels(account.id, models, now, scope);
+      if (!options.signal?.aborted) setCachedDiscoveredModels(account.id, models, now, scope);
       return { models: mergeCustomModels(providerId, models), source: "live", fetchedAt: now };
     }
 
@@ -544,7 +544,7 @@ export async function fetchLiveModelsForAccount(
       return fallbackResult("Endpoint returned no compatible chat models.");
     }
     const now = Date.now();
-    setCachedDiscoveredModels(account.id, models, now, scope);
+    if (!options.signal?.aborted) setCachedDiscoveredModels(account.id, models, now, scope);
     return { models: mergeCustomModels(providerId, models), source: "live", fetchedAt: now };
   } catch (err: unknown) {
     if (options.signal?.aborted) {
