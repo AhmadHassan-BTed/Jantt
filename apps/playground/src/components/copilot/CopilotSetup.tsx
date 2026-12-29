@@ -89,6 +89,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
   }, [isProviderDropdownOpen]);
 
   const activeProviderDef = providers.find((p) => p.id === selectedProvider) || providers[0];
+  const showsBaseUrl =
+    selectedProvider === "openai-compatible" || selectedProvider === "ollama" || activeProviderDef.supportsCustomBaseUrl;
 
   const handleProviderChange = (pId: ProviderId) => {
     setSelectedProvider(pId);
@@ -128,7 +130,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
 
   const handleSave = () => {
     const cleanKey = apiKey.trim();
-    const cleanUrl = customBaseUrl.trim();
+    // The field is hidden for providers with a fixed URL, so a URL typed for another one does not apply.
+    const cleanUrl = showsBaseUrl ? customBaseUrl.trim() : "";
     const cleanProxy = proxyUrl.trim();
     const label = accountLabel.trim() || activeProviderDef.label;
 
@@ -365,6 +368,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? "sk-..."
                 : selectedProvider === "atlara"
                 ? "sk-..."
+                : selectedProvider === "aigrow"
+                ? "sk-..."
                 : selectedProvider === "bf16"
                 ? "sk-bf16-..."
                 : selectedProvider === "ollama"
@@ -430,6 +435,9 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
             {selectedProvider === "atlara" && (
               <span>{t("copilot.gatewayHint")}</span>
             )}
+            {selectedProvider === "aigrow" && (
+              <span>{t("copilot.gatewayHint")}</span>
+            )}
             {selectedProvider === "bf16" && (
               <span>{t("copilot.gatewayHint")}</span>
             )}
@@ -448,7 +456,7 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
         </div>
 
         {/* Custom Base URL */}
-        {(selectedProvider === "openai-compatible" || selectedProvider === "ollama" || activeProviderDef.supportsCustomBaseUrl) && (
+        {showsBaseUrl && (
           <div className="copilot-form-group">
             <label className="copilot-form-label" htmlFor="copilot-base-url">
               {selectedProvider === "ollama" ? t("copilot.ollamaUrl") : t("copilot.baseUrl")}

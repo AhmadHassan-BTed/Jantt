@@ -15,6 +15,7 @@ export type ProviderId =
   | "opendesign-go"
   | "worldrouter"
   | "atlara"
+  | "aigrow"
   | "bf16"
   | "ollama"
   | "openai-compatible";

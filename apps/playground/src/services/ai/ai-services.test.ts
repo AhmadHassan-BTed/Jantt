@@ -337,6 +337,7 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("opendesign-go");
     expect(ids).toContain("worldrouter");
     expect(ids).toContain("atlara");
+    expect(ids).toContain("aigrow");
     expect(ids).toContain("bf16");
     expect(ids).toContain("openai-compatible");
   });
@@ -364,12 +365,15 @@ describe("AI Copilot - provider-registry", () => {
     const atlaraModels = getModelsForProvider("atlara");
     expect(atlaraModels.find((m) => m.recommended)?.id).toBe("DeepSeek-V4.1-Flash");
 
+    const aigrowModels = getModelsForProvider("aigrow");
+    expect(aigrowModels.find((m) => m.recommended)?.id).toBe("claude-haiku-5.5");
+
     const bf16Models = getModelsForProvider("bf16");
     expect(bf16Models.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4.1-flash-uncensored");
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "bf16", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "aigrow", "bf16", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");
@@ -624,6 +628,39 @@ describe("AI Copilot - dynamic model-discovery", () => {
       expect.objectContaining({
         method: "GET",
         headers: { Authorization: "Bearer sk-atlara-test" }
+      })
+    );
+  });
+
+  it("discovers live AIGROW models from the default OpenAI-compatible endpoint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          { id: "claude-haiku-5.5" },
+          { id: "gpt-6.1-sol" }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_aigrow",
+      providerId: "aigrow" as const,
+      label: "AIGROW Test",
+      apiKey: "aigrow-test-key",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models.map((m) => m.id)).toEqual(["claude-haiku-5.5", "gpt-6.1-sol"]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://aigrow.gg/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer aigrow-test-key" }
       })
     );
   });
