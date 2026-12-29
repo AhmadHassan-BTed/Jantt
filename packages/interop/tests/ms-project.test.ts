@@ -113,6 +113,20 @@ describe("Microsoft Project XML Interoperability", () => {
     expect(importMsProjectXml(xml).tasks.map((t) => t.milestone)).toEqual([undefined, true]);
   });
 
+  it.each([
+    ["ends at midnight", "2026-11-02T00:00", "2026-11-03T00:00", "2026-11-02", "2026-11-02", 8],
+    ["ends at midnight after several days", "2026-11-02T09:00", "2026-11-07T00:00", "2026-11-02", "2026-11-06", 40],
+    ["ends during the day", "2026-11-02T09:00", "2026-11-03T12:30", "2026-11-02", "2026-11-03", 16],
+    ["has UTC offsets", "2026-11-02T22:00-05:00", "2026-11-05T03:00+05:00", "2026-11-03", "2026-11-04", 16],
+    ["starts and ends at the same midnight", "2026-11-02T00:00", "2026-11-02T00:00", "2026-11-02", "2026-11-02", 8],
+    ["ends before it starts", "2026-11-05T09:00", "2026-11-03T12:00", "2026-11-05", "2026-11-05", 8]
+  ])("exports the days covered by a timed task that %s", (_case, start, end, firstDay, lastDay, hours) => {
+    const xml = exportMsProjectXml({ tasks: [{ id: "a", category: "dev", start, end }] });
+    expect(xml).toContain(`<StartDate>${firstDay}T08:00:00</StartDate>\n  <FinishDate>${lastDay}T17:00:00</FinishDate>`);
+    expect(xml).toContain(`<Start>${firstDay}T08:00:00</Start>\n      <Finish>${lastDay}T17:00:00</Finish>`);
+    expect(xml).toContain(`<Duration>PT${hours}H0M0S</Duration>`);
+  });
+
   it("links to ids that look like lag shorthand", () => {
     const xml = exportMsProjectXml({
       tasks: [

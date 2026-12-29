@@ -11,7 +11,7 @@
 
 import type { JanttData, Task, DependencyType } from "@jantt/core";
 import { getTaskDependencyRelations, getEffectiveGap, resolveRelationLag } from "@jantt/core";
-import { countWorkdays, dependencyObject, isoDay } from "./ms-project.js";
+import { countWorkdays, dependencyObject, isoDay, taskFirstDay, taskLastDay } from "./ms-project.js";
 import { decodeTextBytes } from "./spreadsheet.js";
 
 export interface PrimaveraExportOptions {
@@ -62,7 +62,7 @@ export function exportPrimaveraXer(plan: JanttData, options: PrimaveraExportOpti
   lines.push(`%R\t${CALENDAR_ID}\tY\tStandard 5 Day Workweek\t\t\tCA_Base\t${HOURS_PER_DAY}\t${HOURS_PER_DAY * 5}\t${HOURS_PER_DAY * 21}\t${HOURS_PER_DAY * 250}`);
 
   // 3. PROJECT
-  const datedStarts = tasks.map((t) => isoDay(t.start)).filter(Boolean).sort();
+  const datedStarts = tasks.map(taskFirstDay).filter(Boolean).sort();
   const planStart = datedStarts[0] || today;
   lines.push(`%T\tPROJECT`);
   lines.push(`%F\tproj_id\tproj_short_name\tproj_name\tclndr_id\tplan_start_date`);
@@ -100,8 +100,8 @@ export function exportPrimaveraXer(plan: JanttData, options: PrimaveraExportOpti
     if (progress >= 1) statusCode = "TK_Complete";
     else if (progress > 0) statusCode = "TK_Active";
 
-    const start = isoDay(t.start) || today;
-    const end = isoDay(t.end) || start;
+    const start = taskFirstDay(t) || today;
+    const end = taskLastDay(t) || start;
     // Only flagged tasks are milestones; a single-day task is a one-day activity.
     const isMilestone = t.milestone === true;
     const durationHours = isMilestone ? 0 : Math.max(1, countWorkdays(start, end)) * HOURS_PER_DAY;

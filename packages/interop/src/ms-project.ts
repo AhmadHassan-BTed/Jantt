@@ -12,7 +12,15 @@
  */
 
 import type { JanttData, Task, DependencyObject, DependencyType } from "@jantt/core";
-import { getTaskDependencyRelations, getEffectiveGap, resolveRelationLag, isValidISODate } from "@jantt/core";
+import {
+  getTaskDependencyRelations,
+  getEffectiveGap,
+  resolveRelationLag,
+  isValidISODate,
+  getDatePart,
+  toTaskEndEpochMinutes,
+  fromEpochMinutes
+} from "@jantt/core";
 import { decodeTextBytes } from "./spreadsheet.js";
 
 export interface MsProjectExportOptions {
@@ -52,8 +60,8 @@ export function exportMsProjectXml(plan: JanttData, options: MsProjectExportOpti
   let minStart = "";
   let maxEnd = "";
   for (const t of tasks) {
-    const start = isoDay(t.start);
-    const end = isoDay(t.end);
+    const start = taskFirstDay(t);
+    const end = taskLastDay(t);
     if (start && (!minStart || start < minStart)) minStart = start;
     if (end && (!maxEnd || end > maxEnd)) maxEnd = end;
   }
@@ -89,8 +97,8 @@ export function exportMsProjectXml(plan: JanttData, options: MsProjectExportOpti
   tasks.forEach((task, idx) => {
     const uid = idx + 1;
     const name = task.label || task.name || task.id;
-    const start = isoDay(task.start) || minStart;
-    const end = isoDay(task.end) || start;
+    const start = taskFirstDay(task) || minStart;
+    const end = taskLastDay(task) || start;
     // Only flagged tasks are milestones; a single-day task is a one-day (8h) task.
     const isMilestone = task.milestone === true;
     const workdays = isMilestone ? 0 : Math.max(1, countWorkdays(start, end));
@@ -337,6 +345,23 @@ export function countWorkdays(start: string, end: string): number {
 /** Returns the YYYY-MM-DD part of a valid ISO date or timestamp, otherwise "". */
 export function isoDay(value: unknown): string {
   return typeof value === "string" && isValidISODate(value) ? value.split("T")[0].trim() : "";
+}
+
+/** UTC day a task starts on, or "" when it has no valid start. */
+export function taskFirstDay(task: Task): string {
+  return isValidISODate(task.start) ? getDatePart(task.start) : "";
+}
+
+/**
+ * Last UTC day a task covers, or "" when it has no valid end. A timed end is exclusive, so a task
+ * that ends at midnight does not cover the day it ends on.
+ */
+export function taskLastDay(task: Task): string {
+  const endMinutes = toTaskEndEpochMinutes(task.end);
+  if (!Number.isFinite(endMinutes)) return "";
+  const lastDay = fromEpochMinutes(endMinutes - 1, false);
+  const firstDay = taskFirstDay(task);
+  return lastDay < firstDay ? firstDay : lastDay;
 }
 
 /** Removes characters XML 1.0 forbids (C0 controls, U+FFFE/U+FFFF, lone surrogates). */
