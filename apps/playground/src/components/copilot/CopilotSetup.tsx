@@ -89,8 +89,15 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
   }, [isProviderDropdownOpen]);
 
   const activeProviderDef = providers.find((p) => p.id === selectedProvider) || providers[0];
+  const showsBaseUrl =
+    selectedProvider === "openai-compatible" || selectedProvider === "ollama" || activeProviderDef.supportsCustomBaseUrl;
 
   const handleProviderChange = (pId: ProviderId) => {
+    if (pId === selectedProvider) return;
+    // A key, custom endpoint or proxy belongs to the previous provider.
+    setApiKey("");
+    setCustomBaseUrl("");
+    setProxyUrl("");
     setSelectedProvider(pId);
     const def = providers.find((p) => p.id === pId);
     if (isCreatingNew || !accountLabel.trim()) {
@@ -128,7 +135,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
 
   const handleSave = () => {
     const cleanKey = apiKey.trim();
-    const cleanUrl = customBaseUrl.trim();
+    // The field is hidden for providers with a fixed URL, so a URL typed for another one does not apply.
+    const cleanUrl = showsBaseUrl ? customBaseUrl.trim() : "";
     const cleanProxy = proxyUrl.trim();
     const label = accountLabel.trim() || activeProviderDef.label;
 
@@ -365,8 +373,20 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? "sk-..."
                 : selectedProvider === "atlara"
                 ? "sk-..."
+                : selectedProvider === "aigrow"
+                ? "sk-..."
                 : selectedProvider === "bf16"
                 ? "sk-bf16-..."
+                : selectedProvider === "martllm"
+                ? "sk-..."
+                : selectedProvider === "flatkey"
+                ? "sk-..."
+                : selectedProvider === "trustedrouter"
+                ? "sk-..."
+                : selectedProvider === "xindu"
+                ? "sk-..."
+                : selectedProvider === "droprouter"
+                ? t("copilot.apiKeyPlaceholderDroprouter")
                 : selectedProvider === "ollama"
                 ? t("copilot.apiKeyPlaceholderOllama")
                 : t("copilot.apiKeyPlaceholderGeneric")
@@ -430,7 +450,27 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
             {selectedProvider === "atlara" && (
               <span>{t("copilot.gatewayHint")}</span>
             )}
+            {selectedProvider === "aigrow" && (
+              <span>{t("copilot.gatewayHint")}</span>
+            )}
             {selectedProvider === "bf16" && (
+              <span>{t("copilot.gatewayHint")}</span>
+            )}
+            {selectedProvider === "martllm" && (
+              <span>{t("copilot.gatewayHint")}</span>
+            )}
+            {selectedProvider === "flatkey" && (
+              <span>{t("copilot.gatewayHint")}</span>
+            )}
+            {selectedProvider === "trustedrouter" && (
+              <span>{t("copilot.gatewayHint")}</span>
+            )}
+            {selectedProvider === "xindu" && (
+              <a href="https://xindu.xyz" target="_blank" rel="noreferrer">
+                {t("copilot.getKeyXindu")} <ExternalLink size={10} />
+              </a>
+            )}
+            {selectedProvider === "droprouter" && (
               <span>{t("copilot.gatewayHint")}</span>
             )}
             {selectedProvider === "ollama" && (
@@ -448,7 +488,7 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
         </div>
 
         {/* Custom Base URL */}
-        {(selectedProvider === "openai-compatible" || selectedProvider === "ollama" || activeProviderDef.supportsCustomBaseUrl) && (
+        {showsBaseUrl && (
           <div className="copilot-form-group">
             <label className="copilot-form-label" htmlFor="copilot-base-url">
               {selectedProvider === "ollama" ? t("copilot.ollamaUrl") : t("copilot.baseUrl")}

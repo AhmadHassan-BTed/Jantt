@@ -11,7 +11,10 @@ import {
   parseOpenAiStyleModelsPayload,
   parseOllamaTagsPayload,
   fetchLiveModelsForAccount,
-  clearCachedDiscoveredModels
+  clearCachedDiscoveredModels,
+  getEffectiveModelsForAccount,
+  computeAccountDiscoveryScope,
+  normalizeModelsEndpoint
 } from "./model-discovery";
 import {
   getActiveProvider,
@@ -20,6 +23,9 @@ import {
   setApiKey,
   getModelForProvider,
   setModelForProvider,
+  addProviderAccount,
+  updateProviderAccount,
+  getProviderAccounts,
   clearAllCopilotStorage
 } from "./storage";
 
@@ -337,7 +343,13 @@ describe("AI Copilot - provider-registry", () => {
     expect(ids).toContain("opendesign-go");
     expect(ids).toContain("worldrouter");
     expect(ids).toContain("atlara");
+    expect(ids).toContain("aigrow");
     expect(ids).toContain("bf16");
+    expect(ids).toContain("martllm");
+    expect(ids).toContain("flatkey");
+    expect(ids).toContain("trustedrouter");
+    expect(ids).toContain("xindu");
+    expect(ids).toContain("droprouter");
     expect(ids).toContain("openai-compatible");
   });
 
@@ -364,12 +376,27 @@ describe("AI Copilot - provider-registry", () => {
     const atlaraModels = getModelsForProvider("atlara");
     expect(atlaraModels.find((m) => m.recommended)?.id).toBe("DeepSeek-V4.1-Flash");
 
+    const aigrowModels = getModelsForProvider("aigrow");
+    expect(aigrowModels.find((m) => m.recommended)?.id).toBe("claude-haiku-5.5");
+
     const bf16Models = getModelsForProvider("bf16");
     expect(bf16Models.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4.1-flash-uncensored");
+
+    const martllmModels = getModelsForProvider("martllm");
+    expect(martllmModels.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4-flash");
+
+    const flatkeyModels = getModelsForProvider("flatkey");
+    expect(flatkeyModels.find((m) => m.recommended)?.id).toBe("deepseek-v4-1-flash-1214");
+
+    const trustedrouterModels = getModelsForProvider("trustedrouter");
+    expect(trustedrouterModels.find((m) => m.recommended)?.id).toBe("deepseek/deepseek-v4-flash");
+
+    const xinduModels = getModelsForProvider("xindu");
+    expect(xinduModels.find((m) => m.recommended)?.id).toBe("deepseek-v3.2");
   });
 
   it("returns valid adapters for every provider", () => {
-    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "bf16", "openai-compatible"] as const) {
+    for (const p of ["gemini", "openai", "anthropic", "aimlapi", "atlascloud", "opendesign-go", "worldrouter", "atlara", "aigrow", "bf16", "martllm", "flatkey", "trustedrouter", "xindu", "droprouter", "openai-compatible"] as const) {
       const adapter = getProviderAdapter(p);
       expect(adapter).toBeDefined();
       expect(typeof adapter.streamChat).toBe("function");
@@ -628,6 +655,122 @@ describe("AI Copilot - dynamic model-discovery", () => {
     );
   });
 
+  it("discovers live AIGROW models from the default OpenAI-compatible endpoint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          { id: "claude-haiku-5.5" },
+          { id: "gpt-6.1-sol" }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_aigrow",
+      providerId: "aigrow" as const,
+      label: "AIGROW Test",
+      apiKey: "aigrow-test-key",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models.map((m) => m.id)).toEqual(["claude-haiku-5.5", "gpt-6.1-sol"]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://aigrow.gg/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer aigrow-test-key" }
+      })
+    );
+  });
+
+  it("discovers live Flatkey models from the default OpenAI-compatible endpoint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          { id: "deepseek-v4-1-flash-1214" },
+          { id: "glm-5.3" }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_flatkey",
+      providerId: "flatkey" as const,
+      label: "Flatkey Test",
+      apiKey: "sk-test",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models.map((m) => m.id)).toEqual(["deepseek-v4-1-flash-1214", "glm-5.3"]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://router.flatkey.ai/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer sk-test" }
+      })
+    );
+  });
+
+  it("discovers live TrustedRouter text models and skips other model types", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          {
+            id: "deepseek/deepseek-v4-flash",
+            name: "DeepSeek: DeepSeek V4 Flash 0423",
+            created: 0,
+            context_length: 1048576,
+            architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+            top_provider: { max_completion_tokens: 393216 }
+          },
+          {
+            id: "qwen/qwen3-embedding-8b",
+            architecture: { input_modalities: ["text"], output_modalities: ["embeddings"] }
+          }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_trustedrouter",
+      providerId: "trustedrouter" as const,
+      label: "TrustedRouter Test",
+      apiKey: "sk-trustedrouter-test",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models).toEqual([
+      expect.objectContaining({
+        id: "deepseek/deepseek-v4-flash",
+        contextWindow: 1048576,
+        outputLimit: 393216,
+        recommended: true
+      })
+    ]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.trustedrouter.com/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer sk-trustedrouter-test" }
+      })
+    );
+  });
+
   it("discovers live bf16.ai models from the default OpenAI-compatible endpoint", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
       ok: true,
@@ -665,5 +808,152 @@ describe("AI Copilot - dynamic model-discovery", () => {
         headers: { Authorization: "Bearer sk-bf16-test" }
       })
     );
+  });
+
+  it("discovers live Xindu models from the default OpenAI-compatible endpoint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [
+          { id: "deepseek-v3.2" },
+          { id: "claude-sonnet-4-6" },
+          { id: "gpt-5.4" }
+        ]
+      })
+    } as Response);
+
+    const account = {
+      id: "acc_test_xindu",
+      providerId: "xindu" as const,
+      label: "Xindu Test",
+      apiKey: "sk-xindu-test",
+      createdAt: Date.now()
+    };
+
+    const live = await fetchLiveModelsForAccount(account, { force: true });
+    expect(live.source).toBe("live");
+    expect(live.models.map((m) => m.id)).toEqual(["deepseek-v3.2", "claude-sonnet-4-6", "gpt-5.4"]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://xindu.xyz/v1/models",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "Bearer sk-xindu-test" }
+      })
+    );
+  });
+
+  it("normalizes trailing slashes consistently for discovery and cache lookups", () => {
+    const account = {
+      providerId: "openai-compatible" as const,
+      apiKey: "mock-key",
+      customBaseUrl: "https://gateway.example.com/team/v2",
+      proxyUrl: "https://proxy.example.com/path"
+    };
+    const pasted = {
+      ...account,
+      customBaseUrl: "  https://gateway.example.com/team/v2/// ",
+      proxyUrl: " https://proxy.example.com/path// "
+    };
+    expect(computeAccountDiscoveryScope(pasted)).toBe(computeAccountDiscoveryScope(account));
+    expect(normalizeModelsEndpoint(pasted.customBaseUrl)).toBe("https://gateway.example.com/team/v2/models");
+    expect(computeAccountDiscoveryScope({ ...account, proxyUrl: "" })).not.toBe(computeAccountDiscoveryScope(account));
+  });
+
+  it("scopes model discovery cache by provider, endpoint, and credential fingerprint", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [{ id: "gateway-a-model" }]
+      })
+    } as Response);
+
+    const created = addProviderAccount({
+      providerId: "openai-compatible",
+      label: "Gateway Account",
+      apiKey: "sk-key-one",
+      customBaseUrl: "https://gateway-a.example.com/v1"
+    });
+
+    const first = await fetchLiveModelsForAccount(created, { force: true });
+    expect(first.source).toBe("live");
+    expect(first.models.map((m) => m.id)).toEqual(["gateway-a-model"]);
+
+    // Raw API key must never be stored inside the discovery cache entry
+    const rawCache = globalThis.localStorage.getItem(`jantt_copilot_discovered_models_${created.id}`);
+    expect(rawCache).toBeTruthy();
+    expect(rawCache).not.toContain("sk-key-one");
+
+    // Rotating the API key must miss the old cache on non-forced discovery
+    const rotatedKeyAccount = { ...created, apiKey: "sk-key-two" };
+    expect(getEffectiveModelsForAccount(rotatedKeyAccount).map((m) => m.id)).not.toContain("gateway-a-model");
+
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        data: [{ id: "gateway-a-tier2-model" }]
+      })
+    } as Response);
+    const afterRotation = await fetchLiveModelsForAccount(rotatedKeyAccount, { force: false });
+    expect(afterRotation.source).toBe("live");
+    expect(afterRotation.models.map((m) => m.id)).toEqual(["gateway-a-tier2-model"]);
+
+    // Switching the account's provider and failing live refresh must fall back to the new provider catalog, not stale cached models
+    updateProviderAccount(created.id, {
+      providerId: "groq",
+      apiKey: "gsk_invalid",
+      customBaseUrl: ""
+    });
+    const updatedAcc = getProviderAccounts().find((a) => a.id === created.id)!;
+    expect(updatedAcc.selectedModelId).toBe("");
+
+    fetchSpy.mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      statusText: "Unauthorized",
+      json: async () => ({ error: { message: "Invalid API key" } })
+    } as Response);
+    const failedSwitch = await fetchLiveModelsForAccount(updatedAcc, { force: true });
+    expect(failedSwitch.source).toBe("fallback");
+    expect(failedSwitch.models.some((m) => m.id === "llama-3.3-70b-versatile")).toBe(true);
+    expect(failedSwitch.models.some((m) => m.id === "gateway-a-tier2-model")).toBe(false);
+  });
+
+  it("normalizes versioned /models endpoints and surfaces HTTP-200 gateway error envelopes", async () => {
+    expect(normalizeModelsEndpoint("https://gateway.example.com/api/paas/v4/")).toBe(
+      "https://gateway.example.com/api/paas/v4/models"
+    );
+    expect(normalizeModelsEndpoint("https://gateway.example.com/v1/chat/completions")).toBe(
+      "https://gateway.example.com/v1/models"
+    );
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({
+        error: { message: "Token quota exhausted" }
+      })
+    } as Response);
+
+    const res = await fetchLiveModelsForAccount(
+      {
+        id: "acc_http200_err",
+        providerId: "openai-compatible",
+        label: "Custom",
+        apiKey: "sk-test",
+        customBaseUrl: "https://gateway.example.com/v1",
+        createdAt: Date.now()
+      },
+      { force: true }
+    );
+    expect(res.source).toBe("fallback");
+    expect(res.error).toContain("Token quota exhausted");
   });
 });

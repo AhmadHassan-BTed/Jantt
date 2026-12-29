@@ -542,6 +542,65 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  aigrow: {
+    id: "aigrow",
+    label: "AIGROW",
+    description: "OpenAI-compatible multi-model gateway via AIGROW",
+    defaultBaseUrl: "https://aigrow.gg/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "claude-haiku-5.5",
+        label: "Claude Haiku 5.5",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "claude-opus-5.6",
+        label: "Claude Opus 5.6",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-sonnet-5.6",
+        label: "Claude Sonnet 5.6",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-sonnet-5.5",
+        label: "Claude Sonnet 5.5",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "gpt-6.1-sol",
+        label: "GPT-6.1 Sol",
+        contextWindow: 1050000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "gemini-3.8-flash",
+        label: "Gemini 3.8 Flash",
+        contextWindow: 1048576,
+        outputLimit: 65536,
+        supportsStreaming: true
+      },
+      {
+        id: "glm-5.4",
+        label: "GLM-5.4",
+        contextWindow: 1000000,
+        outputLimit: 131072,
+        supportsStreaming: true
+      }
+    ]
+  },
   bf16: {
     id: "bf16",
     label: "bf16.ai",
@@ -583,6 +642,245 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
         label: "BF16 Auto (Smart Router)",
         contextWindow: 1048576,
         outputLimit: 131072,
+        supportsStreaming: true
+      }
+    ]
+  },
+  martllm: {
+    id: "martllm",
+    label: "MartLLM",
+    description: "OpenAI-compatible multi-model API via MartLLM",
+    defaultBaseUrl: "https://api.martllm.com/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "deepseek/deepseek-v4-flash",
+        label: "DeepSeek V4 Flash",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "deepseek/deepseek-v4-pro",
+        label: "DeepSeek V4 Pro",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "z-ai/glm-5.3",
+        label: "GLM 5.3",
+        contextWindow: 1000000,
+        outputLimit: 131072,
+        supportsStreaming: true
+      },
+      {
+        id: "qwen/qwen3-coder-next",
+        label: "Qwen3 Coder Next",
+        contextWindow: 256000,
+        outputLimit: 16000,
+        supportsStreaming: true
+      }
+    ]
+  },
+  flatkey: {
+    id: "flatkey",
+    label: "Flatkey",
+    description: "OpenAI-compatible multi-model gateway via Flatkey",
+    defaultBaseUrl: "https://router.flatkey.ai/v1",
+    supportsCustomBaseUrl: true,
+    models: [
+      {
+        id: "deepseek-v4-1-flash-1214",
+        label: "DeepSeek V4.1 Flash",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "glm-5.3",
+        label: "GLM 5.3",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "qwen3.8-max",
+        label: "Qwen 3.8 Max",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "qwen3.8-flash",
+        label: "Qwen 3.8 Flash",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
+  trustedrouter: {
+    id: "trustedrouter",
+    label: "TrustedRouter",
+    description: "OpenAI-compatible multi-model gateway via TrustedRouter",
+    defaultBaseUrl: "https://api.trustedrouter.com/v1",
+    supportsCustomBaseUrl: true,
+    models: [
+      {
+        id: "deepseek/deepseek-v4-flash",
+        label: "DeepSeek V4 Flash",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "google/gemini-3.8-flash",
+        label: "Gemini 3.8 Flash",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "z-ai/glm-5.4",
+        label: "GLM 5.4",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "moonshotai/kimi-k3.1-pro",
+        label: "Kimi K3.1 Pro",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "x-ai/grok-4.7",
+        label: "Grok 4.7",
+        contextWindow: 500000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "minimax/minimax-m4",
+        label: "MiniMax M4",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "mistralai/mistral-large-4",
+        label: "Mistral Large 4",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
+  xindu: {
+    id: "xindu",
+    label: "Xindu",
+    description: "OpenAI-compatible multi-model gateway via Xindu",
+    defaultBaseUrl: "https://xindu.xyz/v1",
+    supportsCustomBaseUrl: true,
+    models: [
+      {
+        id: "deepseek-v3.2",
+        label: "DeepSeek V3.2",
+        contextWindow: 128000,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "gpt-5.4",
+        label: "GPT-5.4",
+        contextWindow: 128000,
+        outputLimit: 16384,
+        supportsStreaming: true
+      },
+      {
+        id: "gpt-5.4-mini",
+        label: "GPT-5.4 Mini",
+        contextWindow: 128000,
+        outputLimit: 16384,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-sonnet-4-6",
+        label: "Claude Sonnet 4.6",
+        contextWindow: 200000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-opus-4-6",
+        label: "Claude Opus 4.6",
+        contextWindow: 200000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "gemini-2.5-pro",
+        label: "Gemini 2.5 Pro",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "gemini-2.5-flash",
+        label: "Gemini 2.5 Flash",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
+  droprouter: {
+    id: "droprouter",
+    label: "DropRouter",
+    description: "OpenAI-compatible multi-model gateway via DropRouter",
+    defaultBaseUrl: "https://droprouter.com/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "deepseek-v4.1-flash",
+        label: "DeepSeek V4.1 Flash",
+        contextWindow: 1048576,
+        outputLimit: 128000,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "glm-5.4",
+        label: "GLM-5.4",
+        contextWindow: 1048576,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "kimi-k3.2-flash",
+        label: "Kimi K3.2 Flash",
+        contextWindow: 1048576,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-haiku-5-5",
+        label: "Claude Haiku 5.5",
+        contextWindow: 1000000,
+        outputLimit: 128000,
+        supportsStreaming: true
+      },
+      {
+        id: "claude-sonnet-5-6",
+        label: "Claude Sonnet 5.6",
+        contextWindow: 1000000,
+        outputLimit: 128000,
         supportsStreaming: true
       }
     ]
@@ -679,7 +977,13 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   "opendesign-go": new OpenAiCompatibleAdapter("opendesign-go", "https://amr-link.open-design.ai/v1"),
   worldrouter: new OpenAiCompatibleAdapter("worldrouter", "https://inference-api.worldrouter.ai/v1"),
   atlara: new OpenAiCompatibleAdapter("atlara", "https://api.atlara.ai/v1"),
+  aigrow: new OpenAiCompatibleAdapter("aigrow", "https://aigrow.gg/v1"),
   bf16: new OpenAiCompatibleAdapter("bf16", "https://api.bf16.ai/v1"),
+  martllm: new OpenAiCompatibleAdapter("martllm", "https://api.martllm.com/v1"),
+  flatkey: new OpenAiCompatibleAdapter("flatkey", "https://router.flatkey.ai/v1"),
+  trustedrouter: new OpenAiCompatibleAdapter("trustedrouter", "https://api.trustedrouter.com/v1"),
+  xindu: new OpenAiCompatibleAdapter("xindu", "https://xindu.xyz/v1"),
+  droprouter: new OpenAiCompatibleAdapter("droprouter", "https://droprouter.com/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };
