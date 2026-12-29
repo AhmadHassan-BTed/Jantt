@@ -19,6 +19,7 @@ export type ProviderId =
   | "bf16"
   | "martllm"
   | "flatkey"
+  | "trustedrouter"
   | "ollama"
   | "openai-compatible";
 

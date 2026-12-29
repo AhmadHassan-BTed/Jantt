@@ -230,6 +230,10 @@ export function parseOpenAiStyleModelsPayload(providerId: ProviderId, payload: u
     } else if (providerId === "martllm") {
       // MartLLM tags every catalog entry with a type; keep chat models only
       if (typeof rec.type === "string" && rec.type !== "chat") continue;
+    } else if (providerId === "trustedrouter") {
+      // TrustedRouter lists every model type (image, video, speech, embeddings); keep text output only
+      const output = (rec.architecture as { output_modalities?: unknown } | undefined)?.output_modalities;
+      if (Array.isArray(output) && !output.includes("text")) continue;
     }
 
     const preset = catalogById.get(id);

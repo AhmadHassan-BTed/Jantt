@@ -2709,6 +2709,7 @@
   "copilot.providerDesc.bf16": "通过 bf16.ai 接入兼容 OpenAI 的多模型网关",
   "copilot.providerDesc.martllm": "通过 MartLLM 接入兼容 OpenAI 的多模型 API",
   "copilot.providerDesc.flatkey": "通过 Flatkey 接入兼容 OpenAI 的多模型网关",
+  "copilot.providerDesc.trustedrouter": "通过 TrustedRouter 接入兼容 OpenAI 的多模型网关",
   "copilot.apiKeyPlaceholderAimlapi": "AI/ML API 的 API 密钥…",
   "copilot.added": "新增",
   "copilot.modified": "修改",

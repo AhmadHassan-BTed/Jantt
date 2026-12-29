@@ -32,6 +32,7 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "bf16",
   "martllm",
   "flatkey",
+  "trustedrouter",
   "ollama",
   "openai-compatible"
 ];
