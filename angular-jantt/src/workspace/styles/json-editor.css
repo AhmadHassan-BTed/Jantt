@@ -1,0 +1,9 @@
+/* Split JSON Pane */
+.ws-json-pane { display: flex; flex-direction: column; height: 100%; background: var(--jantt-bg); }
+.ws-json-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 6px 10px; background: var(--ds-color-bg-sunken, var(--jantt-surface)); border-bottom: 1px solid var(--jantt-border); }
+.ws-json-title-row { display: flex; align-items: center; gap: 6px; font: var(--ds-text-small-strong); color: var(--jantt-text-muted); }
+.ws-json-brace { font-family: var(--jantt-font-mono); font-weight: 700; color: var(--ds-color-text-link, var(--jantt-accent)); }
+.ws-live-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--ds-color-success); }
+.ws-json-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.ws-json-textarea { flex: 1 1 auto; width: 100%; border: none; padding: 12px 14px; background: var(--jantt-surface-solid); color: var(--jantt-text); font: var(--ds-text-code); resize: none; outline: none; }
+.ws-json-footer { padding: 8px 12px; border-top: 1px solid var(--jantt-border); background: var(--ds-color-bg-sunken, var(--jantt-surface)); display: flex; flex-direction: column; gap: 6px; }

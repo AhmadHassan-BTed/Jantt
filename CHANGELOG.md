@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Angular 22 library `ngx-jantt`** (`angular-jantt/`): standalone `<ngx-jantt>` component with task dialog, Angular-free `ngx-jantt/rules` entry point and a demo workspace. Styled by `--ds-*` design tokens, so an external design system can be loaded without code changes.
+- **German language pack** for the core (`@jantt/core/locales/de`): chart, toolbar, sidebar and viewer texts.
 - **In-App AI Copilot Sidebar (Antigravity-Inspired Interactive Engine)**:
   - Client-side Bring-Your-Own-Key (BYOK) AI Copilot integrated directly into the Jantt Playground (`apps/playground`).
   - Accessible via the top navbar Copilot button and the global shortcut `Ctrl+J` / `Cmd+J`.

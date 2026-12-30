@@ -1,0 +1,421 @@
+@import '@jantt/core/theme.css';
+@import './brand.css';
+
+/* Neutral fallbacks for hosts without a design system. Any `--ds-*` token the host page defines wins. */
+:where(ngx-jantt) {
+  --ngx-fb-bg-surface: #fff;
+  --ngx-fb-bg-raised: #fff;
+  --ngx-fb-bg-sunken: #f8fafc;
+  --ngx-fb-bg-hover: #f1f5f9;
+  --ngx-fb-bg-pressed: #e2e8f0;
+  --ngx-fb-bg-selected: #e0f2fe;
+  --ngx-fb-bg-disabled: #f1f5f9;
+  --ngx-fb-text: #0f172a;
+  --ngx-fb-text-muted: #475569;
+  --ngx-fb-text-disabled: #94a3b8;
+  --ngx-fb-text-on-primary: #fff;
+  --ngx-fb-border: #cbd5e1;
+  --ngx-fb-border-control: #64748b;
+  --ngx-fb-border-selected: #0284c7;
+  --ngx-fb-focus: #0284c7;
+  --ngx-fb-action-primary: #0369a1;
+  --ngx-fb-action-primary-hover: #075985;
+  --ngx-fb-action-primary-pressed: #0c4a6e;
+  --ngx-fb-info: #1d4ed8;
+  --ngx-fb-info-bg: #eff6ff;
+  --ngx-fb-info-border: #93c5fd;
+  --ngx-fb-warning: #92400e;
+  --ngx-fb-warning-mark: #d97706;
+  --ngx-fb-warning-bg: #fffbeb;
+  --ngx-fb-warning-border: #fcd34d;
+  --ngx-fb-danger: #b91c1c;
+  --ngx-fb-danger-bg: #fef2f2;
+  --ngx-fb-danger-border: #fca5a5;
+  --ngx-fb-scrim: rgb(15 23 42 / 0.4);
+  --ngx-fb-shadow-raised: 0 4px 12px rgb(15 23 42 / 0.08);
+  --ngx-fb-shadow-overlay: 0 12px 32px rgb(15 23 42 / 0.16);
+  --ngx-fb-font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ngx-fb-font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --ngx-fb-radius: 0px;
+  --ngx-fb-size-control: 1.75rem;
+  --ngx-fb-size-control-small: 1.5rem;
+  --ngx-fb-space-control-x: 0.5rem;
+  --ngx-fb-space-inset: 0.75rem;
+  --ngx-fb-space-gap: 0.75rem;
+  --ngx-fb-motion-duration: 180ms;
+  --ngx-fb-motion-easing: cubic-bezier(0.2, 0, 0, 1);
+  --ngx-fb-motion-distance: 1;
+}
+
+:where([data-theme='dark']) ngx-jantt:not([data-theme='light']),
+ngx-jantt[data-theme='dark'],
+ngx-jantt[data-ngx-jantt-mode='dark'][data-ngx-jantt-tokens='true'] {
+  --ngx-fb-bg-surface: #0f172a;
+  --ngx-fb-bg-raised: #1e293b;
+  --ngx-fb-bg-sunken: #0b1120;
+  --ngx-fb-bg-hover: #1e293b;
+  --ngx-fb-bg-pressed: #334155;
+  --ngx-fb-bg-selected: #0c4a6e;
+  --ngx-fb-bg-disabled: #1e293b;
+  --ngx-fb-text: #f1f5f9;
+  --ngx-fb-text-muted: #a9b6c8;
+  --ngx-fb-text-disabled: #64748b;
+  --ngx-fb-border: #334155;
+  --ngx-fb-border-control: #7587a0;
+  --ngx-fb-border-selected: #0ea5e9;
+  --ngx-fb-focus: #38bdf8;
+  --ngx-fb-info: #7db4fc;
+  --ngx-fb-info-bg: #172554;
+  --ngx-fb-info-border: #1e40af;
+  --ngx-fb-warning: #fbbf24;
+  --ngx-fb-warning-mark: #fbbf24;
+  --ngx-fb-warning-bg: #3a2106;
+  --ngx-fb-warning-border: #92400e;
+  --ngx-fb-danger: #fca5a5;
+  --ngx-fb-danger-bg: #450a0a;
+  --ngx-fb-danger-border: #991b1b;
+  --ngx-fb-scrim: rgb(0 0 0 / 0.6);
+  --ngx-fb-shadow-raised: 0 4px 12px rgb(0 0 0 / 0.35);
+  --ngx-fb-shadow-overlay: 0 12px 32px rgb(0 0 0 / 0.5);
+}
+
+:where([data-density='standard']) ngx-jantt,
+ngx-jantt[data-density='standard'] {
+  --ngx-fb-size-control: 2rem;
+  --ngx-fb-size-control-small: 1.75rem;
+  --ngx-fb-space-control-x: 0.75rem;
+  --ngx-fb-space-inset: 1rem;
+  --ngx-fb-space-gap: 1rem;
+}
+
+:where([data-density='comfortable']) ngx-jantt,
+ngx-jantt[data-density='comfortable'] {
+  --ngx-fb-size-control: 2.5rem;
+  --ngx-fb-size-control-small: 2rem;
+  --ngx-fb-space-control-x: 1rem;
+  --ngx-fb-space-inset: 1.25rem;
+  --ngx-fb-space-gap: 1.25rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(ngx-jantt) { --ngx-fb-motion-distance: 0; }
+}
+
+/* Map semantic design tokens onto @jantt/core variables */
+ngx-jantt[data-ngx-jantt-tokens='true'] {
+  --jantt-bg: var(--ds-color-bg-surface, var(--ngx-fb-bg-surface));
+  --jantt-surface: var(--ds-color-bg-sunken, var(--ngx-fb-bg-sunken));
+  --jantt-surface-hover: var(--ds-color-bg-hover, var(--ngx-fb-bg-hover));
+  --jantt-surface-solid: var(--ds-color-bg-surface, var(--ngx-fb-bg-surface));
+  --jantt-border: var(--ds-color-border, var(--ngx-fb-border));
+  --jantt-border-subtle: var(--ds-color-border, var(--ngx-fb-border));
+  --jantt-border-strong: var(--ds-color-border-control, var(--ngx-fb-border-control));
+  --jantt-text: var(--ds-color-text, var(--ngx-fb-text));
+  --jantt-text-muted: var(--ds-color-text-muted, var(--ngx-fb-text-muted));
+  --jantt-text-dim: var(--ds-color-text-muted, var(--ngx-fb-text-muted));
+  --jantt-accent: var(--ds-color-action-primary, var(--ngx-fb-action-primary));
+  --jantt-accent-glow: var(--ds-color-bg-selected, var(--ngx-fb-bg-selected));
+  --jantt-accent-subtle: var(--ds-color-bg-selected, var(--ngx-fb-bg-selected));
+  --jantt-accent-contrast: var(--ds-color-text-on-primary, var(--ngx-fb-text-on-primary));
+  --jantt-today: var(--ds-color-info, var(--ngx-fb-info));
+  --jantt-today-subtle: var(--ds-color-info-bg, var(--ngx-fb-info-bg));
+  --jantt-critical: var(--ds-color-danger, var(--ngx-fb-danger));
+  --jantt-critical-glow: var(--ds-color-danger-bg, var(--ngx-fb-danger-bg));
+  --jantt-bar-done: var(--ds-color-text-muted, var(--ngx-fb-text-muted));
+  --jantt-bar-done-subtle: var(--ds-color-bg-pressed, var(--ngx-fb-bg-pressed));
+  --jantt-shaded-day-bg: color-mix(in srgb, var(--jantt-text) 7%, transparent);
+  --jantt-shaded-header-bg: color-mix(in srgb, var(--jantt-text) 11%, transparent);
+  --jantt-weekend-bg: var(--ds-color-bg-pressed, var(--ngx-fb-bg-pressed));
+  --jantt-grid-line: var(--ds-color-border, var(--ngx-fb-border));
+  --jantt-grid-row-line: var(--ds-color-border, var(--ngx-fb-border));
+  --jantt-dep-line: var(--ds-color-text-muted, var(--ngx-fb-text-muted));
+  --jantt-dep-line-active: var(--ds-color-focus, var(--ngx-fb-focus));
+  --jantt-bar-radius: var(--ds-radius, var(--ngx-fb-radius));
+  --jantt-glass-blur: 0px;
+  --jantt-shadow: none;
+  --jantt-font-sans: var(--ds-font-family-sans, var(--ngx-fb-font-sans));
+  --jantt-font-mono: var(--ds-font-family-mono, var(--ngx-fb-font-mono));
+}
+
+/* Below this width core turns the toolbar into a horizontal scroller. */
+@media (min-width: 769px) {
+  ngx-jantt .jantt-toolbar { flex-wrap: wrap; flex-shrink: 0; }
+}
+
+/* Mounted on <body>, so it would inherit the page's font. */
+.jantt-hover-card { font-family: var(--jantt-font-sans); }
+
+/* Flat chrome, driven by --ds-radius */
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(
+  .jantt-container, .ngx-jantt-header, .ngx-jantt-banner, .ngx-jantt-canvas-wrap, .ngx-jantt-btn,
+  .ngx-jantt-meta-badge, .ngx-jantt-status-badge, .ngx-jantt-schedule-card,
+  .ngx-jantt-field input[type='text'], .ngx-jantt-field input[type='date'],
+  .ngx-jantt-field input[type='number'], .ngx-jantt-field select,
+  .ngx-jantt-color-row, .ngx-jantt-predecessors, .ngx-jantt-lock-card, .ngx-jantt-color-reset,
+  .ngx-jantt-drawer-close, .ngx-jantt-drawer-cat-pill, .ngx-jantt-drawer-lock-pill,
+  .jantt-zoom-strip, .jantt-rowheight-strip, .jantt-scale-group, .jantt-scale-btn,
+  .jantt-critical-btn, .jantt-add-task-btn, .jantt-category-select, .jantt-search-box, .jantt-settings-btn,
+  .jantt-settings-popover, .jantt-badge, .jantt-col-progress-pill,
+  .jantt-header-today-pill, .jantt-critical-pill, .jantt-resize-handle, .jantt-milestone,
+  .jantt-baseline-bar, .jantt-selection-box
+) { border-radius: var(--ds-radius, var(--ngx-fb-radius)); }
+
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-toolbar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--jantt-bg);
+  border-bottom: 1px solid var(--jantt-border);
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(.jantt-scale-group, .jantt-zoom-strip, .jantt-rowheight-strip) {
+  gap: 0;
+  padding: 0;
+  background: var(--jantt-bg);
+  border: 1px solid var(--jantt-border-strong);
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(.jantt-scale-btn + .jantt-scale-btn, .jantt-zoom-strip > button + button, .jantt-rowheight-strip > button + button) {
+  border-inline-start: 1px solid var(--jantt-border);
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(
+  .jantt-scale-btn.is-active, .jantt-add-task-btn, .jantt-settings-btn.is-active,
+  .jantt-day-cell.is-date-selected, .jantt-day-cell.is-date-selected .jantt-day-name,
+  .jantt-day-cell.is-date-selected .jantt-day-num
+) {
+  background: var(--jantt-accent);
+  color: var(--jantt-accent-contrast) !important;
+  box-shadow: inset 0 0 0 1px var(--ds-color-border-selected, var(--ngx-fb-border-selected));
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-add-task-btn:hover:not(:disabled) {
+  background: var(--ds-color-action-primary-hover, var(--ngx-fb-action-primary-hover));
+  border-color: var(--ds-color-action-primary-hover, var(--ngx-fb-action-primary-hover));
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(.jantt-label-header, .jantt-timeline-header) {
+  background: var(--jantt-surface);
+  border-color: var(--jantt-border);
+  font-variant-numeric: tabular-nums;
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-today-line { width: 2px; background: var(--jantt-today); box-shadow: none; }
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-header-today-pill { background: var(--jantt-today); color: var(--jantt-bg); box-shadow: none; }
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-task-bar { box-shadow: none; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
+
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-task-bar.is-critical {
+  animation: none !important;
+  box-shadow: none !important;
+  border: 2px solid var(--jantt-critical) !important;
+  background-image: repeating-linear-gradient(-45deg, transparent 0 4px, color-mix(in srgb, var(--ds-color-danger-border, var(--ngx-fb-danger-border)) 38%, transparent) 4px 6px);
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-dep-path:not(.is-active) { stroke-width: 1; }
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-dep-path.is-critical { stroke-width: 2; filter: none; }
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-dep-path.is-critical.is-active { stroke-width: 3; }
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-critical-pill { background: var(--jantt-critical); color: var(--jantt-bg) !important; box-shadow: none; }
+ngx-jantt[data-ngx-jantt-tokens='true'] .jantt-critical-pill svg { color: inherit; }
+
+/* Core also uses the accent as a text colour; the primary action colour is only readable as a fill. */
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(.jantt-col-name, .jantt-col-progress-pill, .jantt-day-num) { --jantt-accent: var(--jantt-text); }
+
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(.ngx-jantt-dialog, .ngx-jantt-dialog-header, .ngx-jantt-dialog-actions) {
+  background: var(--ds-color-bg-raised, var(--ngx-fb-bg-raised));
+  border-color: var(--jantt-border);
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(.ngx-jantt-field input[type='text'], .ngx-jantt-field input[type='date'], .ngx-jantt-field input[type='number'], .ngx-jantt-field select) {
+  background: var(--jantt-bg);
+  border: 1px solid var(--jantt-border);
+  color: var(--jantt-text);
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(.ngx-jantt-field input, .ngx-jantt-field select):hover:not(:disabled) {
+  border-color: var(--jantt-border-strong);
+  border-bottom-color: var(--jantt-text);
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] :is(.ngx-jantt-field input[type='text'], .ngx-jantt-field input[type='date'], .ngx-jantt-field input[type='number'], .ngx-jantt-field select):focus-visible {
+  outline: none;
+  border-bottom-color: var(--jantt-dep-line-active);
+  box-shadow: inset 0 -1px 0 var(--jantt-dep-line-active);
+}
+
+ngx-jantt[data-ngx-jantt-tokens='true'] .ngx-jantt-banner { border-inline-start-width: 4px; color: var(--jantt-text); }
+ngx-jantt[data-ngx-jantt-tokens='true'] .ngx-jantt-banner-warning { border-inline-start-color: var(--ds-color-warning-mark, var(--ngx-fb-warning-mark)); }
+ngx-jantt[data-ngx-jantt-tokens='true'] .ngx-jantt-banner-error { border-inline-start-color: var(--jantt-critical); }
+
+ngx-jantt { display: block; width: 100%; font-family: var(--jantt-font-sans, var(--ngx-fb-font-sans)); color: var(--jantt-text, var(--ngx-fb-text)); }
+.ngx-jantt-shell { display: flex; flex-direction: column; gap: var(--ds-space-gap, var(--ngx-fb-space-gap)); width: 100%; }
+
+.ngx-jantt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ds-space-gap, var(--ngx-fb-space-gap));
+  padding: calc(var(--ds-space-inset, var(--ngx-fb-space-inset)) * 0.85) var(--ds-space-inset, var(--ngx-fb-space-inset));
+  background: var(--jantt-surface, var(--ngx-fb-bg-sunken));
+  border: 1px solid var(--jantt-border, var(--ngx-fb-border));
+  border-radius: 10px;
+}
+
+.ngx-jantt-header-info { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.ngx-jantt-title { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.015em; color: var(--jantt-text, var(--ngx-fb-text)); }
+
+.ngx-jantt-meta-badge, .ngx-jantt-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.ngx-jantt-meta-badge {
+  background: var(--jantt-accent-glow, var(--ngx-fb-bg-selected));
+  color: var(--jantt-accent, var(--ngx-fb-action-primary));
+  border: 1px solid var(--jantt-border-subtle, var(--ngx-fb-border));
+}
+
+.ngx-jantt-status-readonly { background: var(--ds-color-warning-bg, var(--ngx-fb-warning-bg)); color: var(--ds-color-warning, var(--ngx-fb-warning)); border: 1px solid var(--ds-color-warning-border, var(--ngx-fb-warning-border)); }
+.ngx-jantt-status-saving { background: var(--ds-color-info-bg, var(--ngx-fb-info-bg)); color: var(--ds-color-info, var(--ngx-fb-info)); border: 1px solid var(--ds-color-info-border, var(--ngx-fb-info-border)); }
+.ngx-jantt-header-actions { display: flex; align-items: center; gap: 8px; }
+
+.ngx-jantt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--ds-size-control, var(--ngx-fb-size-control));
+  padding: 0 var(--ds-space-control-x, var(--ngx-fb-space-control-x));
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--jantt-border, var(--ngx-fb-border));
+  background: var(--jantt-surface-solid, var(--ngx-fb-bg-surface));
+  color: var(--jantt-text, var(--ngx-fb-text));
+}
+
+.ngx-jantt-btn:hover:not(:disabled) { background: var(--jantt-surface-hover, var(--ngx-fb-bg-hover)); border-color: var(--jantt-border-strong, var(--ngx-fb-border-control)); }
+.ngx-jantt-btn:active:not(:disabled) { background: var(--ds-color-bg-pressed, var(--ngx-fb-bg-pressed)); }
+.ngx-jantt-btn:focus-visible { outline: 2px solid var(--ds-color-focus, var(--ngx-fb-focus)); outline-offset: 2px; }
+.ngx-jantt-btn:disabled { background: var(--ds-color-bg-disabled, var(--ngx-fb-bg-disabled)); color: var(--ds-color-text-disabled, var(--ngx-fb-text-disabled)); border-color: var(--ds-color-border, var(--ngx-fb-border)); cursor: not-allowed; }
+.ngx-jantt-btn-primary { background: var(--jantt-accent, var(--ngx-fb-action-primary)); border-color: var(--jantt-accent, var(--ngx-fb-action-primary)); color: var(--jantt-accent-contrast, var(--ngx-fb-text-on-primary)); }
+.ngx-jantt-btn-primary:hover:not(:disabled) { background: var(--ds-color-action-primary-hover, var(--ngx-fb-action-primary-hover)); border-color: var(--ds-color-action-primary-hover, var(--ngx-fb-action-primary-hover)); }
+.ngx-jantt-btn-primary:active:not(:disabled) { background: var(--ds-color-action-primary-pressed, var(--ngx-fb-action-primary-pressed)); border-color: var(--ds-color-action-primary-pressed, var(--ngx-fb-action-primary-pressed)); }
+
+.ngx-jantt-banner { padding: 8px 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ngx-jantt-banner-warning { background: var(--ds-color-warning-bg, var(--ngx-fb-warning-bg)); border: 1px solid var(--ds-color-warning-border, var(--ngx-fb-warning-border)); color: var(--ds-color-warning, var(--ngx-fb-warning)); }
+.ngx-jantt-banner-error { background: var(--ds-color-danger-bg, var(--ngx-fb-danger-bg)); border: 1px solid var(--ds-color-danger-border, var(--ngx-fb-danger-border)); color: var(--ds-color-danger, var(--ngx-fb-danger)); }
+.ngx-jantt-banner-dismiss { background: transparent; border: 0; color: inherit; font-weight: 700; cursor: pointer; padding: 0 4px; }
+
+.ngx-jantt-canvas-wrap { position: relative; width: 100%; min-height: 440px; height: clamp(460px, 60vh, 700px); border-radius: 10px; overflow: hidden; }
+.ngx-jantt-canvas-wrap.is-saving { pointer-events: none; opacity: 0.72; }
+.ngx-jantt-canvas { width: 100%; height: 100%; }
+
+.ngx-jantt-hidden-sidebar, .ngx-jantt-hidden-sidebar * { display: none !important; visibility: hidden !important; pointer-events: none !important; }
+.ngx-jantt-locks-fixed .jantt-task-lock-btn { display: none !important; pointer-events: none !important; }
+
+.ngx-jantt-canvas .jantt-task-bar { overflow: visible; }
+.ngx-jantt-canvas .jantt-resize-handle { position: absolute; top: 0; bottom: 0; right: 0; width: 10px; cursor: ew-resize; z-index: 9; }
+.ngx-jantt-canvas .jantt-link-port { position: absolute; top: 50%; transform: translateY(-50%); width: 12px; height: 12px; border-radius: 999px; z-index: 8; }
+.ngx-jantt-canvas :is(.jantt-link-port-left, .jantt-link-port[data-port='in']) { left: -14px; }
+.ngx-jantt-canvas :is(.jantt-link-port-right, .jantt-link-port[data-port='out']) { right: -14px; }
+.ngx-jantt-canvas :is(.jantt-task-bar, .jantt-label-row, [data-task-id]):focus-visible { outline: 2px solid var(--ds-color-focus, var(--ngx-fb-focus)); outline-offset: 2px; }
+
+@keyframes ngx-jantt-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ngx-jantt-slide-right { from { transform: translateX(calc(100% * var(--ds-motion-distance, var(--ngx-fb-motion-distance)))); } to { transform: translateX(0); } }
+
+.ngx-jantt-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--ds-color-scrim, var(--ngx-fb-scrim));
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  z-index: 10000;
+  animation: ngx-jantt-fade-in var(--ds-motion-duration-standard, var(--ngx-fb-motion-duration)) var(--ds-motion-easing, var(--ngx-fb-motion-easing));
+}
+
+.ngx-jantt-dialog {
+  position: relative;
+  width: 500px;
+  min-width: 360px;
+  max-width: min(94vw, 760px);
+  height: 100%;
+  max-height: 100vh;
+  background: var(--jantt-surface, var(--ngx-fb-bg-sunken));
+  color: var(--jantt-text, var(--ngx-fb-text));
+  border-inline-start: 1px solid var(--jantt-border, var(--ngx-fb-border));
+  box-shadow: var(--ds-shadow-overlay, var(--ngx-fb-shadow-overlay));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: ngx-jantt-slide-right var(--ds-motion-duration-standard, var(--ngx-fb-motion-duration)) var(--ds-motion-easing, var(--ngx-fb-motion-easing));
+}
+
+.ngx-jantt-drawer-resizer { position: absolute; top: 0; bottom: 0; left: -4px; width: 10px; z-index: 20; cursor: col-resize; display: flex; align-items: center; justify-content: center; }
+.ngx-jantt-drawer-grip { width: 2px; height: 100%; background: transparent; }
+.ngx-jantt-drawer-resizer:hover .ngx-jantt-drawer-grip { background: var(--ds-color-focus, var(--ngx-fb-focus)); }
+
+.ngx-jantt-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: var(--ds-space-inset, var(--ngx-fb-space-inset));
+  background: var(--jantt-surface, var(--ngx-fb-bg-sunken));
+  border-bottom: 1px solid var(--jantt-border, var(--ngx-fb-border));
+  flex-shrink: 0;
+}
+
+.ngx-jantt-drawer-head-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ngx-jantt-drawer-pills { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ngx-jantt-drawer-cat-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: var(--jantt-bg, var(--ngx-fb-bg-surface)); border: 1px solid var(--jantt-border, var(--ngx-fb-border)); color: var(--jantt-text, var(--ngx-fb-text)); }
+.ngx-jantt-drawer-dot { width: 7px; height: 7px; border-radius: 999px; }
+.ngx-jantt-drawer-id { font-family: var(--jantt-font-mono, var(--ngx-fb-font-mono)); font-size: 12px; color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); }
+.ngx-jantt-drawer-lock-pill { font-size: 11px; font-weight: 500; padding: 2px 6px; border-radius: 999px; background: var(--ds-color-bg-pressed, var(--ngx-fb-bg-pressed)); color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); }
+.ngx-jantt-dialog-header h3 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; letter-spacing: -0.01em; }
+.ngx-jantt-drawer-close { border: 0; background: transparent; color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); padding: 4px 8px; border-radius: 7px; font-size: 15px; cursor: pointer; }
+.ngx-jantt-drawer-close:hover { background: var(--jantt-surface-hover, var(--ngx-fb-bg-hover)); color: var(--jantt-text, var(--ngx-fb-text)); }
+
+.ngx-jantt-drawer-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.ngx-jantt-drawer-body { padding: var(--ds-space-inset, var(--ngx-fb-space-inset)); overflow-y: auto; flex: 1 1 auto; display: flex; flex-direction: column; gap: var(--ds-space-gap, var(--ngx-fb-space-gap)); }
+.ngx-jantt-schedule-card { background: var(--jantt-bg, var(--ngx-fb-bg-surface)); border: 1px solid var(--jantt-border-subtle, var(--ngx-fb-border)); border-radius: 10px; padding: var(--ds-space-inset, var(--ngx-fb-space-inset)); display: flex; flex-direction: column; gap: 10px; }
+.ngx-jantt-schedule-span { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--jantt-border-subtle, var(--ngx-fb-border)); font-size: 12px; color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); }
+.ngx-jantt-schedule-span strong, .ngx-jantt-mono-accent { font-family: var(--jantt-font-mono, var(--ngx-fb-font-mono)); font-variant-numeric: tabular-nums; color: var(--jantt-accent, var(--ngx-fb-action-primary)); }
+.ngx-jantt-field { display: flex; flex-direction: column; gap: 4px; }
+.ngx-jantt-field > label { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 500; color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); }
+
+.ngx-jantt-field :is(input[type='text'], input[type='date'], input[type='number'], select) {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--ds-size-control, var(--ngx-fb-size-control));
+  padding: 4px var(--ds-space-control-x, var(--ngx-fb-space-control-x));
+  border: 1px solid var(--ds-color-border-control, var(--ngx-fb-border-control));
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--jantt-text, var(--ngx-fb-text));
+  background: var(--jantt-bg, var(--ngx-fb-bg-surface));
+}
+
+.ngx-jantt-field :is(input, select):focus-visible { outline: 2px solid var(--ds-color-focus, var(--ngx-fb-focus)); outline-offset: 0; border-color: var(--ds-color-focus, var(--ngx-fb-focus)); }
+.ngx-jantt-field :is(input, select):disabled { background: var(--jantt-surface-hover, var(--ngx-fb-bg-hover)); color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); }
+.ngx-jantt-field input[type='range'] { width: 100%; accent-color: var(--jantt-accent, var(--ngx-fb-action-primary)); }
+.ngx-jantt-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ngx-jantt-color-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 6px 10px; border-radius: 8px; background: var(--jantt-bg, var(--ngx-fb-bg-surface)); border: 1px solid var(--jantt-border, var(--ngx-fb-border)); }
+.ngx-jantt-color-swatch { width: 19px; height: 19px; border-radius: 999px; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.ngx-jantt-color-swatch.is-selected { border-color: var(--jantt-text, var(--ngx-fb-text)); box-shadow: 0 0 0 2px var(--jantt-bg, var(--ngx-fb-bg-surface)) inset; }
+.ngx-jantt-hex-readout { font-family: var(--jantt-font-mono, var(--ngx-fb-font-mono)); font-size: 11px; color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); margin-left: auto; }
+.ngx-jantt-color-reset { border: 1px solid var(--jantt-border, var(--ngx-fb-border)); background: var(--jantt-surface, var(--ngx-fb-bg-sunken)); color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); border-radius: 6px; padding: 2px 7px; font-size: 11px; font-weight: 500; cursor: pointer; }
+.ngx-jantt-color-reset:hover { background: var(--jantt-surface-hover, var(--ngx-fb-bg-hover)); color: var(--jantt-text, var(--ngx-fb-text)); }
+.ngx-jantt-btn-sm { min-height: var(--ds-size-control-small, var(--ngx-fb-size-control-small)); padding: 2px 10px; font-size: 12px; white-space: nowrap; }
+.ngx-jantt-predecessors { display: flex; flex-direction: column; gap: 6px; max-height: 150px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--jantt-border-subtle, var(--ngx-fb-border)); border-radius: 8px; background: var(--jantt-bg, var(--ngx-fb-bg-surface)); }
+.ngx-jantt-predecessor-item, .ngx-jantt-checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--jantt-text, var(--ngx-fb-text)); }
+.ngx-jantt-checkbox-row { font-weight: 500; }
+.ngx-jantt-lock-card { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--jantt-border-subtle, var(--ngx-fb-border)); background: var(--jantt-bg, var(--ngx-fb-bg-surface)); }
+.ngx-jantt-muted-note { color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); }
+.ngx-jantt-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px var(--ds-space-inset, var(--ngx-fb-space-inset)); background: var(--jantt-surface, var(--ngx-fb-bg-sunken)); border-top: 1px solid var(--jantt-border, var(--ngx-fb-border)); flex-shrink: 0; }

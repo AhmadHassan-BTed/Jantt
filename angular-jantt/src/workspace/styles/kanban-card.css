@@ -1,0 +1,19 @@
+/* Kanban card */
+.kb-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--jantt-surface-solid); transition: border-color 100ms ease, background-color 100ms ease; }
+.kb-card:hover { border-color: var(--ds-color-border-control-hover, var(--jantt-border-strong)); }
+.kb-card.is-dragging { opacity: 0.6; border-color: var(--ds-color-focus, var(--jantt-accent)); }
+.kb-card-top, .kb-card-cat, .kb-card-badges { display: flex; align-items: center; gap: 5px; }
+.kb-card-top { justify-content: space-between; gap: 6px; }
+.kb-card-cat { min-width: 0; }
+.kb-card-badges { flex-shrink: 0; gap: 4px; }
+.kb-cat-label { font: var(--ds-text-small); color: var(--jantt-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-lock-badge { font-size: 11px; }
+.kb-open-btn { border: none; background: transparent; color: var(--jantt-text-muted); border-radius: var(--ds-radius, 0); width: 22px; height: 22px; line-height: 1; font-size: 15px; cursor: pointer; }
+.kb-open-btn:hover { background: var(--jantt-surface-hover); color: var(--jantt-text); }
+.kb-card-title-row { display: flex; align-items: flex-start; gap: 6px; }
+.kb-card-title-btn { border: none; background: transparent; padding: 0; text-align: left; font: var(--ds-text-body-strong); color: var(--jantt-text); cursor: pointer; }
+.kb-card-title-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
+.kb-inline-title-input { flex: 1; font: var(--ds-text-body-strong); padding: 2px 6px; border-radius: var(--ds-radius, 0); border: 1px solid var(--ds-color-focus, var(--jantt-accent)); background: var(--jantt-surface-solid); color: var(--jantt-text); }
+.kb-assignee-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: var(--ds-text-small); }
+.kb-card-footer { margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--jantt-border); }
+.kb-empty { padding: 20px 8px; text-align: center; font: var(--ds-text-small); color: var(--jantt-text-muted); }

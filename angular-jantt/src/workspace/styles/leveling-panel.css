@@ -1,0 +1,75 @@
+/* Resource Leveling */
+.ws-leveling-card {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--ds-radius);
+  border: 1px solid var(--jantt-border);
+  background: var(--jantt-surface);
+}
+
+.ws-leveling-card h4 {
+  margin: 0 0 2px;
+  font-size: 13.5px;
+}
+
+.ws-leveling-card p {
+  margin: 0;
+}
+
+.ws-leveling-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ws-leveling-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-cap-input {
+  width: 68px;
+  padding: 3px 6px;
+  border-radius: var(--ds-radius);
+  border: 1px solid var(--jantt-border);
+  background: var(--jantt-bg);
+  color: var(--jantt-text);
+}
+
+.ws-leveling-res-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.ws-leveling-res-card {
+  padding: 8px 10px;
+  border-radius: var(--ds-radius);
+  border: 1px solid var(--jantt-border-subtle);
+  background: var(--jantt-surface-solid);
+}
+
+.ws-leveling-res-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 3px;
+}
+
+.ws-leveling-preview {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--jantt-border-subtle);
+}
+
+.ws-leveling-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12.5px;
+  margin-bottom: 8px;
+}

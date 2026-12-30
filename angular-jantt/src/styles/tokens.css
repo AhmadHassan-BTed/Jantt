@@ -1,0 +1,135 @@
+/*
+  Neutral defaults for the `--ds-*` design token contract. A design system that defines the same
+  tokens replaces them: see "Loading an external design system" in README.md.
+*/
+
+:root {
+  --ds-font-family-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ds-font-family-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --ds-text-heading-page: 700 1.375rem / 1.75rem var(--ds-font-family-sans);
+  --ds-text-heading-section: 700 1rem / 1.375rem var(--ds-font-family-sans);
+  --ds-text-heading-group: 700 0.875rem / 1.25rem var(--ds-font-family-sans);
+  --ds-text-figure: 700 1.375rem / 1.75rem var(--ds-font-family-sans);
+  --ds-text-body: 400 0.875rem / 1.25rem var(--ds-font-family-sans);
+  --ds-text-body-strong: 500 0.875rem / 1.25rem var(--ds-font-family-sans);
+  --ds-text-control: 500 0.8125rem / 1.125rem var(--ds-font-family-sans);
+  --ds-text-small: 400 0.75rem / 1rem var(--ds-font-family-sans);
+  --ds-text-small-strong: 500 0.75rem / 1rem var(--ds-font-family-sans);
+  --ds-text-code: 400 0.8125rem / 1.25rem var(--ds-font-family-mono);
+  --ds-letter-spacing-heading: -0.01em;
+
+  --ds-radius: 0px;
+  --ds-focus-width: 2px;
+  --ds-focus-offset: 2px;
+  --ds-motion-easing: cubic-bezier(0.2, 0, 0, 1);
+
+  --ds-size-control: 1.75rem;
+  --ds-size-control-small: 1.5rem;
+  --ds-space-control-x: 0.5rem;
+  --ds-space-cell-x: 0.5rem;
+  --ds-space-cell-y: 0.25rem;
+  --ds-space-inset: 0.75rem;
+  --ds-space-gap: 0.75rem;
+}
+
+:root, [data-theme='light'] {
+  color-scheme: light;
+  --ds-color-bg-ground: #f1f5f9;
+  --ds-color-bg-surface: #fff;
+  --ds-color-bg-raised: #fff;
+  --ds-color-bg-sunken: #f8fafc;
+  --ds-color-bg-hover: #f1f5f9;
+  --ds-color-bg-pressed: #e2e8f0;
+  --ds-color-bg-selected: #e0f2fe;
+  --ds-color-bg-disabled: #f1f5f9;
+  --ds-color-text: #0f172a;
+  --ds-color-text-muted: #475569;
+  --ds-color-text-disabled: #94a3b8;
+  --ds-color-text-link: #0369a1;
+  --ds-color-text-selected: #075985;
+  --ds-color-text-on-primary: #fff;
+  --ds-color-text-on-solid: #fff;
+  --ds-color-border: #cbd5e1;
+  --ds-color-border-control: #64748b;
+  --ds-color-border-control-hover: #475569;
+  --ds-color-border-selected: #0284c7;
+  --ds-color-focus: #0284c7;
+  --ds-color-action-primary: #0369a1;
+  --ds-color-action-primary-hover: #075985;
+  --ds-color-action-primary-pressed: #0c4a6e;
+  --ds-color-success: #166534;
+  --ds-color-success-bg: #f0fdf4;
+  --ds-color-success-border: #86efac;
+  --ds-color-warning: #92400e;
+  --ds-color-warning-mark: #d97706;
+  --ds-color-warning-bg: #fffbeb;
+  --ds-color-warning-border: #fcd34d;
+  --ds-color-danger: #b91c1c;
+  --ds-color-danger-bg: #fef2f2;
+  --ds-color-danger-border: #fca5a5;
+  --ds-color-danger-solid: #b91c1c;
+  --ds-color-info: #1d4ed8;
+  --ds-color-info-bg: #eff6ff;
+  --ds-color-info-border: #93c5fd;
+  --ds-color-scrim: rgb(15 23 42 / 0.4);
+  --ds-shadow-raised: 0 4px 12px rgb(15 23 42 / 0.08);
+  --ds-shadow-overlay: 0 12px 32px rgb(15 23 42 / 0.16);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --ds-color-bg-ground: #0b1120;
+  --ds-color-bg-surface: #0f172a;
+  --ds-color-bg-raised: #1e293b;
+  --ds-color-bg-sunken: #0b1120;
+  --ds-color-bg-hover: #1e293b;
+  --ds-color-bg-pressed: #334155;
+  --ds-color-bg-selected: #0c4a6e;
+  --ds-color-bg-disabled: #1e293b;
+  --ds-color-text: #f1f5f9;
+  --ds-color-text-muted: #a9b6c8;
+  --ds-color-text-disabled: #64748b;
+  --ds-color-text-link: #38bdf8;
+  --ds-color-text-selected: #bae6fd;
+  --ds-color-border: #334155;
+  --ds-color-border-control: #7587a0;
+  --ds-color-border-control-hover: #94a3b8;
+  --ds-color-border-selected: #0ea5e9;
+  --ds-color-focus: #38bdf8;
+  --ds-color-success: #4ade80;
+  --ds-color-success-bg: #052e16;
+  --ds-color-success-border: #166534;
+  --ds-color-warning: #fbbf24;
+  --ds-color-warning-mark: #fbbf24;
+  --ds-color-warning-bg: #3a2106;
+  --ds-color-warning-border: #92400e;
+  --ds-color-danger: #fca5a5;
+  --ds-color-danger-bg: #450a0a;
+  --ds-color-danger-border: #991b1b;
+  --ds-color-info: #7db4fc;
+  --ds-color-info-bg: #172554;
+  --ds-color-info-border: #1e40af;
+  --ds-color-scrim: rgb(0 0 0 / 0.6);
+  --ds-shadow-raised: 0 4px 12px rgb(0 0 0 / 0.35);
+  --ds-shadow-overlay: 0 12px 32px rgb(0 0 0 / 0.5);
+}
+
+[data-density='standard'] {
+  --ds-size-control: 2rem;
+  --ds-size-control-small: 1.75rem;
+  --ds-space-control-x: 0.75rem;
+  --ds-space-cell-x: 0.75rem;
+  --ds-space-cell-y: 0.5rem;
+  --ds-space-inset: 1rem;
+  --ds-space-gap: 1rem;
+}
+
+[data-density='comfortable'] {
+  --ds-size-control: 2.5rem;
+  --ds-size-control-small: 2rem;
+  --ds-space-control-x: 1rem;
+  --ds-space-cell-x: 1rem;
+  --ds-space-cell-y: 0.75rem;
+  --ds-space-inset: 1.25rem;
+  --ds-space-gap: 1.25rem;
+}

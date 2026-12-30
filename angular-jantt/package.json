@@ -1,0 +1,57 @@
+{
+  "name": "angular-jantt",
+  "version": "0.1.0",
+  "description": "Angular 22 workspace for the ngx-jantt library and Jantt Angular Workspace demo",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AhmadHassan-BTed/Jantt.git",
+    "directory": "angular-jantt"
+  },
+  "type": "module",
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve",
+    "start:external-theme": "ng serve --configuration external-theme",
+    "build": "npm run build:lib && npm run build:demo",
+    "build:lib": "ng build ngx-jantt --configuration production",
+    "build:demo": "ng build angular-jantt --configuration production",
+    "watch": "ng build --watch --configuration development",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:unit": "ng test ngx-jantt --watch=false && ng test angular-jantt --watch=false",
+    "pack:lib": "node scripts/pack.mjs",
+    "test:consumer": "node scripts/test-consumer.mjs",
+    "test:e2e": "node scripts/run-e2e.mjs"
+  },
+  "imports": {
+    "#ngx-jantt/contracts": "./projects/ngx-jantt/src/lib/contracts/project-plan.ts",
+    "#ngx-jantt/adapter": "./projects/ngx-jantt/src/lib/adapter/project-adapter.ts",
+    "#ngx-jantt/rules": "./projects/ngx-jantt/src/lib/rules/schedule-rules.ts",
+    "#app-i18n/de": "./src/i18n/messages/de.ts",
+    "#app-i18n/locale": "./src/i18n/locale.ts",
+    "#app-i18n/translate": "./src/i18n/translate.ts"
+  },
+  "private": true,
+  "packageManager": "npm@11.21.3",
+  "dependencies": {
+    "@angular/common": "^22.3.0",
+    "@angular/compiler": "^22.3.0",
+    "@angular/core": "^22.3.0",
+    "@angular/forms": "^22.3.0",
+    "@angular/platform-browser": "^22.3.0",
+    "@angular/router": "^22.3.0",
+    "@jantt/core": "file:../packages/core",
+    "@jantt/interop": "file:../packages/interop",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.3.2",
+    "@angular/cli": "^22.3.2",
+    "@angular/compiler-cli": "^22.3.0",
+    "@playwright/test": "^1.66.0",
+    "jsdom": "^31.0.0",
+    "prettier": "^3.8.1",
+    "typescript": "~6.0.2",
+    "vitest": "^5.0.0"
+  }
+}

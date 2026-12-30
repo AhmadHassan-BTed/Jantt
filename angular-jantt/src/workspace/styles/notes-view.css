@@ -1,0 +1,28 @@
+/* 2-Pane Notes Workspace */
+.ws-note-item-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.ws-note-item-title { font: var(--ds-text-body-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-note-item-preview { margin: 0; font: var(--ds-text-small); color: var(--jantt-text-muted); }
+.ws-note-item-meta { display: flex; justify-content: space-between; font-family: var(--jantt-font-mono); font-size: 11px; color: var(--jantt-text-muted); }
+.ws-notes-detail { display: flex; flex-direction: column; background: var(--jantt-bg); overflow-y: auto; }
+.ws-note-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 20px; background: var(--jantt-surface); border-bottom: 1px solid var(--jantt-border); }
+.ws-note-toolbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ws-note-sheet { width: 100%; max-width: 840px; margin: 20px auto; padding: 20px 24px; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--jantt-surface); display: flex; flex-direction: column; gap: 14px; }
+.ws-note-title-input { border: none; border-bottom: 1px solid var(--jantt-border); padding-bottom: 8px; background: transparent; color: var(--jantt-text); font: var(--ds-text-heading-page); outline: none; width: 100%; }
+.ws-note-timestamps { display: flex; align-items: center; gap: 10px; }
+.ws-note-tags-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border: 1px solid var(--jantt-border); border-radius: var(--ds-radius, 0); background: var(--jantt-surface-solid); }
+.ws-tag-input { border: none; background: transparent; color: var(--jantt-text); font-size: 12px; outline: none; min-width: 160px; }
+.ws-tag-remove { border: none; background: transparent; color: inherit; cursor: pointer; font-weight: 700; padding: 0 2px; }
+.ws-note-editor-wrap { position: relative; }
+.ws-mention-popup { position: absolute; left: 12px; bottom: calc(100% + 4px); z-index: 20; min-width: 240px; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--ds-color-bg-raised); box-shadow: var(--ds-shadow-raised); display: flex; flex-direction: column; }
+.ws-mention-opt { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: none; background: transparent; color: var(--jantt-text); cursor: pointer; text-align: left; }
+.ws-mention-opt:hover { background: var(--jantt-surface-hover); }
+.ws-note-md-preview { padding: 14px 16px; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--jantt-surface-solid); min-height: 220px; font: var(--ds-text-body); }
+.ws-note-mention { padding: 1px 6px; border-radius: var(--ds-radius, 0); font-weight: 500; font-size: 12px; }
+.ws-note-mention.is-person { background: var(--ds-color-bg-selected); color: var(--ds-color-text-selected); }
+.ws-note-mention.is-task { background: var(--ds-color-success-bg); color: var(--jantt-status-good); font-family: var(--jantt-font-mono); }
+.ws-md-code { padding: 1px 5px; border-radius: var(--ds-radius, 0); background: var(--ds-color-bg-pressed); font-family: var(--jantt-font-mono); font-size: 12px; }
+.ws-note-attached { padding-top: 12px; border-top: 1px solid var(--jantt-border); }
+.ws-note-attached-head { display: flex; align-items: center; justify-content: space-between; font: var(--ds-text-small-strong); color: var(--jantt-text-muted); margin-bottom: 8px; }
+.ws-note-attached-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ws-attached-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--jantt-surface-solid); font-size: 12px; }
+.ws-notes-empty { padding: 40px; text-align: center; }

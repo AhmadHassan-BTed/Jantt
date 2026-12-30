@@ -1,0 +1,24 @@
+/* Kanban Board */
+.kb-shell { display: flex; flex-direction: column; height: 100%; background: var(--jantt-bg); }
+.kb-sort-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 6px var(--ds-space-inset, 12px); background: var(--jantt-bg); border-bottom: 1px solid var(--jantt-border); }
+.kb-sort-left, .kb-sort-right { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.kb-sort-label, .kb-col-mode-label { font: var(--ds-text-small-strong); color: var(--jantt-text-muted); }
+.kb-sort-chip { display: inline-flex; align-items: center; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--jantt-surface); overflow: hidden; }
+.kb-sort-select { border: none; background: transparent; color: var(--jantt-text); font: var(--ds-text-control); padding: 2px 6px; cursor: pointer; }
+.kb-sort-dir-btn, .kb-sort-del-btn { border: none; border-left: 1px solid var(--jantt-border); background: transparent; color: var(--jantt-text-muted); font-size: 12px; font-weight: 500; padding: 2px 7px; cursor: pointer; }
+.kb-sort-dir-btn:hover, .kb-sort-del-btn:hover { background: var(--jantt-surface-hover); color: var(--jantt-text); }
+.kb-sort-add-btn { border: 1px dashed var(--jantt-border-strong); background: transparent; color: var(--jantt-text-muted); border-radius: var(--ds-radius, 0); font: var(--ds-text-control); padding: 2px 9px; cursor: pointer; }
+.kb-sort-add-btn:hover { border-color: var(--ds-color-focus, var(--jantt-accent)); color: var(--ds-color-text-link, var(--jantt-accent)); }
+.kb-board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: var(--ds-space-gap, 12px); padding: var(--ds-space-inset, 12px); flex: 1 1 auto; overflow-x: auto; align-items: stretch; }
+.kb-board.is-all-cols { grid-template-columns: repeat(11, minmax(186px, 196px)); }
+.kb-col { min-height: 360px; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--jantt-surface); display: flex; flex-direction: column; overflow: hidden; }
+.kb-col.is-drop-target { outline: 2px dashed var(--ds-color-focus, var(--jantt-accent)); background: var(--jantt-accent-glow); }
+.kb-col-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--jantt-border); background: var(--ds-color-bg-sunken, var(--jantt-surface)); }
+.kb-col-title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.kb-col-title { font: var(--ds-text-heading-group); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-col-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.kb-wip-btn, .kb-quick-add-btn { border: 1px solid var(--jantt-border); background: var(--jantt-surface-solid); color: var(--jantt-text-muted); border-radius: var(--ds-radius, 0); font-family: var(--jantt-font-mono); font-size: 11px; font-weight: 500; min-width: 24px; height: 24px; padding: 0 6px; cursor: pointer; transition: background-color 100ms ease, border-color 100ms ease; }
+.kb-wip-btn:hover, .kb-quick-add-btn:hover { background: var(--jantt-surface-hover); border-color: var(--ds-color-border-control-hover, var(--jantt-border-strong)); }
+.kb-wip-btn.is-over { background: var(--ds-color-warning-bg); border-color: var(--ds-color-warning-border); color: var(--jantt-status-warn); }
+.kb-cards { display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow-y: auto; flex: 1 1 auto; }
+.kb-drop-slot { height: 36px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--ds-color-focus, var(--jantt-accent)); border-radius: var(--ds-radius, 0); background: var(--jantt-accent-glow); font-size: 12px; font-weight: 500; color: var(--ds-color-text-selected, var(--jantt-accent)); }

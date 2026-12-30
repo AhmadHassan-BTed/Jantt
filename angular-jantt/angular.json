@@ -1,0 +1,125 @@
+{
+  "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
+  "version": 1,
+  "cli": {
+    "packageManager": "npm"
+  },
+  "newProjectRoot": "projects",
+  "projects": {
+    "angular-jantt": {
+      "projectType": "application",
+      "schematics": {},
+      "root": "",
+      "sourceRoot": "src",
+      "prefix": "app",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "src/main.ts",
+            "tsConfig": "tsconfig.app.json",
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "public"
+              }
+            ],
+            "styles": ["src/styles.css"]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "950kB",
+                  "maximumError": "1MB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "4kB",
+                  "maximumError": "8kB"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            },
+            "external-theme": {
+              "styles": [
+                "src/styles.css",
+                "external-theme/tokens/primitive.css",
+                "external-theme/tokens/semantic.css"
+              ]
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "angular-jantt:build:production"
+            },
+            "development": {
+              "buildTarget": "angular-jantt:build:development"
+            },
+            "external-theme": {
+              "buildTarget": "angular-jantt:build:development,external-theme"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test"
+        }
+      }
+    },
+    "ngx-jantt": {
+      "projectType": "library",
+      "root": "projects/ngx-jantt",
+      "sourceRoot": "projects/ngx-jantt",
+      "prefix": "ngx",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:library",
+          "options": {
+            "tsConfig": "projects/ngx-jantt/tsconfig.lib.json",
+            "outputPath": "dist/ngx-jantt",
+            "allowedNonPeerDependencies": ["@jantt/core"],
+            "assets": [
+              {
+                "glob": "LICENSE",
+                "input": "projects/ngx-jantt",
+                "output": "."
+              },
+              {
+                "glob": "THIRD_PARTY_NOTICES.md",
+                "input": "projects/ngx-jantt",
+                "output": "."
+              }
+            ]
+          },
+          "configurations": {
+            "production": {
+              "compilationMode": "partial"
+            },
+            "development": {
+              "compilationMode": "full",
+              "declarationMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "projects/ngx-jantt/tsconfig.spec.json"
+          }
+        }
+      }
+    }
+  }
+}

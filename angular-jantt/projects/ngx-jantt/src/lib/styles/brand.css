@@ -1,0 +1,20 @@
+/* Derives all accent tokens from one `--ds-brand` colour. Lightness is clamped to keep text readable. */
+:is(ngx-jantt, :root)[data-ngx-jantt-brand='true'] {
+  --ds-color-focus: oklch(from var(--ds-brand) min(l, 0.58) c h);
+  --ds-color-border-selected: oklch(from var(--ds-brand) min(l, 0.58) c h);
+  --ds-color-action-primary: oklch(from var(--ds-brand) min(l, 0.5) c h);
+  --ds-color-action-primary-hover: oklch(from var(--ds-brand) min(l, 0.44) c h);
+  --ds-color-action-primary-pressed: oklch(from var(--ds-brand) min(l, 0.38) c h);
+  --ds-color-bg-selected: color-mix(in oklch, var(--ds-brand) 6%, white);
+  --ds-color-text-link: oklch(from var(--ds-brand) min(l, 0.5) c h);
+  --ds-color-text-selected: oklch(from var(--ds-brand) min(l, 0.44) c h);
+}
+
+:where([data-theme='dark']) ngx-jantt[data-ngx-jantt-brand='true']:not([data-theme='light']),
+:is(ngx-jantt, :root)[data-theme='dark'][data-ngx-jantt-brand='true'] {
+  --ds-color-focus: oklch(from var(--ds-brand) max(l, 0.7) c h);
+  --ds-color-border-selected: oklch(from var(--ds-brand) max(l, 0.62) c h);
+  --ds-color-bg-selected: oklch(from var(--ds-brand) 0.31 min(c, 0.03) h);
+  --ds-color-text-link: oklch(from var(--ds-brand) max(l, 0.75) c h);
+  --ds-color-text-selected: oklch(from var(--ds-brand) max(l, 0.8) c h);
+}

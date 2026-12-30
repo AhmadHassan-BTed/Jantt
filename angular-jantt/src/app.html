@@ -1,0 +1,823 @@
+<div class="ws-app">
+  <!-- Tier 1: Swiss-Modern Global Navbar (single crisp 48px row) -->
+  <header class="ws-navbar" role="banner">
+    <div class="ws-navbar-left">
+      <div class="ws-brand" [title]="'nav.brandTitle' | t">
+        <svg class="ws-brand-svg" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+          <defs>
+            <linearGradient id="janttBrandGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#1E293B" />
+              <stop offset="100%" stop-color="#0B1120" />
+            </linearGradient>
+          </defs>
+          <rect width="32" height="32" rx="8.5" fill="url(#janttBrandGrad)" />
+          <path d="M9 8.5C7.8 8.5 7.4 9.2 7.4 10.5V13.8C7.4 14.9 6.8 15.5 5.8 15.8C6.8 16.1 7.4 16.7 7.4 17.8V21.5C7.4 22.8 7.8 23.5 9 23.5" fill="none" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round" />
+          <path d="M23 8.5C24.2 8.5 24.6 9.2 24.6 10.5V13.8C24.6 14.9 25.2 15.5 26.2 15.8C25.2 16.1 24.6 16.7 24.6 17.8V21.5C24.6 22.8 24.2 23.5 23 23.5" fill="none" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round" />
+          <rect x="10.5" y="9.5" width="8.5" height="3.2" rx="1.6" fill="#38BDF8" />
+          <rect x="13" y="14.4" width="8.5" height="3.2" rx="1.6" fill="#818CF8" />
+          <rect x="11.5" y="19.3" width="6.5" height="3.2" rx="1.6" fill="#10B981" />
+          <polygon points="20.5,18.9 22.7,20.9 20.5,22.9 18.3,20.9" fill="#F59E0B" />
+        </svg>
+      </div>
+
+      <button
+        type="button"
+        class="ws-btn-icon"
+        [class.is-active]="showJsonPane()"
+        data-testid="ws-toggle-json"
+        [title]="'nav.jsonToggleTitle' | t"
+        (click)="showJsonPane.set(!showJsonPane())"
+      >
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect width="18" height="18" x="3" y="3" rx="2" />
+          <path d="M9 3v18" />
+        </svg>
+        <span>{{ 'nav.jsonToggle' | t }}</span>
+      </button>
+
+      <h1 class="ws-project-title" data-testid="demo-page-title" [title]="activePlan()?.meta?.title || ''">
+        {{ activePlan()?.meta?.title || ('nav.loadingPlan' | t) }}
+      </h1>
+
+      @if (activePlan(); as p) {
+        <span class="ws-pill" data-testid="demo-revision">{{ 'nav.revision' | t : { revision: p.revision } }}</span>
+        @if (p.meta.end) {
+          <span class="ws-pill ws-pill-accent" data-testid="demo-meta-end">{{ p.meta.end }}</span>
+        }
+      }
+    </div>
+
+    <div class="ws-navbar-right">
+      <!-- Cluster 1: Workspace, Sim Status & I/O -->
+      <div class="ws-nav-cluster">
+        <span class="ws-pill ws-pill-sim" data-testid="demo-sim-badge" [title]="'nav.simBadgeTitle' | t">
+          {{ 'nav.simBadge' | t }}
+        </span>
+        <span class="ws-cluster-divider"></span>
+        <button
+          type="button"
+          class="ws-cluster-btn"
+          [title]="'nav.shareTitle' | t"
+          data-testid="ws-share-btn"
+          (click)="showShareModal.set(true)"
+        >
+          {{ 'nav.share' | t }}
+        </button>
+        <label class="ws-cluster-btn ws-upload-btn" [title]="'nav.importTitle' | t">
+          {{ 'nav.import' | t }}
+          <input
+            type="file"
+            accept=".json,.xml,.xer,.csv"
+            hidden
+            data-testid="ws-import-input"
+            [disabled]="effectiveReadOnly()"
+            (change)="onImportFile($event)"
+          />
+        </label>
+        <select
+          class="ws-cluster-select"
+          [attr.aria-label]="'nav.exportAria' | t"
+          data-testid="ws-export-select"
+          (change)="onExport($any($event.target).value); $any($event.target).value = ''"
+        >
+          <option value="">{{ 'nav.export' | t }}</option>
+          <option value="json">{{ 'nav.exportJson' | t }}</option>
+          <option value="csv">{{ 'nav.exportCsv' | t }}</option>
+          <option value="svg">{{ 'nav.exportSvg' | t }}</option>
+          <option value="xml">{{ 'nav.exportXml' | t }}</option>
+          <option value="xer">{{ 'nav.exportXer' | t }}</option>
+          <option value="html">{{ 'nav.exportHtml' | t }}</option>
+        </select>
+      </div>
+
+      <!-- Cluster 2: Tools (Undo/Redo + Command Palette) -->
+      <div class="ws-nav-cluster">
+        <button
+          type="button"
+          class="ws-cluster-btn"
+          [title]="'nav.undoTitle' | t"
+          data-testid="ws-undo"
+          [disabled]="!canUndo()"
+          (click)="undo()"
+        >
+          ↶
+        </button>
+        <button
+          type="button"
+          class="ws-cluster-btn"
+          [title]="'nav.redoTitle' | t"
+          data-testid="ws-redo"
+          [disabled]="!canRedo()"
+          (click)="redo()"
+        >
+          ↷
+        </button>
+        <span class="ws-cluster-divider"></span>
+        <button
+          type="button"
+          class="ws-cluster-btn ws-cmd-btn"
+          [title]="'nav.commandPaletteTitle' | t"
+          data-testid="ws-command-palette-btn"
+          (click)="showCommandPalette.set(true)"
+        >
+          ⌘K
+        </button>
+      </div>
+
+      <!-- Cluster 3: Preferences (Language, Density, Grouped Themes + Shortcuts) -->
+      <div class="ws-nav-cluster">
+        <label class="ws-inline-control" [title]="'nav.langTitle' | t">
+          <span class="sr-only">{{ 'nav.langLabel' | t }}</span>
+          <select
+            class="ws-cluster-select"
+            data-testid="ws-lang-select"
+            [attr.aria-label]="'nav.langLabel' | t"
+            [value]="i18n.choice()"
+            (change)="setLanguage($any($event.target).value)"
+          >
+            @for (ch of languageChoices; track ch.value) {
+              <option [value]="ch.value" [selected]="i18n.choice() === ch.value">{{ ch.label }}</option>
+            }
+          </select>
+        </label>
+        <span class="ws-cluster-divider"></span>
+        <label class="ws-inline-control" [title]="'nav.densityTitle' | t">
+          <span class="sr-only">{{ 'nav.densityLabel' | t }}</span>
+          <select
+            class="ws-cluster-select"
+            data-testid="ws-density-select"
+            [attr.aria-label]="'nav.densityLabel' | t"
+            [value]="activeDensity()"
+            (change)="setDensity($any($event.target).value)"
+          >
+            <option value="compact" [selected]="activeDensity() === 'compact'">{{ 'nav.densityCompact' | t }}</option>
+            <option value="standard" [selected]="activeDensity() === 'standard'">{{ 'nav.densityStandard' | t }}</option>
+            <option value="comfortable" [selected]="activeDensity() === 'comfortable'">{{ 'nav.densityComfortable' | t }}</option>
+          </select>
+        </label>
+        <span class="ws-cluster-divider"></span>
+        <label class="ws-inline-control" [title]="'nav.themeTitle' | t">
+          <span class="sr-only">{{ 'nav.themeLabel' | t }}</span>
+          <select
+            class="ws-cluster-select"
+            data-testid="ws-theme-select"
+            [attr.aria-label]="'nav.themeLabel' | t"
+            [value]="activeTheme()"
+            (change)="setTheme($any($event.target).value)"
+          >
+            <optgroup [label]="'nav.themeGroupTokens' | t">
+              <option value="light" [selected]="activeTheme() === 'light'">{{ 'nav.themeLight' | t }}</option>
+              <option value="dark" [selected]="activeTheme() === 'dark'">{{ 'nav.themeDark' | t }}</option>
+            </optgroup>
+            <optgroup [label]="'nav.themeGroupDark' | t">
+              @for (t of darkThemes; track t.id) {
+                <option [value]="t.id" [selected]="activeTheme() === t.id">{{ t.name }}</option>
+              }
+            </optgroup>
+            <optgroup [label]="'nav.themeGroupLight' | t">
+              @for (t of lightThemes; track t.id) {
+                <option [value]="t.id" [selected]="activeTheme() === t.id">{{ t.name }}</option>
+              }
+            </optgroup>
+          </select>
+        </label>
+        <span class="ws-cluster-divider"></span>
+        <button
+          type="button"
+          class="ws-cluster-btn"
+          [title]="'nav.shortcutsTitle' | t"
+          data-testid="ws-shortcuts-btn"
+          (click)="showShortcutsModal.set(true)"
+        >
+          ?
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Critical Alert / Conflict / Timeout Banners (shown only when triggered) -->
+  @if (state().error || state().conflict || state().uncertainSave) {
+    <div class="ws-banners">
+      @if (state().error) {
+        <div class="ws-banner ws-banner-error" role="alert" data-testid="demo-error">
+          {{ state().error }}
+        </div>
+      }
+
+      @if (state().conflict; as conflict) {
+        <section class="ws-panel ws-conflict-panel" data-testid="demo-conflict-panel">
+          <h2 class="ws-section-title">{{ 'banners.conflictTitle' | t }}</h2>
+          <p>{{ conflict.message }}</p>
+          <div class="ws-conflict-compare">
+            <div>
+              <strong>{{ 'banners.serverState' | t : { revision: conflict.serverPlan.revision } }}</strong>
+              <ul>
+                @for (t of conflict.serverPlan.tasks; track t.id) {
+                  <li>{{ t.id }}: {{ t.title }} ({{ t.start }} – {{ t.end }})</li>
+                }
+              </ul>
+            </div>
+            <div>
+              <strong>{{ 'banners.localDraft' | t }}</strong>
+              <ul>
+                @for (t of conflict.localDraft.tasks; track t.id) {
+                  <li>{{ t.id }}: {{ t.title }} ({{ t.start }} – {{ t.end }})</li>
+                }
+              </ul>
+            </div>
+          </div>
+          <div class="ws-plan-controls">
+            <button type="button" class="ws-btn ws-btn-sm" data-testid="demo-conflict-keep-server" (click)="keepServerVersion()">
+              {{ 'banners.keepServer' | t }}
+            </button>
+            <button
+              type="button"
+              class="ws-btn ws-btn-primary ws-btn-sm"
+              data-testid="demo-conflict-apply-draft"
+              [disabled]="effectiveReadOnly()"
+              (click)="applyLocalDraft()"
+            >
+              {{ 'banners.applyDraft' | t }}
+            </button>
+          </div>
+        </section>
+      }
+
+      @if (state().uncertainSave; as uncertain) {
+        <section class="ws-panel ws-timeout-panel" data-testid="demo-timeout-panel">
+          <h2 class="ws-section-title">{{ 'banners.timeoutTitle' | t }}</h2>
+          <p>{{ uncertain.message }}</p>
+          <div>
+            <button
+              type="button"
+              class="ws-btn ws-btn-primary ws-btn-sm"
+              data-testid="demo-timeout-verify"
+              [disabled]="effectiveReadOnly()"
+              (click)="recoverAfterTimeout()"
+            >
+              {{ 'banners.timeoutVerify' | t }}
+            </button>
+          </div>
+        </section>
+      }
+    </div>
+  }
+
+  <!-- Main Full-Bleed Split Workspace -->
+  @if (activePlan(); as currentPlan) {
+    <main class="ws-workspace-main">
+      @if (showJsonPane()) {
+        <div class="ws-json-pane-wrap" [style.width.px]="jsonPaneWidth()">
+          @defer (on immediate) {
+            <app-json-editor-pane
+              [plan]="currentPlan"
+              [readOnly]="effectiveReadOnly()"
+              (planApply)="onPlanChange($event)"
+              (collapseRequest)="showJsonPane.set(false)"
+            />
+          } @placeholder {
+            <p class="ws-muted" style="padding: 16px;">{{ 'placeholders.json' | t }}</p>
+          }
+        </div>
+        <div
+          class="ws-splitter"
+          [class.is-resizing]="isResizingSplitter()"
+          role="separator"
+          aria-orientation="vertical"
+          [attr.aria-label]="'placeholders.splitterAria' | t"
+          (pointerdown)="startSplitterDrag($event)"
+        >
+          <span class="ws-splitter-handle"></span>
+        </div>
+      }
+
+      <div class="ws-chart-card">
+        <!-- Tier 2: View Switcher + Compact Plan/Sim Controls (single 42px row) -->
+        <div class="ws-view-nav-bar">
+          <div class="ws-view-tabs" role="tablist" [attr.aria-label]="'views.ariaLabel' | t">
+            <button
+              type="button"
+              role="tab"
+              class="ws-tab"
+              [class.is-active]="activeView() === 'gantt'"
+              [attr.aria-selected]="activeView() === 'gantt'"
+              data-testid="ws-tab-gantt"
+              (click)="setView('gantt')"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                <polyline points="2 17 12 22 22 17" />
+                <polyline points="2 12 12 17 22 12" />
+              </svg>
+              {{ 'views.gantt' | t }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="ws-tab"
+              [class.is-active]="activeView() === 'canvas'"
+              [attr.aria-selected]="activeView() === 'canvas'"
+              data-testid="ws-tab-canvas"
+              (click)="setView('canvas')"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+              </svg>
+              {{ 'views.canvas' | t }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="ws-tab"
+              [class.is-active]="activeView() === 'kanban'"
+              [attr.aria-selected]="activeView() === 'kanban'"
+              data-testid="ws-tab-kanban"
+              (click)="setView('kanban')"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="18" height="18" x="3" y="3" rx="2" />
+                <path d="M8 7v7" />
+                <path d="M12 7v4" />
+                <path d="M16 7v9" />
+              </svg>
+              {{ 'views.kanban' | t }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="ws-tab"
+              [class.is-active]="activeView() === 'tasks'"
+              [attr.aria-selected]="activeView() === 'tasks'"
+              data-testid="ws-tab-tasks"
+              (click)="setView('tasks')"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="18" height="18" x="3" y="3" rx="2" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              {{ 'views.tasks' | t }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="ws-tab"
+              [class.is-active]="activeView() === 'analytics'"
+              [attr.aria-selected]="activeView() === 'analytics'"
+              data-testid="ws-tab-analytics"
+              (click)="setView('analytics')"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+              </svg>
+              {{ 'views.analytics' | t }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="ws-tab"
+              [class.is-active]="activeView() === 'notes'"
+              [attr.aria-selected]="activeView() === 'notes'"
+              data-testid="ws-tab-notes"
+              (click)="setView('notes')"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z" />
+                <path d="M15 3v4a2 2 0 0 0 2 2h4" />
+              </svg>
+              {{ 'views.notes' | t }}
+              @if (notesCount() > 0) {
+                <span class="ws-tab-badge">{{ notesCount() }}</span>
+              }
+            </button>
+          </div>
+
+          <div class="ws-nav-bar-right">
+            <div class="ws-plan-pills" role="group" [attr.aria-label]="'plans.ariaLabel' | t">
+              <button type="button" class="ws-plan-chip" [class.is-active]="selectedPlanId() === montagePlanId" data-testid="demo-load-montage" (click)="selectPlan(montagePlanId)">
+                {{ 'plans.montage' | t }}
+              </button>
+              <button type="button" class="ws-plan-chip" [class.is-active]="selectedPlanId() === projektplanId" data-testid="demo-load-projektplan" (click)="selectPlan(projektplanId)">
+                {{ 'plans.pilot' | t }}
+              </button>
+              <button type="button" class="ws-plan-chip" [class.is-active]="selectedPlanId() === andenSeilbahnPlanId" data-testid="demo-load-anden" (click)="selectPlan(andenSeilbahnPlanId)">
+                {{ 'plans.anden' | t }}
+              </button>
+              <button type="button" class="ws-plan-chip" [class.is-active]="selectedPlanId() === roadmapPlanId" data-testid="demo-load-roadmap" (click)="selectPlan(roadmapPlanId)">
+                {{ 'plans.roadmap' | t }}
+              </button>
+              <button type="button" class="ws-plan-chip" [class.is-active]="selectedPlanId() === unsupportedPlanId" data-testid="demo-load-unsupported" (click)="selectPlan(unsupportedPlanId)">
+                {{ 'plans.unsupported' | t }}
+              </button>
+            </div>
+
+            <div class="ws-nav-cluster ws-sim-cluster">
+              <label class="ws-cluster-check" [title]="'sim.readOnlyTitle' | t">
+                <input
+                  type="checkbox"
+                  data-testid="demo-readonly-toggle"
+                  [checked]="manualReadOnly()"
+                  (change)="manualReadOnly.set($any($event.target).checked)"
+                />
+                <span>{{ 'sim.readOnly' | t }}</span>
+              </label>
+              <span class="ws-cluster-divider"></span>
+              <select
+                class="ws-cluster-select"
+                [attr.aria-label]="'sim.faultAria' | t"
+                data-testid="demo-fault-select"
+                [value]="faultMode()"
+                (change)="onFaultModeChange($any($event.target).value)"
+              >
+                <option value="normal">{{ 'sim.normal' | t }}</option>
+                <option value="forbidden">{{ 'sim.forbidden' | t }}</option>
+                <option value="rule_violation">{{ 'sim.ruleViolation' | t }}</option>
+                <option value="version_conflict">{{ 'sim.versionConflict' | t }}</option>
+                <option value="connection_lost_committed">{{ 'sim.timeoutCommitted' | t }}</option>
+                <option value="connection_lost_uncommitted">{{ 'sim.timeoutUncommitted' | t }}</option>
+              </select>
+              <span class="ws-cluster-divider"></span>
+              <button type="button" class="ws-cluster-btn" data-testid="demo-reset" [title]="'sim.resetTitle' | t" (click)="resetDemoData()">
+                {{ 'common.reset' | t }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tier 3: Unified Task Action & Filter Toolbar (hidden on Notes like Playground) -->
+        @if (activeView() !== 'notes') {
+          <div class="ws-view-toolbar" data-testid="ws-global-toolbar">
+            <div class="ws-view-toolbar-left">
+              @if (!effectiveReadOnly()) {
+                <button
+                  type="button"
+                  class="ws-toolbar-add-btn"
+                  data-testid="ws-global-add-task"
+                  (click)="openAddTaskModal('not-started')"
+                >
+                  {{ 'toolbar.addTask' | t }}
+                </button>
+              }
+
+              <input
+                type="search"
+                class="ws-toolbar-search"
+                [placeholder]="'toolbar.searchPlaceholder' | t : { count: currentPlan.tasks.length }"
+                data-testid="ws-global-search"
+                [value]="filterService.searchQuery()"
+                (input)="filterService.searchQuery.set($any($event.target).value)"
+              />
+
+              <div class="ws-focus-group" role="group" [attr.aria-label]="'toolbar.focusAria' | t">
+                <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'all'" (click)="filterService.datePreset.set('all')">
+                  {{ 'toolbar.focusAll' | t }}
+                </button>
+                <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'today'" data-testid="ws-focus-today" (click)="filterService.datePreset.set('today')">
+                  {{ 'toolbar.focusToday' | t }}
+                </button>
+                <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'week'" data-testid="ws-focus-week" (click)="filterService.datePreset.set('week')">
+                  {{ 'toolbar.focusWeek' | t }}
+                </button>
+                <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'overdue'" data-testid="ws-focus-overdue" (click)="filterService.datePreset.set('overdue')">
+                  {{ 'toolbar.focusOverdue' | t }}
+                </button>
+                @if (filterService.hasAnyActive()) {
+                  <button
+                    type="button"
+                    class="ws-focus-btn"
+                    data-testid="ws-focus-mode-toggle"
+                    (click)="filterService.nonMatchingMode.set(filterService.nonMatchingMode() === 'dim' ? 'hide' : 'dim')"
+                  >
+                    {{ filterService.nonMatchingMode() === 'dim' ? ('toolbar.modeDim' | t) : ('toolbar.modeHide' | t) }}
+                  </button>
+                }
+              </div>
+
+              @for (chip of filterEval().activeChips; track chip.id) {
+                <button type="button" class="ws-active-chip" [class.is-exclusion]="chip.kind === 'exclusion'" (click)="chip.remove()">
+                  {{ chip.label }} ×
+                </button>
+              }
+              @if (filterService.hasAnyActive()) {
+                <button type="button" class="ws-btn-link ws-small" data-testid="ws-clear-filters" (click)="filterService.resetAll()">
+                  {{ 'toolbar.clearFilters' | t }}
+                </button>
+              }
+            </div>
+
+            <div class="ws-view-toolbar-right">
+              <div class="ws-toolbar-cluster">
+                <div class="ws-popover-anchor">
+                  <button
+                    type="button"
+                    class="ws-cluster-btn"
+                    [class.is-active]="filterEval().activeFilterCount > 0"
+                    data-testid="ws-filters-btn"
+                    (click)="showFiltersPopover.set(!showFiltersPopover()); showExclusionsPopover.set(false)"
+                  >
+                    {{ 'toolbar.filters' | t }} ⌄
+                    @if (filterEval().activeFilterCount > 0) {
+                      <span class="ws-count-badge">{{ filterEval().activeFilterCount }}</span>
+                    }
+                  </button>
+
+                  @if (showFiltersPopover()) {
+                    <div class="ws-popover-panel" data-testid="ws-filters-popover">
+                      <div class="ws-pop-section">
+                        <strong>{{ 'toolbar.completedTasks' | t }}</strong>
+                        <div class="ws-seg-group">
+                          <button type="button" class="ws-seg-btn" [class.is-active]="filterService.completedMode() === 'show'" (click)="filterService.completedMode.set('show')">{{ 'toolbar.show' | t }}</button>
+                          <button type="button" class="ws-seg-btn" [class.is-active]="filterService.completedMode() === 'dim'" (click)="filterService.completedMode.set('dim')">{{ 'toolbar.dim' | t }}</button>
+                          <button type="button" class="ws-seg-btn" [class.is-active]="filterService.completedMode() === 'hide'" (click)="filterService.completedMode.set('hide')">{{ 'toolbar.hide' | t }}</button>
+                        </div>
+                      </div>
+                      <div class="ws-pop-section">
+                        <strong>{{ 'toolbar.categories' | t }}</strong>
+                        <div class="ws-pop-chips">
+                          @for (c of availableCategories(); track c.id) {
+                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.categories().includes(c.id)" (click)="filterService.toggleInList(filterService.categories, c.id)">
+                              <span class="ws-dot" [style.background]="c.color"></span>
+                              {{ c.label }}
+                            </button>
+                          }
+                        </div>
+                      </div>
+                      <div class="ws-pop-section">
+                        <strong>{{ 'toolbar.priority' | t }}</strong>
+                        <div class="ws-pop-chips">
+                          @for (p of ['urgent', 'high', 'medium', 'low']; track p) {
+                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.priorities().includes(p)" (click)="filterService.toggleInList(filterService.priorities, p)">
+                              {{ p }}
+                            </button>
+                          }
+                        </div>
+                      </div>
+                      <div class="ws-pop-section">
+                        <strong>{{ 'toolbar.flags' | t }}</strong>
+                        <div class="ws-pop-chips">
+                          <button type="button" class="ws-filter-pill" [class.is-active]="filterService.flags().includes('critical')" (click)="filterService.toggleInList(filterService.flags, 'critical')">{{ 'toolbar.flagCritical' | t }}</button>
+                          <button type="button" class="ws-filter-pill" [class.is-active]="filterService.flags().includes('locked')" (click)="filterService.toggleInList(filterService.flags, 'locked')">{{ 'toolbar.flagLocked' | t }}</button>
+                          <button type="button" class="ws-filter-pill" [class.is-active]="filterService.flags().includes('overdue')" (click)="filterService.toggleInList(filterService.flags, 'overdue')">{{ 'toolbar.flagOverdue' | t }}</button>
+                        </div>
+                      </div>
+                      @if (availableAssignees().length > 0) {
+                        <div class="ws-pop-section">
+                          <strong>{{ 'toolbar.assignee' | t }}</strong>
+                          <div class="ws-pop-chips">
+                            @for (a of availableAssignees().slice(0, 10); track a) {
+                              <button type="button" class="ws-filter-pill" [class.is-active]="filterService.assignees().includes(a)" (click)="filterService.toggleInList(filterService.assignees, a)">
+                                {{ a }}
+                              </button>
+                            }
+                          </div>
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+
+                <span class="ws-cluster-divider"></span>
+
+                <div class="ws-popover-anchor">
+                  <button
+                    type="button"
+                    class="ws-cluster-btn"
+                    [class.is-active-danger]="filterEval().activeExclusionCount > 0"
+                    data-testid="ws-exclusions-btn"
+                    (click)="showExclusionsPopover.set(!showExclusionsPopover()); showFiltersPopover.set(false)"
+                  >
+                    {{ 'toolbar.exclusions' | t }} ⌄
+                    @if (filterEval().activeExclusionCount > 0) {
+                      <span class="ws-count-badge is-danger">{{ filterEval().activeExclusionCount }}</span>
+                    }
+                  </button>
+
+                  @if (showExclusionsPopover()) {
+                    <div class="ws-popover-panel" data-testid="ws-exclusions-popover">
+                      @if (filterEval().conflictCount > 0) {
+                        <div class="ws-badge ws-badge-warn">
+                          ⚠ {{ 'toolbar.conflictCount' | t : { count: filterEval().conflictCount } }}
+                        </div>
+                      }
+                      <div class="ws-pop-section">
+                        <strong>{{ 'toolbar.excludeCategories' | t }}</strong>
+                        <div class="ws-pop-chips">
+                          @for (c of availableCategories(); track c.id) {
+                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.excludeCategories().includes(c.id)" (click)="filterService.toggleInList(filterService.excludeCategories, c.id)">
+                              {{ 'toolbar.withoutPrefix' | t : { label: c.label } }}
+                            </button>
+                          }
+                        </div>
+                      </div>
+                      <div class="ws-pop-section">
+                        <strong>{{ 'toolbar.excludePriorities' | t }}</strong>
+                        <div class="ws-pop-chips">
+                          @for (p of ['urgent', 'high', 'medium', 'low']; track p) {
+                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.excludePriorities().includes(p)" (click)="filterService.toggleInList(filterService.excludePriorities, p)">
+                              {{ 'toolbar.withoutPrefix' | t : { label: p } }}
+                            </button>
+                          }
+                        </div>
+                      </div>
+                    </div>
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+        }
+
+        <div class="ws-view-host">
+          <!-- Keep Timeline mounted; inactive state keeps ngx-jantt's fixed right slide-over drawer active across views -->
+          <div class="ws-gantt-layer" [class.is-inactive]="activeView() !== 'gantt'">
+            <ngx-jantt
+              #janttComp
+              [plan]="currentPlan"
+              [readOnly]="manualReadOnly() || sharedSnapshotPlan() !== null"
+              [saving]="state().saving"
+              [theme]="activeTheme()"
+              [density]="activeDensity()"
+              [brandColor]="activeBrand() || undefined"
+              (planChange)="onPlanChange($event)"
+              (taskSelected)="onTaskSelected($event)"
+              (failed)="onFailed($event)"
+            />
+          </div>
+
+          @switch (activeView()) {
+            @case ('canvas') {
+              @defer (on immediate) {
+                <app-canvas-view
+                  [plan]="currentPlan"
+                  [theme]="activeTheme()"
+                  (taskSelect)="openTaskFromWorkspace($event)"
+                />
+              } @placeholder {
+                <p class="ws-muted" style="padding: 16px;">{{ 'placeholders.canvas' | t }}</p>
+              }
+            }
+            @case ('kanban') {
+              @defer (on immediate) {
+                <app-kanban-view
+                  [plan]="currentPlan"
+                  [readOnly]="effectiveReadOnly()"
+                  (planChange)="onPlanChange($event)"
+                  (taskSelect)="openTaskFromWorkspace($event)"
+                  (quickAdd)="openAddTaskModal($event)"
+                />
+              } @placeholder {
+                <p class="ws-muted" style="padding: 16px;">{{ 'placeholders.kanban' | t }}</p>
+              }
+            }
+            @case ('tasks') {
+              @defer (on immediate) {
+                <app-tasks-view
+                  [plan]="currentPlan"
+                  [readOnly]="effectiveReadOnly()"
+                  (planChange)="onPlanChange($event)"
+                  (taskSelect)="openTaskFromWorkspace($event)"
+                  (addTaskRequest)="openAddTaskModal('not-started')"
+                />
+              } @placeholder {
+                <p class="ws-muted" style="padding: 16px;">{{ 'placeholders.tasks' | t }}</p>
+              }
+            }
+            @case ('analytics') {
+              @defer (on immediate) {
+                <app-analytics-view
+                  [plan]="currentPlan"
+                  [readOnly]="effectiveReadOnly()"
+                  (planChange)="onPlanChange($event)"
+                />
+              } @placeholder {
+                <p class="ws-muted" style="padding: 16px;">{{ 'placeholders.analytics' | t }}</p>
+              }
+            }
+            @case ('notes') {
+              @defer (on immediate) {
+                <app-notes-view
+                  [plan]="currentPlan"
+                  [readOnly]="effectiveReadOnly()"
+                  (planChange)="onPlanChange($event)"
+                  (taskSelect)="openTaskFromWorkspace($event)"
+                />
+              } @placeholder {
+                <p class="ws-muted" style="padding: 16px;">{{ 'placeholders.notes' | t }}</p>
+              }
+            }
+          }
+        </div>
+      </div>
+    </main>
+
+    <!-- Non-blocking Floating Status Toasts (keep workspace height completely clean) -->
+    @if (state().statusMessage || interopNotice()) {
+      <div class="ws-toast-stack" aria-live="polite">
+        @if (interopNotice()) {
+          <div class="ws-toast ws-toast-info" role="status" data-testid="ws-interop-notice">
+            <span>{{ interopNotice() }}</span>
+          </div>
+        }
+        @if (state().statusMessage) {
+          <div class="ws-toast ws-toast-ok" role="status" data-testid="demo-status">
+            <span>✓ {{ state().statusMessage }}</span>
+          </div>
+        }
+      </div>
+    }
+
+    <!-- Command Palette (Ctrl+K) -->
+    @if (showCommandPalette()) {
+      @defer (on immediate) {
+        <app-command-palette
+          [plan]="currentPlan"
+          [extraCommands]="paletteCommands()"
+          (selectTask)="openTaskFromWorkspace($event)"
+          (closed)="showCommandPalette.set(false)"
+        />
+      }
+    }
+
+    <!-- Share & Snapshot Modal -->
+    @if (showShareModal()) {
+      @defer (on immediate) {
+        <app-share-modal
+          [plan]="currentPlan"
+          (closed)="showShareModal.set(false)"
+        />
+      }
+    }
+
+    <!-- Keyboard Shortcuts Modal -->
+    @if (showShortcutsModal()) {
+      @defer (on immediate) {
+        <app-shortcuts-modal (closed)="showShortcutsModal.set(false)" />
+      }
+    }
+
+    <!-- Quick Add Task Slide-Over Drawer (for Kanban/Tasks/Canvas/Analytics) -->
+    @if (quickCreateStatus(); as targetStatus) {
+      <div class="ws-drawer-backdrop" (click)="quickCreateStatus.set(null)">
+        <form
+          class="ws-drawer-panel"
+          role="dialog"
+          aria-modal="true"
+          [attr.aria-label]="'quickAdd.ariaLabel' | t"
+          data-testid="ws-quick-task-modal"
+          (click)="$event.stopPropagation()"
+          (submit)="submitQuickTask($event)"
+        >
+          <header class="ws-drawer-head">
+            <div>
+              <span class="ws-small ws-muted">{{ 'quickAdd.overline' | t }}</span>
+              <h3>{{ 'quickAdd.title' | t }}</h3>
+            </div>
+            <button type="button" class="ngx-jantt-drawer-close" (click)="quickCreateStatus.set(null)">✕</button>
+          </header>
+          <div class="ws-drawer-body">
+            <label class="ws-modal-field">
+              <span class="ws-small"><strong>{{ 'quickAdd.fieldTitle' | t }}</strong></span>
+              <input
+                type="text"
+                required
+                class="ws-search-input"
+                [placeholder]="'quickAdd.titlePlaceholder' | t"
+                [value]="quickTaskTitle()"
+                (input)="quickTaskTitle.set($any($event.target).value)"
+                autofocus
+              />
+            </label>
+            <div class="ws-modal-row-2">
+              <label class="ws-modal-field">
+                <span class="ws-small"><strong>{{ 'quickAdd.startDate' | t }}</strong></span>
+                <input type="date" required class="ws-search-input" [value]="quickTaskStart()" (change)="quickTaskStart.set($any($event.target).value)" />
+              </label>
+              <label class="ws-modal-field">
+                <span class="ws-small"><strong>{{ 'quickAdd.endDate' | t }}</strong></span>
+                <input type="date" required class="ws-search-input" [value]="quickTaskEnd()" (change)="quickTaskEnd.set($any($event.target).value)" />
+              </label>
+            </div>
+            <div class="ws-modal-row-2">
+              <label class="ws-modal-field">
+                <span class="ws-small"><strong>{{ 'quickAdd.priority' | t }}</strong></span>
+                <select class="ws-select" [value]="quickTaskPriority()" (change)="quickTaskPriority.set($any($event.target).value)">
+                  <option value="urgent">{{ 'priority.urgentTitle' | t }}</option>
+                  <option value="high">{{ 'priority.highTitle' | t }}</option>
+                  <option value="medium" [selected]="quickTaskPriority() === 'medium'">{{ 'priority.mediumTitle' | t }}</option>
+                  <option value="low">{{ 'priority.lowTitle' | t }}</option>
+                </select>
+              </label>
+              <label class="ws-modal-field">
+                <span class="ws-small"><strong>{{ 'quickAdd.assignee' | t }}</strong></span>
+                <input type="text" class="ws-search-input" [placeholder]="'quickAdd.assigneePlaceholder' | t" [value]="quickTaskAssignee()" (input)="quickTaskAssignee.set($any($event.target).value)" />
+              </label>
+            </div>
+          </div>
+          <footer class="ws-drawer-foot">
+            <button type="button" class="ws-btn ws-btn-sm" (click)="quickCreateStatus.set(null)">{{ 'common.cancel' | t }}</button>
+            <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm" [disabled]="!quickTaskTitle().trim()">{{ 'common.save' | t }}</button>
+          </footer>
+        </form>
+      </div>
+    }
+  }
+</div>

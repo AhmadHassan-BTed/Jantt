@@ -1,0 +1,20 @@
+/* Tasks checklist & cards */
+.ws-tasks-hero { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: var(--ds-space-inset, 12px); border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--jantt-surface); margin-bottom: var(--ds-space-gap, 12px); }
+.ws-tasks-hero-left p { margin: 2px 0 0; }
+.ws-tasks-hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ws-tasks-hero-actions .ws-search-input { min-width: 225px; }
+.ws-bulk-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 12px; margin-bottom: 10px; border-radius: var(--ds-radius, 0); border: 1px solid var(--ds-color-border-selected, var(--jantt-accent)); background: var(--jantt-accent-glow); }
+.ws-bulk-left, .ws-bulk-right { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ws-check-btn { width: 18px; height: 18px; border-radius: var(--ds-radius, 0); border: 1px solid var(--ds-color-border-control, var(--jantt-border-strong)); background: var(--jantt-surface-solid); color: #fff; font-weight: 700; font-size: 11px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ws-check-btn.is-checked { background: var(--ds-color-action-primary, var(--jantt-accent)); border-color: var(--ds-color-action-primary, var(--jantt-accent)); }
+.ws-cat-pill, .ws-assignee-inline { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.ws-prog-cell { display: inline-flex; align-items: center; gap: 6px; }
+.ws-tasks-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--ds-space-gap, 12px); }
+.ws-task-card { display: flex; flex-direction: column; gap: 8px; padding: var(--ds-space-inset, 12px); border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); border-top: 3px solid var(--jantt-accent); background: var(--jantt-surface-solid); transition: border-color 100ms ease; }
+.ws-task-card:hover { border-color: var(--ds-color-border-control-hover, var(--jantt-border-strong)); }
+.ws-task-card-head, .ws-task-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ws-task-card-badges { display: flex; align-items: center; gap: 4px; }
+.ws-task-card-title { border: none; background: transparent; padding: 0; text-align: left; font: var(--ds-text-body-strong); color: var(--jantt-text); cursor: pointer; }
+.ws-task-card-title:hover { color: var(--ds-color-text-link, var(--jantt-accent)); text-decoration: underline; }
+.ws-quick-done-btn { border: 1px solid var(--jantt-border); background: var(--jantt-surface); color: var(--jantt-text-muted); border-radius: var(--ds-radius, 0); font: var(--ds-text-small); padding: 2px 8px; cursor: pointer; }
+.ws-quick-done-btn.is-done { background: var(--ds-color-success-bg); border-color: var(--ds-color-success-border); color: var(--jantt-status-good); }

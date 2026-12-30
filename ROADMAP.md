@@ -77,8 +77,8 @@ To be the world's most capable, lightweight Gantt chart engine - designed specif
   - View and edit task timetables from the task detail view and surface scheduled slots alongside timeline bars without cluttering the top-level Gantt JSON.
 - [ ] **Custom Column Configuration in JSON**:
   - Declarative column definitions stored in the plan, building on the existing `viewport.columns` option.
-- [ ] **Angular Wrapper**:
-  - Lightweight wrapper alongside the React, Vue, Svelte, and Web Component adapters.
+- [x] **Angular Wrapper**:
+  - `ngx-jantt` (`angular-jantt/`) alongside the React, Vue, Svelte, and Web Component adapters.
 - [ ] **Faster Playground Loads**:
   - Lazy-load secondary views and the cloud (Firebase) features so local-only users download less.
 - [ ] **Release Automation**:

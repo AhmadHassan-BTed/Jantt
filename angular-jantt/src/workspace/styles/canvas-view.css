@@ -1,0 +1,15 @@
+/* Canvas View & Radar Minimap */
+.ws-canvas-shell { display: flex; flex-direction: column; height: calc(100vh - 134px); min-height: 480px; background: var(--jantt-bg); }
+.ws-canvas-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 6px var(--ds-space-inset, 12px); background: var(--jantt-surface); border-bottom: 1px solid var(--jantt-border); }
+.ws-canvas-bar-left, .ws-canvas-bar-right { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ws-canvas-engine-badge { padding: 2px 8px; border-radius: var(--ds-radius, 0); font-size: 11px; font-weight: 500; background: var(--ds-color-info-bg); color: var(--ds-color-info); border: 1px solid var(--ds-color-info-border); }
+.ws-canvas-viewport { position: relative; flex: 1 1 auto; width: 100%; overflow: hidden; cursor: grab; }
+.ws-canvas-viewport:active { cursor: grabbing; }
+.ws-main-canvas { width: 100%; height: 100%; display: block; }
+.ws-canvas-tooltip { position: absolute; pointer-events: none; z-index: 10; max-width: 260px; padding: 8px 10px; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--ds-color-bg-raised); box-shadow: var(--ds-shadow-raised); font-size: 12px; }
+.ws-canvas-tt-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+.ws-canvas-tt-meta { display: flex; gap: 8px; font-family: var(--jantt-font-mono); font-size: 11px; color: var(--jantt-text-muted); }
+.ws-canvas-tt-sub { margin-top: 3px; font-size: 11px; color: var(--jantt-text-muted); }
+.ws-radar-card { position: absolute; right: 12px; bottom: 12px; width: 232px; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--ds-color-bg-raised); box-shadow: var(--ds-shadow-raised); overflow: hidden; }
+.ws-radar-head { display: flex; justify-content: space-between; padding: 4px 8px; font: var(--ds-text-small-strong); color: var(--jantt-text-muted); background: var(--ds-color-bg-sunken, var(--jantt-surface)); border-bottom: 1px solid var(--jantt-border); }
+.ws-radar-canvas { display: block; width: 220px; height: 104px; margin: 4px auto; cursor: crosshair; }

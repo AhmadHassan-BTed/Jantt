@@ -121,7 +121,7 @@ Jantt is not just for Fortune 500 schedulers or software engineers. Open [the li
 ### Developers & Autonomous AI Agents
 - **JSON-as-Interface (10x Fewer LLM Tokens):** Instead of asking AI models to hallucinate brittle React JSX or SVG coordinate math, models emit clean, validated Jantt JSON conforming to a formal JSON Schema (`schema/v1.json`).
 - **Official MCP Server (`@jantt/mcp`):** Connect Claude Desktop, Cursor, Gemini, or custom AI agents directly to 6 deterministic scheduling tools (`jantt_inspect_plan`, `jantt_add_task`, `jantt_reschedule_task`, `jantt_audit_schedule`, `jantt_diff_plans`, `jantt_export_csv`).
-- **Embed Anywhere:** First-class packages for **React**, **Vue 3**, **Svelte 4/5**, **Web Components**, **Plain HTML**, **Python / Jupyter / Streamlit**, **Yjs CRDT**, **60 FPS Canvas**, and a **two-way live-sync CLI**.
+- **Embed Anywhere:** First-class packages for **React**, **Vue 3**, **Svelte 4/5**, **Angular 22**, **Web Components**, **Plain HTML**, **Python / Jupyter / Streamlit**, **Yjs CRDT**, **60 FPS Canvas**, and a **two-way live-sync CLI**.
 
 ---
 
@@ -214,7 +214,7 @@ Jantt features **7 handcrafted Swiss Modernism themes** (grouped cleanly into Da
 | **EVM, DCMA-14, Monte Carlo, Leveling** | **Built-In** | Not included | Partial (Enterprise only) | Not supported | Not supported |
 | **60 FPS 2D Canvas (100k+ tasks)** | **Included (`@jantt/render-canvas`)** | Commercial tier | DOM virtualization | Not supported | Static SVG |
 | **Official AI MCP Server + Copilot** | **Included (`@jantt/mcp` + Copilot)** | Not included | Docs-only MCP ([mcp.bryntum.com](https://mcp.bryntum.com)); AI Enterprise-only | Not included | Not included |
-| **Frameworks** | **React, Vue, Svelte, WC, HTML, Python** | Wrappers | Wrappers | Vanilla JS | Static render |
+| **Frameworks** | **React, Vue, Svelte, Angular, WC, HTML, Python** | Wrappers | Wrappers | Vanilla JS | Static render |
 | **Core Bundle Size (gzip)** | **~89 KB JS + 9 KB CSS** | ~200+ KB | ~300+ KB | ~35 KB | ~800 KB |
 
 ---
@@ -329,7 +329,34 @@ npm install @jantt/svelte @jantt/core
 <div use:janttAction={{ data: plan, options }} style="width: 100%; height: 600px;" />
 ```
 
-### 4. Framework-Agnostic Web Component (`@jantt/elements`)
+### 4. Angular 22 (`ngx-jantt`)
+
+Built from this repository, see [`angular-jantt/`](./angular-jantt/README.md):
+
+```typescript
+import { Component, signal } from "@angular/core";
+import { NgxJanttComponent, type ProjectPlan } from "ngx-jantt";
+
+@Component({
+  selector: "app-timeline",
+  imports: [NgxJanttComponent],
+  template: `<ngx-jantt [(plan)]="plan" theme="swiss-dark" />`
+})
+export class TimelineComponent {
+  readonly plan = signal<ProjectPlan>({
+    id: "launch",
+    revision: 1,
+    meta: { title: "Product Launch" },
+    tasks: [
+      { id: "t1", title: "Architecture RFC", start: "2026-09-01", end: "2026-09-14" },
+      { id: "t2", title: "Core Implementation", start: "2026-09-15", end: "2026-10-15" }
+    ],
+    links: [{ id: "l1", source: "t1", target: "t2", type: "FS", lagDays: 0 }]
+  });
+}
+```
+
+### 5. Framework-Agnostic Web Component (`@jantt/elements`)
 
 Drop directly into PHP, Ruby on Rails, Django, Laravel, WordPress, or plain HTML:
 
@@ -345,7 +372,7 @@ Drop directly into PHP, Ruby on Rails, Django, Laravel, WordPress, or plain HTML
 </jantt-timeline>
 ```
 
-### 5. Plain HTML / Script Tag (`@jantt/standalone`)
+### 6. Plain HTML / Script Tag (`@jantt/standalone`)
 
 No bundler or build step required:
 
@@ -360,7 +387,7 @@ No bundler or build step required:
 </script>
 ```
 
-### 6. Python, Jupyter & Streamlit (`pip install jantt`)
+### 7. Python, Jupyter & Streamlit (`pip install jantt`)
 
 ```python
 import jantt
@@ -378,7 +405,7 @@ jantt.show(df, theme="dark")
 # jantt.streamlit(df)
 ```
 
-### 7. AI Agent MCP Server (`@jantt/mcp`)
+### 8. AI Agent MCP Server (`@jantt/mcp`)
 
 Connect Claude Desktop, Cursor, Gemini, or any MCP-compatible AI agent to Jantt's deterministic scheduler:
 
@@ -395,7 +422,7 @@ Connect Claude Desktop, Cursor, Gemini, or any MCP-compatible AI agent to Jantt'
 
 Exposes 6 verified tools: `jantt_inspect_plan`, `jantt_add_task`, `jantt_reschedule_task`, `jantt_audit_schedule`, `jantt_diff_plans`, `jantt_export_csv`.
 
-### 8. Terminal CLI with Two-Way Live Sync (`@jantt/cli`)
+### 9. Terminal CLI with Two-Way Live Sync (`@jantt/cli`)
 
 Always invoke via the scoped package (`npx @jantt/cli`), or install globally with `npm install -g @jantt/cli` for the `jantt` binary:
 
@@ -417,7 +444,7 @@ npx @jantt/cli export ./project.json --format html --out ./executive-report.html
 npx @jantt/cli import ./schedule.xer --out ./project.json
 ```
 
-### 9. Headless Engine (`@jantt/core`), Interop (`@jantt/interop`), Canvas (`@jantt/render-canvas`) & CRDT (`@jantt/yjs`)
+### 10. Headless Engine (`@jantt/core`), Interop (`@jantt/interop`), Canvas (`@jantt/render-canvas`) & CRDT (`@jantt/yjs`)
 
 <details>
 <summary><strong>Show code snippets for Headless Core, MS Project / Primavera Interop, 60 FPS Canvas & Yjs Multiplayer</strong></summary>
@@ -738,6 +765,7 @@ Jantt/
 ├── cli/                       # Node.js CLI (@jantt/cli, binary `jantt`)
 ├── apps/
 │   └── playground/            # Interactive 6-view workspace + BYOK AI Copilot (GitHub Pages)
+├── angular-jantt/             # Angular 22 workspace: ngx-jantt library + demo app
 ├── worker/                    # Cloudflare Worker CORS proxy for remote plans
 ├── python/                    # Python / Jupyter / Streamlit bridge (pip install jantt)
 ├── assets/                    # Vector logos & curated theme screenshots
@@ -786,6 +814,7 @@ Jantt/
 - [Scheduling & CPM Algorithms](./docs/algorithms.md)
 - [System Architecture](./docs/architecture.md)
 - [API Reference](./docs/api-reference.md)
+- [Angular library `ngx-jantt`](./angular-jantt/projects/ngx-jantt/README.md) · [Angular workspace & demo](./angular-jantt/README.md)
 - [Cloud Agent API & Remote MCP Guide](./docs/cloud-agent-api.md)
 - [Security & Privacy](./docs/security.md)
 - [Roadmap](./ROADMAP.md) · [Changelog](./CHANGELOG.md)
