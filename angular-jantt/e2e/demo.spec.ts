@@ -314,6 +314,19 @@ test.describe('Demo-Anwendung mit lokalem Testadapter (simuliert)', () => {
     await expect(page.locator('.jantt-hover-card')).toHaveCSS('color', 'rgb(241, 245, 249)');
   });
 
+  test('D11. Schmales Fenster: Projekttitel und Zoom-Knöpfe werden nicht verdeckt', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto(`${DEMO_URL}/?plan=linie-04`);
+    const title = page.getByTestId('demo-page-title');
+    await expect(title).toHaveText('Inbetriebnahme Linie 04');
+    // A trial click fails when another element covers the target or it cannot be scrolled into view.
+    await title.click({ trial: true });
+    expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+    await page.setViewportSize({ width: 760, height: 768 });
+    for (const button of await page.locator('.jantt-toolbar-center .jantt-scale-btn').all()) await button.click({ trial: true });
+  });
+
   test('D9. i18n (de-AT -> en -> de-AT) und Theme/Density umschalten', async ({ page }) => {
     await page.goto(DEMO_URL);
     await page.getByTestId('demo-reset').click();
