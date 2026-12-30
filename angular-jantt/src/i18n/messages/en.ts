@@ -8,6 +8,7 @@ export const en: Shape<AppMessages> = {
     close: 'Close',
     delete: 'Delete',
     reset: 'Reset',
+    ctrl: 'Ctrl',
     apply: 'Apply',
     copy: 'Copy',
     copied: 'Copied',

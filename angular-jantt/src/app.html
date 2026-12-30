@@ -42,7 +42,7 @@
       @if (activePlan(); as p) {
         <span class="ws-pill" data-testid="demo-revision">{{ 'nav.revision' | t : { revision: p.revision } }}</span>
         @if (p.meta.end) {
-          <span class="ws-pill ws-pill-accent" data-testid="demo-meta-end">{{ p.meta.end }}</span>
+          <span class="ws-pill ws-pill-accent" data-testid="demo-meta-end">{{ p.meta.end | isoDate }}</span>
         }
       }
     </div>
@@ -120,7 +120,7 @@
           data-testid="ws-command-palette-btn"
           (click)="showCommandPalette.set(true)"
         >
-          ⌘K
+          {{ 'common.ctrl' | t }}+K
         </button>
       </div>
 
@@ -213,7 +213,7 @@
               <strong>{{ 'banners.serverState' | t : { revision: conflict.serverPlan.revision } }}</strong>
               <ul>
                 @for (t of conflict.serverPlan.tasks; track t.id) {
-                  <li>{{ t.id }}: {{ t.title }} ({{ t.start }} – {{ t.end }})</li>
+                  <li>{{ t.id }}: {{ t.title }} ({{ t.start | isoDate }} – {{ t.end | isoDate }})</li>
                 }
               </ul>
             </div>
@@ -221,7 +221,7 @@
               <strong>{{ 'banners.localDraft' | t }}</strong>
               <ul>
                 @for (t of conflict.localDraft.tasks; track t.id) {
-                  <li>{{ t.id }}: {{ t.title }} ({{ t.start }} – {{ t.end }})</li>
+                  <li>{{ t.id }}: {{ t.title }} ({{ t.start | isoDate }} – {{ t.end | isoDate }})</li>
                 }
               </ul>
             </div>
@@ -458,171 +458,175 @@
                 </button>
               }
 
-              <input
-                type="search"
-                class="ws-toolbar-search"
-                [placeholder]="'toolbar.searchPlaceholder' | t : { count: currentPlan.tasks.length }"
-                data-testid="ws-global-search"
-                [value]="filterService.searchQuery()"
-                (input)="filterService.searchQuery.set($any($event.target).value)"
-              />
+              @if (activeView() !== 'analytics') {
+                <input
+                  type="search"
+                  class="ws-toolbar-search"
+                  [placeholder]="'toolbar.searchPlaceholder' | t : { count: currentPlan.tasks.length }"
+                  data-testid="ws-global-search"
+                  [value]="filterService.searchQuery()"
+                  (input)="filterService.searchQuery.set($any($event.target).value)"
+                />
 
-              <div class="ws-focus-group" role="group" [attr.aria-label]="'toolbar.focusAria' | t">
-                <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'all'" (click)="filterService.datePreset.set('all')">
-                  {{ 'toolbar.focusAll' | t }}
-                </button>
-                <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'today'" data-testid="ws-focus-today" (click)="filterService.datePreset.set('today')">
-                  {{ 'toolbar.focusToday' | t }}
-                </button>
-                <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'week'" data-testid="ws-focus-week" (click)="filterService.datePreset.set('week')">
-                  {{ 'toolbar.focusWeek' | t }}
-                </button>
-                <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'overdue'" data-testid="ws-focus-overdue" (click)="filterService.datePreset.set('overdue')">
-                  {{ 'toolbar.focusOverdue' | t }}
-                </button>
-                @if (filterService.hasAnyActive()) {
-                  <button
-                    type="button"
-                    class="ws-focus-btn"
-                    data-testid="ws-focus-mode-toggle"
-                    (click)="filterService.nonMatchingMode.set(filterService.nonMatchingMode() === 'dim' ? 'hide' : 'dim')"
-                  >
-                    {{ filterService.nonMatchingMode() === 'dim' ? ('toolbar.modeDim' | t) : ('toolbar.modeHide' | t) }}
+                <div class="ws-focus-group" role="group" [attr.aria-label]="'toolbar.focusAria' | t">
+                  <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'all'" (click)="filterService.datePreset.set('all')">
+                    {{ 'toolbar.focusAll' | t }}
+                  </button>
+                  <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'today'" data-testid="ws-focus-today" (click)="filterService.datePreset.set('today')">
+                    {{ 'toolbar.focusToday' | t }}
+                  </button>
+                  <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'week'" data-testid="ws-focus-week" (click)="filterService.datePreset.set('week')">
+                    {{ 'toolbar.focusWeek' | t }}
+                  </button>
+                  <button type="button" class="ws-focus-btn" [class.is-active]="filterService.datePreset() === 'overdue'" data-testid="ws-focus-overdue" (click)="filterService.datePreset.set('overdue')">
+                    {{ 'toolbar.focusOverdue' | t }}
+                  </button>
+                  @if (filterService.hasAnyActive()) {
+                    <button
+                      type="button"
+                      class="ws-focus-btn"
+                      data-testid="ws-focus-mode-toggle"
+                      (click)="filterService.nonMatchingMode.set(filterService.nonMatchingMode() === 'dim' ? 'hide' : 'dim')"
+                    >
+                      {{ filterService.nonMatchingMode() === 'dim' ? ('toolbar.modeDim' | t) : ('toolbar.modeHide' | t) }}
+                    </button>
+                  }
+                </div>
+
+                @for (chip of filterEval().activeChips; track chip.id) {
+                  <button type="button" class="ws-active-chip" [class.is-exclusion]="chip.kind === 'exclusion'" (click)="chip.remove()">
+                    {{ chip.label }} ×
                   </button>
                 }
-              </div>
-
-              @for (chip of filterEval().activeChips; track chip.id) {
-                <button type="button" class="ws-active-chip" [class.is-exclusion]="chip.kind === 'exclusion'" (click)="chip.remove()">
-                  {{ chip.label }} ×
-                </button>
-              }
-              @if (filterService.hasAnyActive()) {
-                <button type="button" class="ws-btn-link ws-small" data-testid="ws-clear-filters" (click)="filterService.resetAll()">
-                  {{ 'toolbar.clearFilters' | t }}
-                </button>
+                @if (filterService.hasAnyActive()) {
+                  <button type="button" class="ws-btn-link ws-small" data-testid="ws-clear-filters" (click)="filterService.resetAll()">
+                    {{ 'toolbar.clearFilters' | t }}
+                  </button>
+                }
               }
             </div>
 
-            <div class="ws-view-toolbar-right">
-              <div class="ws-toolbar-cluster">
-                <div class="ws-popover-anchor">
-                  <button
-                    type="button"
-                    class="ws-cluster-btn"
-                    [class.is-active]="filterEval().activeFilterCount > 0"
-                    data-testid="ws-filters-btn"
-                    (click)="showFiltersPopover.set(!showFiltersPopover()); showExclusionsPopover.set(false)"
-                  >
-                    {{ 'toolbar.filters' | t }} ⌄
-                    @if (filterEval().activeFilterCount > 0) {
-                      <span class="ws-count-badge">{{ filterEval().activeFilterCount }}</span>
-                    }
-                  </button>
+            @if (activeView() !== 'analytics') {
+              <div class="ws-view-toolbar-right">
+                <div class="ws-toolbar-cluster">
+                  <div class="ws-popover-anchor">
+                    <button
+                      type="button"
+                      class="ws-cluster-btn ws-cluster-select"
+                      [class.is-active]="filterEval().activeFilterCount > 0"
+                      data-testid="ws-filters-btn"
+                      (click)="showFiltersPopover.set(!showFiltersPopover()); showExclusionsPopover.set(false)"
+                    >
+                      {{ 'toolbar.filters' | t }}
+                      @if (filterEval().activeFilterCount > 0) {
+                        <span class="ws-count-badge">{{ filterEval().activeFilterCount }}</span>
+                      }
+                    </button>
 
-                  @if (showFiltersPopover()) {
-                    <div class="ws-popover-panel" data-testid="ws-filters-popover">
-                      <div class="ws-pop-section">
-                        <strong>{{ 'toolbar.completedTasks' | t }}</strong>
-                        <div class="ws-seg-group">
-                          <button type="button" class="ws-seg-btn" [class.is-active]="filterService.completedMode() === 'show'" (click)="filterService.completedMode.set('show')">{{ 'toolbar.show' | t }}</button>
-                          <button type="button" class="ws-seg-btn" [class.is-active]="filterService.completedMode() === 'dim'" (click)="filterService.completedMode.set('dim')">{{ 'toolbar.dim' | t }}</button>
-                          <button type="button" class="ws-seg-btn" [class.is-active]="filterService.completedMode() === 'hide'" (click)="filterService.completedMode.set('hide')">{{ 'toolbar.hide' | t }}</button>
-                        </div>
-                      </div>
-                      <div class="ws-pop-section">
-                        <strong>{{ 'toolbar.categories' | t }}</strong>
-                        <div class="ws-pop-chips">
-                          @for (c of availableCategories(); track c.id) {
-                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.categories().includes(c.id)" (click)="filterService.toggleInList(filterService.categories, c.id)">
-                              <span class="ws-dot" [style.background]="c.color"></span>
-                              {{ c.label }}
-                            </button>
-                          }
-                        </div>
-                      </div>
-                      <div class="ws-pop-section">
-                        <strong>{{ 'toolbar.priority' | t }}</strong>
-                        <div class="ws-pop-chips">
-                          @for (p of ['urgent', 'high', 'medium', 'low']; track p) {
-                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.priorities().includes(p)" (click)="filterService.toggleInList(filterService.priorities, p)">
-                              {{ p }}
-                            </button>
-                          }
-                        </div>
-                      </div>
-                      <div class="ws-pop-section">
-                        <strong>{{ 'toolbar.flags' | t }}</strong>
-                        <div class="ws-pop-chips">
-                          <button type="button" class="ws-filter-pill" [class.is-active]="filterService.flags().includes('critical')" (click)="filterService.toggleInList(filterService.flags, 'critical')">{{ 'toolbar.flagCritical' | t }}</button>
-                          <button type="button" class="ws-filter-pill" [class.is-active]="filterService.flags().includes('locked')" (click)="filterService.toggleInList(filterService.flags, 'locked')">{{ 'toolbar.flagLocked' | t }}</button>
-                          <button type="button" class="ws-filter-pill" [class.is-active]="filterService.flags().includes('overdue')" (click)="filterService.toggleInList(filterService.flags, 'overdue')">{{ 'toolbar.flagOverdue' | t }}</button>
-                        </div>
-                      </div>
-                      @if (availableAssignees().length > 0) {
+                    @if (showFiltersPopover()) {
+                      <div class="ws-popover-panel" data-testid="ws-filters-popover">
                         <div class="ws-pop-section">
-                          <strong>{{ 'toolbar.assignee' | t }}</strong>
+                          <strong>{{ 'toolbar.completedTasks' | t }}</strong>
+                          <div class="ws-seg-group">
+                            <button type="button" class="ws-seg-btn" [class.is-active]="filterService.completedMode() === 'show'" (click)="filterService.completedMode.set('show')">{{ 'toolbar.show' | t }}</button>
+                            <button type="button" class="ws-seg-btn" [class.is-active]="filterService.completedMode() === 'dim'" (click)="filterService.completedMode.set('dim')">{{ 'toolbar.dim' | t }}</button>
+                            <button type="button" class="ws-seg-btn" [class.is-active]="filterService.completedMode() === 'hide'" (click)="filterService.completedMode.set('hide')">{{ 'toolbar.hide' | t }}</button>
+                          </div>
+                        </div>
+                        <div class="ws-pop-section">
+                          <strong>{{ 'toolbar.categories' | t }}</strong>
                           <div class="ws-pop-chips">
-                            @for (a of availableAssignees().slice(0, 10); track a) {
-                              <button type="button" class="ws-filter-pill" [class.is-active]="filterService.assignees().includes(a)" (click)="filterService.toggleInList(filterService.assignees, a)">
-                                {{ a }}
+                            @for (c of availableCategories(); track c.id) {
+                              <button type="button" class="ws-filter-pill" [class.is-active]="filterService.categories().includes(c.id)" (click)="filterService.toggleInList(filterService.categories, c.id)">
+                                <span class="ws-dot" [style.background]="c.color"></span>
+                                {{ c.label }}
                               </button>
                             }
                           </div>
                         </div>
-                      }
-                    </div>
-                  }
-                </div>
-
-                <span class="ws-cluster-divider"></span>
-
-                <div class="ws-popover-anchor">
-                  <button
-                    type="button"
-                    class="ws-cluster-btn"
-                    [class.is-active-danger]="filterEval().activeExclusionCount > 0"
-                    data-testid="ws-exclusions-btn"
-                    (click)="showExclusionsPopover.set(!showExclusionsPopover()); showFiltersPopover.set(false)"
-                  >
-                    {{ 'toolbar.exclusions' | t }} ⌄
-                    @if (filterEval().activeExclusionCount > 0) {
-                      <span class="ws-count-badge is-danger">{{ filterEval().activeExclusionCount }}</span>
+                        <div class="ws-pop-section">
+                          <strong>{{ 'toolbar.priority' | t }}</strong>
+                          <div class="ws-pop-chips">
+                            @for (p of priorityFilters; track p.id) {
+                              <button type="button" class="ws-filter-pill" [class.is-active]="filterService.priorities().includes(p.id)" (click)="filterService.toggleInList(filterService.priorities, p.id)">
+                                {{ p.labelKey | t }}
+                              </button>
+                            }
+                          </div>
+                        </div>
+                        <div class="ws-pop-section">
+                          <strong>{{ 'toolbar.flags' | t }}</strong>
+                          <div class="ws-pop-chips">
+                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.flags().includes('critical')" (click)="filterService.toggleInList(filterService.flags, 'critical')">{{ 'toolbar.flagCritical' | t }}</button>
+                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.flags().includes('locked')" (click)="filterService.toggleInList(filterService.flags, 'locked')">{{ 'toolbar.flagLocked' | t }}</button>
+                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.flags().includes('overdue')" (click)="filterService.toggleInList(filterService.flags, 'overdue')">{{ 'toolbar.flagOverdue' | t }}</button>
+                          </div>
+                        </div>
+                        @if (availableAssignees().length > 0) {
+                          <div class="ws-pop-section">
+                            <strong>{{ 'toolbar.assignee' | t }}</strong>
+                            <div class="ws-pop-chips">
+                              @for (a of availableAssignees().slice(0, 10); track a) {
+                                <button type="button" class="ws-filter-pill" [class.is-active]="filterService.assignees().includes(a)" (click)="filterService.toggleInList(filterService.assignees, a)">
+                                  {{ a }}
+                                </button>
+                              }
+                            </div>
+                          </div>
+                        }
+                      </div>
                     }
-                  </button>
+                  </div>
 
-                  @if (showExclusionsPopover()) {
-                    <div class="ws-popover-panel" data-testid="ws-exclusions-popover">
-                      @if (filterEval().conflictCount > 0) {
-                        <div class="ws-badge ws-badge-warn">
-                          ⚠ {{ 'toolbar.conflictCount' | t : { count: filterEval().conflictCount } }}
-                        </div>
+                  <span class="ws-cluster-divider"></span>
+
+                  <div class="ws-popover-anchor">
+                    <button
+                      type="button"
+                      class="ws-cluster-btn ws-cluster-select"
+                      [class.is-active-danger]="filterEval().activeExclusionCount > 0"
+                      data-testid="ws-exclusions-btn"
+                      (click)="showExclusionsPopover.set(!showExclusionsPopover()); showFiltersPopover.set(false)"
+                    >
+                      {{ 'toolbar.exclusions' | t }}
+                      @if (filterEval().activeExclusionCount > 0) {
+                        <span class="ws-count-badge is-danger">{{ filterEval().activeExclusionCount }}</span>
                       }
-                      <div class="ws-pop-section">
-                        <strong>{{ 'toolbar.excludeCategories' | t }}</strong>
-                        <div class="ws-pop-chips">
-                          @for (c of availableCategories(); track c.id) {
-                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.excludeCategories().includes(c.id)" (click)="filterService.toggleInList(filterService.excludeCategories, c.id)">
-                              {{ 'toolbar.withoutPrefix' | t : { label: c.label } }}
-                            </button>
-                          }
+                    </button>
+
+                    @if (showExclusionsPopover()) {
+                      <div class="ws-popover-panel" data-testid="ws-exclusions-popover">
+                        @if (filterEval().conflictCount > 0) {
+                          <div class="ws-badge ws-badge-warn">
+                            ⚠ {{ 'toolbar.conflictCount' | t : { count: filterEval().conflictCount } }}
+                          </div>
+                        }
+                        <div class="ws-pop-section">
+                          <strong>{{ 'toolbar.excludeCategories' | t }}</strong>
+                          <div class="ws-pop-chips">
+                            @for (c of availableCategories(); track c.id) {
+                              <button type="button" class="ws-filter-pill" [class.is-active]="filterService.excludeCategories().includes(c.id)" (click)="filterService.toggleInList(filterService.excludeCategories, c.id)">
+                                {{ 'toolbar.withoutPrefix' | t : { label: c.label } }}
+                              </button>
+                            }
+                          </div>
+                        </div>
+                        <div class="ws-pop-section">
+                          <strong>{{ 'toolbar.excludePriorities' | t }}</strong>
+                          <div class="ws-pop-chips">
+                            @for (p of priorityFilters; track p.id) {
+                              <button type="button" class="ws-filter-pill" [class.is-active]="filterService.excludePriorities().includes(p.id)" (click)="filterService.toggleInList(filterService.excludePriorities, p.id)">
+                                {{ 'toolbar.withoutPrefix' | t : { label: (p.labelKey | t) } }}
+                              </button>
+                            }
+                          </div>
                         </div>
                       </div>
-                      <div class="ws-pop-section">
-                        <strong>{{ 'toolbar.excludePriorities' | t }}</strong>
-                        <div class="ws-pop-chips">
-                          @for (p of ['urgent', 'high', 'medium', 'low']; track p) {
-                            <button type="button" class="ws-filter-pill" [class.is-active]="filterService.excludePriorities().includes(p)" (click)="filterService.toggleInList(filterService.excludePriorities, p)">
-                              {{ 'toolbar.withoutPrefix' | t : { label: p } }}
-                            </button>
-                          }
-                        </div>
-                      </div>
-                    </div>
-                  }
+                    }
+                  </div>
                 </div>
               </div>
-            </div>
+            }
           </div>
         }
 
@@ -637,6 +641,8 @@
               [theme]="activeTheme()"
               [density]="activeDensity()"
               [brandColor]="activeBrand() || undefined"
+              [hiddenTaskIds]="hiddenTaskIds()"
+              [dimmedTaskIds]="dimmedTaskIds()"
               (planChange)="onPlanChange($event)"
               (taskSelected)="onTaskSelected($event)"
               (failed)="onFailed($event)"
@@ -712,15 +718,18 @@
     <!-- Non-blocking Floating Status Toasts (keep workspace height completely clean) -->
     @if (state().statusMessage || interopNotice()) {
       <div class="ws-toast-stack" aria-live="polite">
-        @if (interopNotice()) {
-          <div class="ws-toast ws-toast-info" role="status" data-testid="ws-interop-notice">
-            <span>{{ interopNotice() }}</span>
+        @if (interopNotice(); as notice) {
+          <div class="ws-toast" [class.is-sticky]="notice.sticky" role="status" data-testid="ws-interop-notice">
+            <span>{{ notice.text }}</span>
           </div>
         }
-        @if (state().statusMessage) {
-          <div class="ws-toast ws-toast-ok" role="status" data-testid="demo-status">
-            <span>✓ {{ state().statusMessage }}</span>
-          </div>
+        <!-- A new element per message, so that its fade-out starts again -->
+        @for (message of [state().statusMessage]; track message) {
+          @if (message) {
+            <div class="ws-toast ws-toast-ok" role="status" data-testid="demo-status">
+              <span>✓ {{ message }}</span>
+            </div>
+          }
         }
       </div>
     }
@@ -771,9 +780,12 @@
               <span class="ws-small ws-muted">{{ 'quickAdd.overline' | t }}</span>
               <h3>{{ 'quickAdd.title' | t }}</h3>
             </div>
-            <button type="button" class="ngx-jantt-drawer-close" (click)="quickCreateStatus.set(null)">✕</button>
+            <button type="button" class="ngx-jantt-drawer-close" [attr.aria-label]="'common.close' | t" (click)="quickCreateStatus.set(null)">✕</button>
           </header>
           <div class="ws-drawer-body">
+            @if (state().error; as error) {
+              <div class="ws-banner ws-banner-error" role="alert" data-testid="ws-quick-task-error">{{ error }}</div>
+            }
             <label class="ws-modal-field">
               <span class="ws-small"><strong>{{ 'quickAdd.fieldTitle' | t }}</strong></span>
               <input
@@ -793,7 +805,7 @@
               </label>
               <label class="ws-modal-field">
                 <span class="ws-small"><strong>{{ 'quickAdd.endDate' | t }}</strong></span>
-                <input type="date" required class="ws-search-input" [value]="quickTaskEnd()" (change)="quickTaskEnd.set($any($event.target).value)" />
+                <input type="date" required class="ws-search-input" [min]="quickTaskStart()" [value]="quickTaskEnd()" (change)="quickTaskEnd.set($any($event.target).value)" />
               </label>
             </div>
             <div class="ws-modal-row-2">

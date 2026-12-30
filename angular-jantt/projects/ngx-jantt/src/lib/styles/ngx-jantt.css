@@ -248,6 +248,9 @@ ngx-jantt[data-ngx-jantt-tokens='true'] .ngx-jantt-banner { border-inline-start-
 ngx-jantt[data-ngx-jantt-tokens='true'] .ngx-jantt-banner-warning { border-inline-start-color: var(--ds-color-warning-mark, var(--ngx-fb-warning-mark)); }
 ngx-jantt[data-ngx-jantt-tokens='true'] .ngx-jantt-banner-error { border-inline-start-color: var(--jantt-critical); }
 
+/* Browsers do not inherit the font into form controls. */
+ngx-jantt :is(button, input, select, textarea) { font-family: inherit; }
+
 ngx-jantt { display: block; width: 100%; font-family: var(--jantt-font-sans, var(--ngx-fb-font-sans)); color: var(--jantt-text, var(--ngx-fb-text)); }
 .ngx-jantt-shell { display: flex; flex-direction: column; gap: var(--ds-space-gap, var(--ngx-fb-space-gap)); width: 100%; }
 
@@ -278,7 +281,7 @@ ngx-jantt { display: block; width: 100%; font-family: var(--jantt-font-sans, var
 
 .ngx-jantt-meta-badge {
   background: var(--jantt-accent-glow, var(--ngx-fb-bg-selected));
-  color: var(--jantt-accent, var(--ngx-fb-action-primary));
+  color: var(--ds-color-text-link, var(--jantt-accent, var(--ngx-fb-action-primary)));
   border: 1px solid var(--jantt-border-subtle, var(--ngx-fb-border));
 }
 
@@ -315,7 +318,8 @@ ngx-jantt { display: block; width: 100%; font-family: var(--jantt-font-sans, var
 .ngx-jantt-banner-error { background: var(--ds-color-danger-bg, var(--ngx-fb-danger-bg)); border: 1px solid var(--ds-color-danger-border, var(--ngx-fb-danger-border)); color: var(--ds-color-danger, var(--ngx-fb-danger)); }
 .ngx-jantt-banner-dismiss { background: transparent; border: 0; color: inherit; font-weight: 700; cursor: pointer; padding: 0 4px; }
 
-.ngx-jantt-canvas-wrap { position: relative; width: 100%; min-height: 440px; height: clamp(460px, 60vh, 700px); border-radius: 10px; overflow: hidden; }
+/* isolate: the chart's own layers must not cover menus of the host page. */
+.ngx-jantt-canvas-wrap { position: relative; isolation: isolate; width: 100%; min-height: 440px; height: clamp(460px, 60vh, 700px); border-radius: 10px; overflow: hidden; }
 .ngx-jantt-canvas-wrap.is-saving { pointer-events: none; opacity: 0.72; }
 .ngx-jantt-canvas { width: 100%; height: 100%; }
 
@@ -389,7 +393,7 @@ ngx-jantt { display: block; width: 100%; font-family: var(--jantt-font-sans, var
 .ngx-jantt-drawer-body { padding: var(--ds-space-inset, var(--ngx-fb-space-inset)); overflow-y: auto; flex: 1 1 auto; display: flex; flex-direction: column; gap: var(--ds-space-gap, var(--ngx-fb-space-gap)); }
 .ngx-jantt-schedule-card { background: var(--jantt-bg, var(--ngx-fb-bg-surface)); border: 1px solid var(--jantt-border-subtle, var(--ngx-fb-border)); border-radius: 10px; padding: var(--ds-space-inset, var(--ngx-fb-space-inset)); display: flex; flex-direction: column; gap: 10px; }
 .ngx-jantt-schedule-span { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--jantt-border-subtle, var(--ngx-fb-border)); font-size: 12px; color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); }
-.ngx-jantt-schedule-span strong, .ngx-jantt-mono-accent { font-family: var(--jantt-font-mono, var(--ngx-fb-font-mono)); font-variant-numeric: tabular-nums; color: var(--jantt-accent, var(--ngx-fb-action-primary)); }
+.ngx-jantt-schedule-span strong, .ngx-jantt-mono-accent { font-family: var(--jantt-font-mono, var(--ngx-fb-font-mono)); font-variant-numeric: tabular-nums; color: var(--ds-color-text-link, var(--jantt-accent, var(--ngx-fb-action-primary))); }
 .ngx-jantt-field { display: flex; flex-direction: column; gap: 4px; }
 .ngx-jantt-field > label { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 500; color: var(--jantt-text-muted, var(--ngx-fb-text-muted)); }
 

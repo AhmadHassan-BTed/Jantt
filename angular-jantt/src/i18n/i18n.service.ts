@@ -122,13 +122,14 @@ export class I18nService {
     }).format(amount);
   }
 
-  formatDate(isoDate: string, options?: Intl.DateTimeFormatOptions): string {
-    const parsed = new Date(`${isoDate}T00:00:00Z`);
-    if (Number.isNaN(parsed.getTime())) return isoDate;
-    return new Intl.DateTimeFormat(this.dateLocale(), {
-      timeZone: 'UTC',
-      ...options
-    }).format(parsed);
+  private readonly mediumDate = computed(
+    () => new Intl.DateTimeFormat(this.dateLocale(), { dateStyle: 'medium', timeZone: 'UTC' })
+  );
+
+  /** Formats `YYYY-MM-DD` and keeps a time that follows it, e.g. `2027-01-05 09:30`. */
+  formatDate(iso: string): string {
+    const parsed = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+    return Number.isNaN(parsed.getTime()) ? iso : this.mediumDate().format(parsed) + iso.slice(10);
   }
 
   private applyLanguageTag(): void {

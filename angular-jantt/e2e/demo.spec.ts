@@ -34,7 +34,7 @@ test.describe('Demo-Anwendung mit lokalem Testadapter (simuliert)', () => {
   test('D2. Zweiter Plan (8 AP, Frist 19.02.2027) und Sonderplan im automatischen Lesemodus', async ({ page }) => {
     await page.goto(DEMO_URL);
     await page.getByTestId('demo-load-projektplan').click();
-    await expect(page.getByTestId('demo-meta-end')).toContainText('2027-02-19');
+    await expect(page.getByTestId('demo-meta-end')).toContainText('19.02.2027');
     await expect(page.getByTestId('ngx-jantt-task-count')).toContainText('8 Aufgaben');
     await expect(page.getByTestId('demo-page-title')).toContainText('Pilotplan');
 
@@ -124,7 +124,7 @@ test.describe('Demo-Anwendung mit lokalem Testadapter (simuliert)', () => {
   test('D5. Großprojekt Lastenseilbahn Anden (1 Jahr, 36 Aufgaben, 57 Links) lädt in Timeline & Analytics', async ({ page }) => {
     await page.goto(`${DEMO_URL}/?plan=anden-seilbahn&view=gantt&theme=swiss-light`);
     await expect(page.getByTestId('demo-page-title')).toContainText('Lastenseilbahn Anden');
-    await expect(page.getByTestId('demo-meta-end')).toContainText('2027-12-31');
+    await expect(page.getByTestId('demo-meta-end')).toContainText('31.12.2027');
     await expect(page.getByTestId('ngx-jantt-task-count')).toContainText('36 Aufgaben');
     await expect(page.locator('.jantt-task-bar')).toHaveCount(36);
 
@@ -325,6 +325,98 @@ test.describe('Demo-Anwendung mit lokalem Testadapter (simuliert)', () => {
 
     await page.setViewportSize({ width: 760, height: 768 });
     for (const button of await page.locator('.jantt-toolbar-center .jantt-scale-btn').all()) await button.click({ trial: true });
+  });
+
+  test('D12. Timeline-Filter liegt über dem Chart, blendet ab oder aus und verliert beim Speichern keine Aufgabe', async ({ page }) => {
+    await page.setViewportSize({ width: 1211, height: 900 });
+    await page.goto(`${DEMO_URL}?plan=anden-seilbahn`);
+    await page.getByTestId('demo-reset').click();
+    const bars = page.locator('.jantt-task-bar');
+    await expect(bars).toHaveCount(36);
+
+    await page.getByTestId('ws-filters-btn').click();
+    const popover = page.getByTestId('ws-filters-popover');
+    const covered = await popover.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const points = [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => [box.left + box.width * f, box.top + 60 * f]);
+      return points.filter(([x, y]) => !el.contains(document.elementFromPoint(x, y))).length;
+    });
+    expect(covered).toBe(0);
+    await page.getByTestId('demo-page-title').click();
+    await expect(popover).toBeHidden();
+
+    // Dimmed by default, also after core rebuilt the bars on zoom
+    await page.getByTestId('ws-global-search').fill('Seilstatik');
+    await expect(page.locator('.jantt-task-bar[data-task-id="E01"]')).toHaveCSS('opacity', '0.35');
+    await page.locator('.jantt-scale-btn[data-scale="week"]').first().click();
+    await expect(page.locator('.jantt-task-bar[data-task-id="E01"]')).toHaveCSS('opacity', '0.35');
+    await expect(page.locator('.jantt-task-bar[data-task-id="E02"]')).toHaveCSS('opacity', '1');
+
+    // Hidden: a drag in the filtered chart still saves the complete plan
+    await page.getByTestId('ws-global-search').fill('M08');
+    await page.getByTestId('ws-focus-mode-toggle').click();
+    await expect(bars).toHaveCount(1);
+    await bars.scrollIntoViewIfNeeded();
+    const box = (await bars.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect(page.getByTestId('demo-revision')).toContainText('Revision 2');
+    await page.getByTestId('ws-clear-filters').click();
+    await expect(bars).toHaveCount(36);
+    await page.getByTestId('ws-toggle-json').click();
+    await expect(page.getByTestId('ws-json-textarea')).not.toHaveValue(/__ngx/);
+    expect((await page.getByTestId('ws-json-textarea').boundingBox())!.height).toBeGreaterThan(400);
+  });
+
+  test('D13. Kanban: seltene Status bleiben sichtbar, abgelehnte Änderungen springen zurück, Canvas bleibt beim Plan', async ({ page }) => {
+    await page.goto(`${DEMO_URL}?plan=anden-seilbahn&view=kanban`);
+    await page.getByTestId('demo-reset').click();
+    const cards = page.locator('.kb-card');
+    await expect(cards).toHaveCount(36);
+    await page.locator('#kanban-status-M08').selectOption('waiting');
+    await expect(page.getByTestId('kanban-col-waiting').getByTestId('kanban-card-M08')).toBeVisible();
+    await expect(cards).toHaveCount(36);
+
+    await page.getByTestId('demo-fault-select').selectOption('forbidden');
+    await page.locator('#kanban-status-M08').selectOption('completed');
+    await expect(page.getByTestId('demo-error')).toContainText('403');
+    await expect(page.locator('#kanban-status-M08')).toHaveValue('waiting');
+
+    // Digits must not switch the view behind an open dialog
+    await page.getByTestId('demo-fault-select').selectOption('forbidden');
+    await page.getByTestId('kanban-add-blocked').click();
+    await expect(page.getByPlaceholder('z. B. Montageprüfung Phase 2')).toBeFocused();
+    await page.keyboard.type('Neu');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('ws-quick-task-error')).toContainText('403');
+    await page.getByTestId('ws-quick-task-modal').getByRole('button', { name: 'Schließen' }).focus();
+    await page.keyboard.press('2');
+    await expect(page.getByTestId('ws-kanban-view')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('ws-quick-task-modal')).toBeHidden();
+    await page.keyboard.press('1');
+    await page.setViewportSize({ width: 820, height: 900 });
+    expect((await page.locator('.ngx-jantt-canvas-wrap').boundingBox())!.height).toBeLessThan(900);
+    await page.setViewportSize({ width: 1366, height: 900 });
+
+    // Scrolling far down stops at the last task, which stays clickable
+    await page.keyboard.press('2');
+    await page.getByTestId('canvas-toggle-radar').click(); // covers the last bars
+    const canvas = page.locator('.ws-main-canvas');
+    await canvas.hover();
+    for (let i = 0; i < 5; i++) await page.mouse.wheel(0, 5000);
+    const size = (await canvas.boundingBox())!;
+    await expect
+      .poll(async () => {
+        for (let x = 600; x < size.width; x += 8) {
+          await page.mouse.move(size.x + x, size.y + size.height - 29);
+          if (await page.locator('.ws-canvas-tooltip').isVisible()) return true;
+        }
+        return false;
+      })
+      .toBe(true);
   });
 
   test('D9. i18n (de-AT -> en -> de-AT) und Theme/Density umschalten', async ({ page }) => {

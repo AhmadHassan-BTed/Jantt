@@ -1,4 +1,5 @@
 /* Split JSON Pane */
+app-json-editor-pane { flex: 1 1 0%; min-height: 0; }
 .ws-json-pane { display: flex; flex-direction: column; height: 100%; background: var(--jantt-bg); }
 .ws-json-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 6px 10px; background: var(--ds-color-bg-sunken, var(--jantt-surface)); border-bottom: 1px solid var(--jantt-border); }
 .ws-json-title-row { display: flex; align-items: center; gap: 6px; font: var(--ds-text-small-strong); color: var(--jantt-text-muted); }

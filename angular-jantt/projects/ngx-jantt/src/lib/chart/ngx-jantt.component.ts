@@ -45,7 +45,8 @@ import type {
   JanttFailureEvent,
   PlanRule,
   ProjectPlan,
-  ProjectTask
+  ProjectTask,
+  RendererBridgeOptions
 } from '../contracts/project-plan';
 
 interface ActiveDialogState {
@@ -71,7 +72,7 @@ interface ActiveDialogState {
           </h2>
           @if (plan().meta.end) {
             <span class="ngx-jantt-meta-badge" data-testid="ngx-jantt-meta-end">
-              {{ resolvedLabels().projectEnd }}: {{ plan().meta.end }}
+              {{ resolvedLabels().projectEnd }}: {{ projectEnd() }}
             </span>
           }
           <span class="ngx-jantt-meta-badge" data-testid="ngx-jantt-task-count">
@@ -159,7 +160,8 @@ interface ActiveDialogState {
           [readOnly]="effectiveReadOnly()"
           [canEditLocks]="canEditLocks()"
           [errorMessage]="dialogError()"
-          [categoryColor]="taskCategoryColor(dlg.task)"
+          [categoryColor]="plan().categories?.[dlg.task.category ?? '']?.color"
+          [categoryLabel]="plan().categories?.[dlg.task.category ?? '']?.label"
           [externalDeleted]="!!dlg.externalDeleted"
           [labels]="resolvedLabels()"
           (dirtyChange)="dialogDirty = $event"
@@ -184,6 +186,9 @@ export class NgxJanttComponent implements OnDestroy {
   readonly autoCascade = input<boolean>(true);
   readonly locale = input<JanttLocale | undefined>(undefined);
   readonly labels = input<Partial<NgxJanttLabels> | undefined>(undefined);
+  /** Tasks the chart leaves out, e.g. for a host-side filter. They stay in the plan and in every change. */
+  readonly hiddenTaskIds = input<readonly string[]>([]);
+  readonly dimmedTaskIds = input<readonly string[]>([]);
 
   readonly planChange = output<ProjectPlan>();
   readonly taskSelected = output<ProjectTask>();
@@ -235,6 +240,14 @@ export class NgxJanttComponent implements OnDestroy {
     () => this.readOnly() || this.saving() || !this.supportStatus().supported
   );
 
+  protected readonly projectEnd = computed(() => {
+    const end = this.plan().meta.end ?? '';
+    const date = new Date(`${end}T00:00:00Z`);
+    return Number.isNaN(date.getTime())
+      ? end
+      : date.toLocaleDateString(this.effectiveLocale(), { dateStyle: 'medium', timeZone: 'UTC' });
+  });
+
   protected readonly errorBanner = signal<string | null>(null);
   protected readonly dialogError = signal<string | null>(null);
   protected readonly activeDialog = signal<ActiveDialogState | null>(null);
@@ -245,6 +258,16 @@ export class NgxJanttComponent implements OnDestroy {
   private readonly effectiveAutoCascade = computed(
     () => this.autoCascade() && !this.autoCascadeDisabledByDrift()
   );
+
+  private readonly bridgeOptions = computed<RendererBridgeOptions>(() => ({
+    readOnly: this.effectiveReadOnly(),
+    autoCascade: this.effectiveAutoCascade(),
+    canEditLocks: this.canEditLocks(),
+    theme: this.effectiveTheme(),
+    locale: this.effectiveLocale(),
+    hiddenTaskIds: this.hiddenTaskIds(),
+    dimmedTaskIds: this.dimmedTaskIds()
+  }));
 
   private readonly chartHostRef = viewChild<ElementRef<HTMLElement>>('chartHost');
   private bridge: JanttChartBridge | null = null;
@@ -274,15 +297,12 @@ export class NgxJanttComponent implements OnDestroy {
 
     effect(() => {
       const currentPlan = this.plan();
-      const ro = this.effectiveReadOnly();
+      const options = this.bridgeOptions();
       const isSaving = this.saving();
-      const cascade = this.effectiveAutoCascade();
-      const editLocks = this.canEditLocks();
       const activeTheme = this.effectiveTheme();
       const activeDensity = this.effectiveDensity();
       const activeBrand = this.effectiveBrandColor();
       const activeTokens = this.effectiveThemeTokens();
-      const activeLocale = this.effectiveLocale();
 
       this.effectiveThemeMode(); // re-run on a light/dark switch so the bridge re-reads the host's tokens
       this.applyHostThemeVars(activeTheme, activeDensity, activeBrand, activeTokens);
@@ -318,13 +338,7 @@ export class NgxJanttComponent implements OnDestroy {
       this.lastPlanRef = currentPlan;
 
       if (this.isBrowserReady && this.bridge) {
-        this.bridge.update(toJantt(chartPlan), {
-          readOnly: ro,
-          autoCascade: cascade,
-          canEditLocks: editLocks,
-          theme: activeTheme,
-          locale: activeLocale
-        });
+        this.bridge.update(toJantt(chartPlan), options);
       }
     });
   }
@@ -343,12 +357,6 @@ export class NgxJanttComponent implements OnDestroy {
 
   protected availablePredecessors(excludeTaskId: string): ProjectTask[] {
     return this.plan().tasks.filter((t) => t.id !== excludeTaskId);
-  }
-
-  protected taskCategoryColor(task: ProjectTask): string | undefined {
-    const catKey = task.category;
-    if (!catKey) return undefined;
-    return this.plan().categories?.[catKey]?.color;
   }
 
   protected openCreateDialog(): void {
@@ -603,13 +611,7 @@ export class NgxJanttComponent implements OnDestroy {
           });
         }
       },
-      {
-        readOnly: this.effectiveReadOnly(),
-        autoCascade: this.effectiveAutoCascade(),
-        canEditLocks: this.canEditLocks(),
-        theme: this.effectiveTheme(),
-        locale: this.effectiveLocale()
-      }
+      this.bridgeOptions()
     );
 
     this.bridge.mount(toJantt(this.plan()));
@@ -694,12 +696,6 @@ export class NgxJanttComponent implements OnDestroy {
 
   private resyncConfirmedChart(): void {
     if (!this.bridge) return;
-    this.bridge.update(toJantt(this.plan()), {
-      readOnly: this.effectiveReadOnly(),
-      autoCascade: this.effectiveAutoCascade(),
-      canEditLocks: this.canEditLocks(),
-      theme: this.effectiveTheme(),
-      locale: this.effectiveLocale()
-    });
+    this.bridge.update(toJantt(this.plan()), this.bridgeOptions());
   }
 }

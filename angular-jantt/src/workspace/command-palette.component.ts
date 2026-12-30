@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import type { ProjectPlan } from 'ngx-jantt';
 import { I18nService } from '../i18n/i18n.service';
 import { TranslatePipe } from '../i18n/t.pipe';
+import { AutofocusDirective } from './autofocus.directive';
 
 export interface PaletteCommand {
   id: string;
@@ -14,7 +15,7 @@ export interface PaletteCommand {
 @Component({
   selector: 'app-command-palette',
   standalone: true,
-  imports: [TranslatePipe],
+  imports: [AutofocusDirective, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     .ws-palette-modal { width: 100%; max-width: 540px; border-radius: 12px; border: 1px solid var(--jantt-border); background: var(--jantt-surface-solid); color: var(--jantt-text); box-shadow: 0 20px 44px rgba(15,23,42,.2); overflow: hidden; }
@@ -38,7 +39,7 @@ export interface PaletteCommand {
         (keydown.escape)="closed.emit()"
       >
         <div class="ws-palette-search">
-          <span class="ws-small">⌘K</span>
+          <span class="ws-small">{{ 'common.ctrl' | t }}+K</span>
           <input
             type="text"
             class="ws-palette-input"
@@ -83,7 +84,7 @@ export class CommandPaletteComponent {
       id: `task-${t.id}`,
       group: groupTask,
       label: `${t.id} — ${t.title}`,
-      hint: `${t.start} → ${t.end}`,
+      hint: `${this.i18n.formatDate(t.start)} → ${this.i18n.formatDate(t.end)}`,
       action: () => this.selectTask.emit(t.id)
     }));
     return [...this.extraCommands(), ...taskCmds];

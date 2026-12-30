@@ -1,5 +1,6 @@
 /* 2-Pane Notes Workspace */
 .ws-note-item-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.ws-note-item-icons { display: flex; align-items: center; flex-shrink: 0; }
 .ws-note-item-title { font: var(--ds-text-body-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ws-note-item-preview { margin: 0; font: var(--ds-text-small); color: var(--jantt-text-muted); }
 .ws-note-item-meta { display: flex; justify-content: space-between; font-family: var(--jantt-font-mono); font-size: 11px; color: var(--jantt-text-muted); }

@@ -36,8 +36,6 @@ export const WORKFLOW_STATUS_DEFS: readonly WorkflowStatusDef[] = [
   { id: 'aborted', label: 'Abgebrochen', shortLabel: 'ABGEBR.', accent: '#BE123C', softBg: 'rgba(190,18,60,0.13)', core: false }
 ];
 
-export const CORE_WORKFLOW_STATUSES = WORKFLOW_STATUS_DEFS.filter((s) => s.core);
-
 export function getStatusDef(raw: unknown): WorkflowStatusDef {
   const norm = normalizeWorkflowStatus(raw);
   return WORKFLOW_STATUS_DEFS.find((s) => s.id === norm) ?? WORKFLOW_STATUS_DEFS[0];

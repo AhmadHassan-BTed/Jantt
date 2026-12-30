@@ -76,7 +76,7 @@ const FOCUSABLE_SELECTOR =
               @if (task().category) {
                 <span class="ngx-jantt-drawer-cat-pill">
                   <span class="ngx-jantt-drawer-dot" [style.background]="color()"></span>
-                  {{ task().category }}
+                  {{ categoryLabel() || task().category }}
                 </span>
               }
               <span class="ngx-jantt-drawer-id">#{{ task().id }}</span>
@@ -389,6 +389,7 @@ export class NgxJanttDialogComponent implements OnDestroy {
   readonly canEditLocks = input<boolean>(false);
   readonly errorMessage = input<string | null>(null);
   readonly categoryColor = input<string | undefined>(undefined);
+  readonly categoryLabel = input<string | undefined>(undefined);
   readonly externalDeleted = input<boolean>(false);
   readonly labels = input<NgxJanttLabels>(JANTT_LABELS_DE);
 

@@ -87,7 +87,7 @@ describe('NgxJanttComponent (A3)', () => {
       'Inbetriebnahme Linie 04'
     );
     expect(el.querySelector('[data-testid="ngx-jantt-meta-end"]')?.textContent).toContain(
-      '2027-01-29'
+      '29.01.2027'
     );
     expect(fixture.componentInstance.emittedPlans.length).toBe(0);
   });

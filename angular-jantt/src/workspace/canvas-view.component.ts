@@ -16,8 +16,13 @@ import {
 import '../i18n/register-de-workspace';
 import { calculateCriticalPath, diffDays, type CriticalPathResult } from '@jantt/core';
 import { toJantt, type ProjectPlan, type ProjectTask } from 'ngx-jantt';
+import { I18nService } from '../i18n/i18n.service';
+import { IsoDatePipe } from '../i18n/iso-date.pipe';
 import { TranslatePipe } from '../i18n/t.pipe';
 import { WorkspaceFilterService } from './workspace-filter.service';
+
+const headerH = 44;
+const rowH = 34;
 
 interface BarRect {
   task: ProjectTask;
@@ -35,7 +40,7 @@ interface BarRect {
 @Component({
   selector: 'app-canvas-view',
   standalone: true,
-  imports: [TranslatePipe],
+  imports: [IsoDatePipe, TranslatePipe],
   encapsulation: ViewEncapsulation.None,
   styleUrl: './styles/canvas-view.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -105,7 +110,7 @@ interface BarRect {
             </div>
             <div class="ws-canvas-tt-meta">
               <span>{{ hb.task.id }}</span>
-              <span>{{ hb.task.start }} → {{ hb.task.end }}</span>
+              <span>{{ hb.task.start | isoDate }} → {{ hb.task.end | isoDate }}</span>
               <span>{{ Math.round(hb.progress * 100) }}%</span>
             </div>
             @if (hb.task['assignee']) {
@@ -141,6 +146,7 @@ export class CanvasViewComponent implements AfterViewInit, OnDestroy {
 
   protected readonly Math = Math;
   protected readonly filterService = inject(WorkspaceFilterService);
+  private readonly i18n = inject(I18nService);
 
   private readonly viewportRef = viewChild<ElementRef<HTMLElement>>('viewportRef');
   private readonly mainCanvasRef = viewChild<ElementRef<HTMLCanvasElement>>('mainCanvas');
@@ -203,6 +209,7 @@ export class CanvasViewComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       const p = this.plan();
       this.theme();
+      this.i18n.dateLocale();
       this.evalResult();
       this.dayWidth();
       this.scrollX();
@@ -289,8 +296,7 @@ export class CanvasViewComponent implements AfterViewInit, OnDestroy {
       const dx = ev.clientX - this.panStartX;
       const dy = ev.clientY - this.panStartY;
       if (Math.abs(dx) > 4 || Math.abs(dy) > 4) this.didDragPan = true;
-      this.scrollX.set(this.originScrollX - dx);
-      this.scrollY.set(Math.max(0, this.originScrollY - dy));
+      this.panTo(this.originScrollX - dx, this.originScrollY - dy);
       return;
     }
 
@@ -334,10 +340,24 @@ export class CanvasViewComponent implements AfterViewInit, OnDestroy {
       return;
     }
     if (ev.shiftKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
-      this.scrollX.set(this.scrollX() + (ev.shiftKey ? ev.deltaY : ev.deltaX));
+      this.panTo(this.scrollX() + (ev.shiftKey ? ev.deltaY : ev.deltaX), this.scrollY());
     } else {
-      this.scrollY.set(Math.max(0, this.scrollY() + ev.deltaY));
+      this.panTo(this.scrollX(), this.scrollY() + ev.deltaY);
     }
+  }
+
+  /** Keeps part of the plan in view, otherwise panning ends on an empty canvas. */
+  private panTo(x: number, y: number): void {
+    const viewWidth = this.viewportRef()?.nativeElement.clientWidth ?? 0;
+    const planWidth = this.horizon().spanDays * this.dayWidth();
+    this.scrollX.set(Math.min(planWidth - 120, Math.max(120 - viewWidth, x)));
+    this.scrollY.set(this.clampScrollY(y));
+  }
+
+  private clampScrollY(y: number): number {
+    const viewHeight = this.viewportRef()?.nativeElement.clientHeight ?? 0;
+    const planHeight = headerH + 24 + this.evalResult().visibleTasks.length * rowH;
+    return Math.max(0, Math.min(planHeight - viewHeight, y));
   }
 
   onRadarPointer(ev: PointerEvent): void {
@@ -403,18 +423,17 @@ export class CanvasViewComponent implements AfterViewInit, OnDestroy {
     const muted = style.getPropertyValue('--jantt-text-muted').trim() || '#64748b';
     const accent = style.getPropertyValue('--jantt-accent').trim() || '#036a9e';
     const critColor = style.getPropertyValue('--jantt-critical').trim() || '#dc2626';
+    const font = style.getPropertyValue('--jantt-font-sans').trim() || 'system-ui, sans-serif';
     const todayColor = style.getPropertyValue('--jantt-today').trim() || '#f43f5e';
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
-    const headerH = 44;
-    const rowH = 34;
     const barH = 20;
     const dw = this.dayWidth();
     const sx = this.scrollX();
-    const sy = this.scrollY();
+    const sy = this.clampScrollY(this.scrollY());
     const { minDate, spanDays } = this.horizon();
     const { visibleTasks, dimmedMap } = this.evalResult();
     const critIds = this.criticalIds();
@@ -518,7 +537,7 @@ export class CanvasViewComponent implements AfterViewInit, OnDestroy {
     ctx.restore();
 
     // Task bars
-    ctx.font = '600 11px Inter, system-ui, sans-serif';
+    ctx.font = `600 11px ${font}`;
     for (const r of this.barRects) {
       if (r.y + r.h < headerH || r.y > height) continue;
       ctx.save();
@@ -597,7 +616,8 @@ export class CanvasViewComponent implements AfterViewInit, OnDestroy {
     ctx.stroke();
 
     ctx.fillStyle = muted;
-    ctx.font = '700 11px "JetBrains Mono", monospace';
+    ctx.font = `600 11px ${font}`;
+    const monthLabel = new Intl.DateTimeFormat(this.i18n.dateLocale(), { month: 'short', year: 'numeric', timeZone: 'UTC' });
     let lastMonthKey = '';
     for (let d = 0; d < spanDays; d++) {
       const x = d * dw - sx;
@@ -607,7 +627,7 @@ export class CanvasViewComponent implements AfterViewInit, OnDestroy {
       const mKey = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
       if (mKey !== lastMonthKey && (dt.getUTCDate() <= 3 || d === 0)) {
         lastMonthKey = mKey;
-        ctx.fillText(mKey, Math.max(8, x + 6), 26);
+        ctx.fillText(monthLabel.format(dt), Math.max(8, x + 6), 26);
       }
     }
     ctx.restore();

@@ -139,7 +139,7 @@ export const deWorkspace = {
     zoomOut: 'Zoom −',
     unitPerDay: '{px} px/T',
     today: 'Heute',
-    fit: 'Fit',
+    fit: 'Einpassen',
     radar: 'Radar',
     criticalPath: 'Kritischer Pfad ({count})',
     criticalBadge: 'Kritisch',

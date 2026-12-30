@@ -6,12 +6,13 @@ import {
   type ResourceAllocation
 } from '@jantt/core';
 import { toJantt, type ProjectPlan } from 'ngx-jantt';
+import { IsoDatePipe } from '../i18n/iso-date.pipe';
 import { TranslatePipe } from '../i18n/t.pipe';
 
 @Component({
   selector: 'app-resource-leveling-panel',
   standalone: true,
-  imports: [TranslatePipe],
+  imports: [IsoDatePipe, TranslatePipe],
   encapsulation: ViewEncapsulation.None,
   styleUrl: './styles/leveling-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -115,8 +116,8 @@ import { TranslatePipe } from '../i18n/t.pipe';
                     <tr>
                       <td><strong>{{ adj.taskId }}</strong></td>
                       <td>{{ adj.resourceId }}</td>
-                      <td class="ws-mono">{{ adj.previousStart }} → {{ adj.previousEnd }}</td>
-                      <td class="ws-mono">{{ adj.newStart }} → {{ adj.newEnd }}</td>
+                      <td class="ws-mono">{{ adj.previousStart | isoDate }} → {{ adj.previousEnd | isoDate }}</td>
+                      <td class="ws-mono">{{ adj.newStart | isoDate }} → {{ adj.newEnd | isoDate }}</td>
                       <td>+{{ adj.delayDays }}{{ 'leveling.daySuffix' | t }}</td>
                       <td class="ws-small">{{ adj.reason }}</td>
                     </tr>

@@ -33,7 +33,7 @@ import { TranslatePipe } from '../i18n/t.pipe';
           <label class="ws-small"><strong>{{ 'share.snapshotLabel' | t }}</strong></label>
           <p class="ws-muted ws-small">{{ 'share.snapshotHint' | t }}</p>
           <div class="ws-copy-row">
-            <input type="text" readonly class="ws-search-input ws-mono" [value]="shareUrl()" />
+            <input type="text" readonly class="ws-search-input ws-mono" [attr.aria-label]="'share.snapshotLabel' | t" [value]="shareUrl()" />
             <button type="button" class="ws-btn ws-btn-primary ws-btn-sm" (click)="copy(shareUrl(), 'url')">
               {{ copiedKey() === 'url' ? ('share.copied' | t) : ('share.copyLink' | t) }}
             </button>
@@ -42,7 +42,7 @@ import { TranslatePipe } from '../i18n/t.pipe';
 
         <div class="ws-modal-section">
           <label class="ws-small"><strong>{{ 'share.snippetLabel' | t }}</strong></label>
-          <textarea rows="5" readonly class="ws-textarea ws-mono">{{ angularSnippet }}</textarea>
+          <textarea rows="5" readonly class="ws-textarea ws-mono" [attr.aria-label]="'share.snippetLabel' | t">{{ angularSnippet }}</textarea>
           <div class="ws-copy-actions">
             <button type="button" class="ws-btn ws-btn-sm" (click)="copy(angularSnippet, 'ngx')">
               {{ copiedKey() === 'ngx' ? ('share.copiedSnippet' | t) : ('share.copySnippet' | t) }}

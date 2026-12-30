@@ -149,6 +149,8 @@ export interface RendererBridgeOptions {
   canEditLocks: boolean;
   theme?: string;
   locale: JanttLocale;
+  hiddenTaskIds: readonly string[];
+  dimmedTaskIds: readonly string[];
 }
 
 export interface RendererBridgeCallbacks {

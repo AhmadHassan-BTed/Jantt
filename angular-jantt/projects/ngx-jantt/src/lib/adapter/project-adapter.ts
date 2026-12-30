@@ -9,7 +9,6 @@ import type {
   ProjectTask
 } from '../contracts/project-plan';
 
-const DISPLAY_CATEGORY_PREFIX = '__ngx_color__';
 const INTERNAL_DEFAULT_CATEGORY = '__ngx_default_cat__';
 const VALID_LINK_TYPES = new Set(['FS', 'SS', 'FF', 'SF']);
 const TYPED_DEP_REGEX = /^(.+?):(FS|SS|FF|SF)(?:\s*([+-]\d+)\s*(?:d|days?)?)?$/i;
@@ -47,28 +46,15 @@ export function defaultCreateLinkId(
   return `L${index}`;
 }
 
-export function displayCategoryKeyForTask(taskId: string): string {
-  return `${DISPLAY_CATEGORY_PREFIX}${encodeURIComponent(taskId)}`;
-}
-
-export function isDisplayCategoryKey(key: string | undefined): boolean {
-  return typeof key === 'string' && key.startsWith(DISPLAY_CATEGORY_PREFIX);
-}
-
-function isInternalCategoryKey(key: string | undefined): boolean {
-  return key === INTERNAL_DEFAULT_CATEGORY || isDisplayCategoryKey(key);
-}
-
 /**
  * Converts a domain `ProjectPlan` into a working-copy `JanttData` structure.
- * Input data is never mutated. Custom task colors receive isolated display categories,
- * and missing domain categories use an internal sentinel so round-trips remain lossless.
+ * Input data is never mutated, and missing domain categories use an internal sentinel so round-trips remain lossless.
  */
 export function toJantt(plan: ProjectPlan): JanttData {
   const categories: CategoriesMap = {};
   if (plan.categories) {
     for (const [key, cat] of Object.entries(plan.categories)) {
-      if (!isInternalCategoryKey(key)) {
+      if (key !== INTERNAL_DEFAULT_CATEGORY) {
         categories[key] = deepClone(cat);
       }
     }
@@ -95,19 +81,6 @@ export function toJantt(plan: ProjectPlan): JanttData {
         color: task.color || '#3B82F6',
         __ngxSynthesized: true
       };
-    }
-
-    let janttCategory = domainCategory;
-    if (task.color) {
-      const displayKey = displayCategoryKeyForTask(task.id);
-      categories[displayKey] = {
-        label: hasExplicitCategory
-          ? (categories[domainCategory]?.label ?? domainCategory)
-          : 'Allgemein',
-        color: task.color,
-        domainCategory: hasExplicitCategory ? domainCategory : ''
-      };
-      janttCategory = displayKey;
     }
 
     const incomingLinks = linksByTarget.get(task.id) ?? [];
@@ -149,7 +122,7 @@ export function toJantt(plan: ProjectPlan): JanttData {
       ...deepClone(rest),
       id: String(id),
       label: title,
-      category: janttCategory,
+      category: domainCategory,
       start,
       end
     };
@@ -317,7 +290,7 @@ export function fromJantt(
 
   if (data.categories) {
     for (const [key, cat] of Object.entries(data.categories)) {
-      if (!isInternalCategoryKey(key) && !nextCategories[key] && !cat?.['__ngxSynthesized']) {
+      if (key !== INTERNAL_DEFAULT_CATEGORY && !nextCategories[key] && !cat?.['__ngxSynthesized']) {
         const cleaned = deepClone(cat);
         delete cleaned['__ngxSynthesized'];
         nextCategories[key] = cleaned;
@@ -329,36 +302,11 @@ export function fromJantt(
   const nextTasks: ProjectTask[] = data.tasks.map((janttTask) => {
     const prevTask = prevTaskById.get(janttTask.id);
     const rawCatKey = janttTask.category;
-    const catEntry = rawCatKey ? data.categories?.[rawCatKey] : undefined;
-
-    let domainCategory: string | undefined;
-    if (rawCatKey === INTERNAL_DEFAULT_CATEGORY) {
-      domainCategory = prevTask?.category;
-    } else if (isDisplayCategoryKey(rawCatKey)) {
-      const storedDomain =
-        catEntry && typeof catEntry['domainCategory'] === 'string'
-          ? (catEntry['domainCategory'] as string)
-          : undefined;
-      if (storedDomain === '') {
-        domainCategory = prevTask?.category;
-      } else {
-        domainCategory = storedDomain ?? prevTask?.category;
-      }
-    } else if (rawCatKey) {
-      domainCategory = rawCatKey;
-    } else {
-      domainCategory = prevTask?.category;
-    }
-
-    let resolvedColor: string | undefined;
+    const domainCategory =
+      rawCatKey && rawCatKey !== INTERNAL_DEFAULT_CATEGORY ? rawCatKey : prevTask?.category;
     const rawColor = janttTask['color'];
-    if (typeof rawColor === 'string' && rawColor.trim().length > 0) {
-      resolvedColor = rawColor;
-    } else if (isDisplayCategoryKey(rawCatKey) && typeof catEntry?.color === 'string') {
-      resolvedColor = catEntry.color;
-    } else if (prevTask?.color !== undefined) {
-      resolvedColor = prevTask.color;
-    }
+    const resolvedColor =
+      typeof rawColor === 'string' && rawColor.trim().length > 0 ? rawColor : prevTask?.color;
 
     const {
       id,

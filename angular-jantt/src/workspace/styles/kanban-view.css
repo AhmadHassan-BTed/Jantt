@@ -9,8 +9,8 @@
 .kb-sort-dir-btn:hover, .kb-sort-del-btn:hover { background: var(--jantt-surface-hover); color: var(--jantt-text); }
 .kb-sort-add-btn { border: 1px dashed var(--jantt-border-strong); background: transparent; color: var(--jantt-text-muted); border-radius: var(--ds-radius, 0); font: var(--ds-text-control); padding: 2px 9px; cursor: pointer; }
 .kb-sort-add-btn:hover { border-color: var(--ds-color-focus, var(--jantt-accent)); color: var(--ds-color-text-link, var(--jantt-accent)); }
-.kb-board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: var(--ds-space-gap, 12px); padding: var(--ds-space-inset, 12px); flex: 1 1 auto; overflow-x: auto; align-items: stretch; }
-.kb-board.is-all-cols { grid-template-columns: repeat(11, minmax(186px, 196px)); }
+.kb-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: var(--ds-space-gap, 12px); padding: var(--ds-space-inset, 12px); flex: 1 1 auto; overflow-x: auto; align-items: stretch; }
+.kb-board.is-all-cols { grid-auto-columns: minmax(186px, 196px); }
 .kb-col { min-height: 360px; border-radius: var(--ds-radius, 0); border: 1px solid var(--jantt-border); background: var(--jantt-surface); display: flex; flex-direction: column; overflow: hidden; }
 .kb-col.is-drop-target { outline: 2px dashed var(--ds-color-focus, var(--jantt-accent)); background: var(--jantt-accent-glow); }
 .kb-col-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--jantt-border); background: var(--ds-color-bg-sunken, var(--jantt-surface)); }

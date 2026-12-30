@@ -3,10 +3,10 @@ import '../i18n/register-de-workspace';
 import { calculateCriticalPath } from '@jantt/core';
 import { toJantt, type ProjectPlan, type ProjectTask } from 'ngx-jantt';
 import { I18nService } from '../i18n/i18n.service';
+import { IsoDatePipe } from '../i18n/iso-date.pipe';
 import { TranslatePipe } from '../i18n/t.pipe';
 import type { MessageKey } from '../i18n/translate';
 import {
-  CORE_WORKFLOW_STATUSES,
   WORKFLOW_STATUS_DEFS,
   applyStatusToTask,
   getInitials,
@@ -18,6 +18,7 @@ import {
   normalizeWorkflowStatus,
   type TaskWorkflowStatus
 } from './board-statuses';
+import { AutofocusDirective } from './autofocus.directive';
 import { WorkspaceFilterService } from './workspace-filter.service';
 
 type SortField = 'priority' | 'start' | 'end' | 'wbs' | 'assignee' | 'progress' | 'title';
@@ -39,7 +40,7 @@ const SORT_FIELD_KEYS: Record<SortField, MessageKey> = {
 @Component({
   selector: 'app-kanban-view',
   standalone: true,
-  imports: [TranslatePipe],
+  imports: [AutofocusDirective, IsoDatePipe, TranslatePipe],
   encapsulation: ViewEncapsulation.None,
   styleUrls: ['./styles/kanban-view.css', './styles/kanban-card.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -137,6 +138,7 @@ const SORT_FIELD_KEYS: Record<SortField, MessageKey> = {
                   type="button"
                   class="kb-wip-btn"
                   [class.is-over]="isOverWip"
+                  [disabled]="readOnly()"
                   [title]="wipLimit > 0 ? ('kanban.wipEdit' | t : { limit: wipLimit }) : ('kanban.wipSet' | t)"
                   (click)="editWipLimit(col.id, wipLimit)"
                 >
@@ -231,7 +233,7 @@ const SORT_FIELD_KEYS: Record<SortField, MessageKey> = {
 
                   <!-- Meta Row: Dates & Assignee Avatar -->
                   <div class="kb-card-meta">
-                    <span class="kb-dates">{{ task.start }} → {{ task.end }}</span>
+                    <span class="kb-dates">{{ task.start | isoDate }} → {{ task.end | isoDate }}</span>
                     @if (task['assignee']) {
                       <span class="kb-assignee" [title]="String(task['assignee'])">
                         <span class="kb-avatar" [style.background]="catColor">{{ getInitials(task['assignee']) }}</span>
@@ -267,12 +269,12 @@ const SORT_FIELD_KEYS: Record<SortField, MessageKey> = {
                   <!-- Footer Status Select -->
                   <div class="kb-card-footer">
                     <select
-                      class="kb-status-select"
+                      class="ws-select-sm kb-status-select"
                       [id]="'kanban-status-' + task.id"
                       [disabled]="readOnly()"
                       [style.--status-accent]="statusDef.accent"
                       [value]="statusDef.id"
-                      (change)="changeStatus(task, $any($event.target).value)"
+                      (change)="changeStatus(task, $any($event.target).value); $any($event.target).value = statusDef.id"
                     >
                       @for (opt of WORKFLOW_STATUS_DEFS; track opt.id) {
                         <option [value]="opt.id" [selected]="statusDef.id === opt.id">
@@ -338,9 +340,11 @@ export class KanbanViewComponent {
     this.filterService.evaluateTasks(this.plan(), this.criticalIds())
   );
 
-  protected readonly columns = computed(() =>
-    this.showAllWorkflowCols() ? WORKFLOW_STATUS_DEFS : CORE_WORKFLOW_STATUSES
-  );
+  /** The short board still shows other columns that hold tasks, so no task disappears. */
+  protected readonly columns = computed(() => {
+    const used = new Set(this.plan().tasks.map((t) => normalizeWorkflowStatus(t['status'])));
+    return WORKFLOW_STATUS_DEFS.filter((s) => s.core || this.showAllWorkflowCols() || used.has(s.id));
+  });
 
   protected readonly wipLimits = computed<Record<string, number>>(() => {
     const raw = (this.plan().meta as Record<string, unknown>)['kanbanWipLimits'];
@@ -413,7 +417,7 @@ export class KanbanViewComponent {
   editWipLimit(colId: TaskWorkflowStatus, current: number): void {
     if (this.readOnly() || typeof window === 'undefined') return;
     const inputVal = window.prompt(
-      this.i18n.t('kanban.wipPrompt', { col: colId }),
+      this.i18n.t('kanban.wipPrompt', { col: this.i18n.t(getStatusMessageKeys(colId).labelKey) }),
       String(current)
     );
     if (inputVal === null) return;

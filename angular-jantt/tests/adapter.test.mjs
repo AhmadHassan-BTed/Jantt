@@ -79,13 +79,10 @@ test('A1.2 Farbwechsel an einer Aufgabe verändert keine zweite Aufgabe derselbe
   const original = samplePlan();
   const jantt = toJantt(original);
 
-  // Separate display categories must be created for tasks with custom color
-  assert.notEqual(jantt.tasks[0].category, jantt.tasks[1].category);
-  assert.notEqual(jantt.tasks[0].category, 'bau');
+  assert.deepEqual(Object.keys(jantt.categories), Object.keys(original.categories), 'Eigene Farben erzeugen keine Kategorien');
 
   // Change color only on task "01"
   jantt.tasks[0].color = '#E11D48';
-  jantt.categories[jantt.tasks[0].category].color = '#E11D48';
 
   const updated = fromJantt(jantt, original);
   assert.equal(updated.tasks[0].color, '#E11D48');

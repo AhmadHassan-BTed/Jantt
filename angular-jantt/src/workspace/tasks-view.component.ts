@@ -3,6 +3,7 @@ import '../i18n/register-de-workspace';
 import { addDays, calculateCriticalPath } from '@jantt/core';
 import { toJantt, type ProjectPlan, type ProjectTask } from 'ngx-jantt';
 import { I18nService } from '../i18n/i18n.service';
+import { IsoDatePipe } from '../i18n/iso-date.pipe';
 import { TranslatePipe } from '../i18n/t.pipe';
 import {
   WORKFLOW_STATUS_DEFS,
@@ -21,7 +22,7 @@ import { WorkspaceFilterService } from './workspace-filter.service';
 @Component({
   selector: 'app-tasks-view',
   standalone: true,
-  imports: [ResourceLevelingPanelComponent, TranslatePipe],
+  imports: [IsoDatePipe, ResourceLevelingPanelComponent, TranslatePipe],
   encapsulation: ViewEncapsulation.None,
   styleUrl: './styles/tasks-view.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -248,14 +249,14 @@ import { WorkspaceFilterService } from './workspace-filter.service';
                       <span>{{ task['assignee'] || task.role || '—' }}</span>
                     </span>
                   </td>
-                  <td class="ws-mono">{{ task.start }} → {{ task.end }}</td>
+                  <td class="ws-mono">{{ task.start | isoDate }} → {{ task.end | isoDate }}</td>
                   <td>
                     <select
-                      class="kb-status-select"
+                      class="ws-select-sm kb-status-select"
                       [disabled]="readOnly()"
                       [style.--status-accent]="statusDef.accent"
                       [value]="statusDef.id"
-                      (change)="updateStatus(task, $any($event.target).value)"
+                      (change)="updateStatus(task, $any($event.target).value); $any($event.target).value = statusDef.id"
                     >
                       @for (opt of WORKFLOW_STATUS_DEFS; track opt.id) {
                         <option [value]="opt.id" [selected]="statusDef.id === opt.id">{{ getStatusMessageKeys(opt.id).labelKey | t }}</option>
@@ -339,7 +340,7 @@ import { WorkspaceFilterService } from './workspace-filter.service';
               </button>
 
               <div class="kb-card-meta">
-                <span class="kb-dates">{{ task.start }} → {{ task.end }}</span>
+                <span class="kb-dates">{{ task.start | isoDate }} → {{ task.end | isoDate }}</span>
                 @if (task['assignee'] || task.role) {
                   <span class="kb-assignee">
                     <span class="kb-avatar" [style.background]="catColor">{{ getInitials(task['assignee'] || task.role) }}</span>
@@ -369,11 +370,11 @@ import { WorkspaceFilterService } from './workspace-filter.service';
 
               <div class="ws-task-card-foot">
                 <select
-                  class="kb-status-select"
+                  class="ws-select-sm kb-status-select"
                   [disabled]="readOnly()"
                   [style.--status-accent]="statusDef.accent"
                   [value]="statusDef.id"
-                  (change)="updateStatus(task, $any($event.target).value)"
+                  (change)="updateStatus(task, $any($event.target).value); $any($event.target).value = statusDef.id"
                 >
                   @for (opt of WORKFLOW_STATUS_DEFS; track opt.id) {
                     <option [value]="opt.id" [selected]="statusDef.id === opt.id">● {{ getStatusMessageKeys(opt.id).labelKey | t }}</option>

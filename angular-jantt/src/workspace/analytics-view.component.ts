@@ -6,12 +6,14 @@ import {
   calculateEVM,
   calculatePertRisk,
   diffDays,
+  getTodayISODate,
   runMonteCarloSimulation,
   type HistogramBin,
   type MonteCarloResult
 } from '@jantt/core';
 import { toJantt, type ProjectPlan } from 'ngx-jantt';
 import { I18nService } from '../i18n/i18n.service';
+import { IsoDatePipe } from '../i18n/iso-date.pipe';
 import { TranslatePipe } from '../i18n/t.pipe';
 import type { MessageKey } from '../i18n/translate';
 import { getStatusMessageKeys, normalizeWorkflowStatus } from './board-statuses';
@@ -63,7 +65,7 @@ function computeHistogramOnTimeProbability(histogram: HistogramBin[], deadline: 
 @Component({
   selector: 'app-analytics-view',
   standalone: true,
-  imports: [ResourceLevelingPanelComponent, TranslatePipe],
+  imports: [IsoDatePipe, ResourceLevelingPanelComponent, TranslatePipe],
   encapsulation: ViewEncapsulation.None,
   styleUrl: './styles/analytics-view.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -159,8 +161,8 @@ function computeHistogramOnTimeProbability(histogram: HistogramBin[], deadline: 
             @if (openAcc()['time']) {
               <div class="pm-acc-body">
                 <div class="pm-acc-grid">
-                  <div><span class="ws-muted">{{ 'analytics.earlyFinish' | t }}</span><strong>{{ metrics().cpm.projectEarlyFinish }}</strong></div>
-                  <div><span class="ws-muted">{{ 'analytics.deadline' | t }}</span><strong>{{ plan().meta.end || '—' }}</strong></div>
+                  <div><span class="ws-muted">{{ 'analytics.earlyFinish' | t }}</span><strong>{{ metrics().cpm.projectEarlyFinish | isoDate }}</strong></div>
+                  <div><span class="ws-muted">{{ 'analytics.deadline' | t }}</span><strong>{{ plan().meta.end | isoDate }}</strong></div>
                   <div><span class="ws-muted">{{ 'analytics.totalFloat' | t }}</span><strong>{{ 'analytics.daysCount' | t : { count: metrics().cpm.projectTotalFloat } }}</strong></div>
                   <div><span class="ws-muted">{{ 'analytics.paceStatus' | t }}</span><strong>{{ statusText(metrics().evm.scheduleStatus) }} (SPI {{ formatDecimal(metrics().evm.spi, 2) }})</strong></div>
                 </div>
@@ -350,11 +352,11 @@ function computeHistogramOnTimeProbability(histogram: HistogramBin[], deadline: 
       @if (simulation(); as mc) {
         <div class="ws-mc-box" data-testid="ws-montecarlo-result">
           <div class="pm-mc-kpis">
-            <div><span>{{ 'analytics.mcBaseline' | t }}</span><strong>{{ 'analytics.mcBaselineValue' | t : { count: mc.baselineDurationDays, date: mc.baselineCompletionDate } }}</strong></div>
-            <div><span>P50</span><strong>{{ mc.percentiles['P50']?.completionDate || '—' }}</strong></div>
-            <div><span>P80</span><strong>{{ mc.percentiles['P80']?.completionDate || '—' }}</strong></div>
-            <div><span>P90</span><strong>{{ mc.percentiles['P90']?.completionDate || '—' }}</strong></div>
-            <div><span>{{ 'analytics.mcOnTime' | t : { date: plan().meta.end || ('analytics.mcTargetFallback' | t) } }}</span><strong>{{ onTimeProbability() }}%</strong></div>
+            <div><span>{{ 'analytics.mcBaseline' | t }}</span><strong>{{ 'analytics.mcBaselineValue' | t : { count: mc.baselineDurationDays, date: (mc.baselineCompletionDate | isoDate) } }}</strong></div>
+            <div><span>P50</span><strong>{{ mc.percentiles['P50']?.completionDate | isoDate }}</strong></div>
+            <div><span>P80</span><strong>{{ mc.percentiles['P80']?.completionDate | isoDate }}</strong></div>
+            <div><span>P90</span><strong>{{ mc.percentiles['P90']?.completionDate | isoDate }}</strong></div>
+            <div><span>{{ 'analytics.mcOnTime' | t : { date: plan().meta.end ? (plan().meta.end | isoDate) : ('analytics.mcTargetFallback' | t) } }}</span><strong>{{ onTimeProbability() }}%</strong></div>
             <div><span>{{ 'analytics.mcBuffer' | t }}</span><strong>{{ 'analytics.mcBufferValue' | t : { count: recommendedBufferDays() } }}</strong></div>
           </div>
 
@@ -436,7 +438,7 @@ function computeHistogramOnTimeProbability(histogram: HistogramBin[], deadline: 
                       <span class="ws-badge ws-badge-bad" style="margin-left: 6px;">{{ 'analytics.criticalPill' | t }}</span>
                     }
                   </td>
-                  <td class="ws-mono">{{ row.task.start }} → {{ row.task.end }}</td>
+                  <td class="ws-mono">{{ row.task.start | isoDate }} → {{ row.task.end | isoDate }}</td>
                   <td class="ws-mono">{{ row.floatDays }} {{ 'analytics.dayUnit' | t }}</td>
                   <td class="ws-mono">{{ formatCurrency(Number(row.task['estimatedCost'] ?? 0)) }}</td>
                   <td>{{ getStatusMessageKeys(row.task['status']).labelKey | t }}</td>
@@ -506,7 +508,7 @@ export class AnalyticsViewComponent {
     const cpm = calculateCriticalPath(jd.tasks, { defaultGapDays: gap });
     const start = p.meta.start || jd.tasks[0]?.start || cpm.projectEarlyFinish;
     const horizonEnd = p.meta.end || cpm.projectEarlyFinish || start;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayISODate();
     const statusDate =
       today >= start && today <= horizonEnd
         ? today

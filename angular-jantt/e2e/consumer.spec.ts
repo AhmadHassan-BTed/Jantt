@@ -38,7 +38,7 @@ test.describe('Unabhängige Angular-Consumer-Anwendung (ngx-jantt aus .tgz)', ()
 
     // Switch primary plan to 8-task Pilotplan (2027-02-19) -> Chart 2 remains unaffected
     await page.getByTestId('btn-plan-second').click();
-    await expect(chart1.getByTestId('ngx-jantt-meta-end')).toContainText('2027-02-19');
+    await expect(chart1.getByTestId('ngx-jantt-meta-end')).toContainText('19.02.2027');
     await expect(chart1.getByTestId('ngx-jantt-task-count')).toContainText('8 Aufgaben');
     await expect(chart1.locator('.jantt-task-bar')).toHaveCount(8);
 

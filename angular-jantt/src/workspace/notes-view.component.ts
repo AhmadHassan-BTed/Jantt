@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, ViewEncapsulation, computed, effect, inject, input, output, signal } from '@angular/core';
 import '../i18n/register-de-workspace';
+import { getTodayISODate } from '@jantt/core';
 import type { ProjectPlan } from 'ngx-jantt';
 import { I18nService } from '../i18n/i18n.service';
+import { IsoDatePipe } from '../i18n/iso-date.pipe';
 import { TranslatePipe } from '../i18n/t.pipe';
 
 export interface ProjectNote {
@@ -48,10 +50,15 @@ function renderSafeMarkdown(raw: string): string {
   return htmlLines.join('\n');
 }
 
+function localTimestamp(): string {
+  const now = new Date();
+  return `${getTodayISODate(now)} ${now.toTimeString().slice(0, 5)}`;
+}
+
 @Component({
   selector: 'app-notes-view',
   standalone: true,
-  imports: [TranslatePipe],
+  imports: [IsoDatePipe, TranslatePipe],
   encapsulation: ViewEncapsulation.None,
   styleUrl: './styles/notes-view.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -155,7 +162,7 @@ function renderSafeMarkdown(raw: string): string {
                 </div>
               }
               <div class="ws-note-item-meta">
-                <span>{{ note.updatedAt }}</span>
+                <span>{{ note.updatedAt | isoDate }}</span>
                 @if (note.taskIds?.length) {
                   <span>{{ 'notes.tasksCountShort' | t : { count: note.taskIds?.length ?? 0 } }}</span>
                 }
@@ -191,6 +198,7 @@ function renderSafeMarkdown(raw: string): string {
                       class="ws-color-dot-btn"
                       [class.is-active]="(active.color || '#3B82F6') === c"
                       [style.background]="c"
+                      [attr.aria-label]="'notes.colorAria' | t : { color: c }"
                       (click)="setColor(active, c)"
                     ></button>
                   }
@@ -225,9 +233,9 @@ function renderSafeMarkdown(raw: string): string {
             />
 
             <div class="ws-note-timestamps">
-              <span class="ws-pill ws-small">{{ 'notes.updatedAt' | t : { date: active.updatedAt } }}</span>
+              <span class="ws-pill ws-small">{{ 'notes.updatedAt' | t : { date: (active.updatedAt | isoDate) } }}</span>
               @if (active.createdAt) {
-                <span class="ws-muted ws-small">{{ 'notes.createdAt' | t : { date: active.createdAt } }}</span>
+                <span class="ws-muted ws-small">{{ 'notes.createdAt' | t : { date: (active.createdAt | isoDate) } }}</span>
               }
             </div>
 
@@ -458,7 +466,7 @@ export class NotesViewComponent implements OnDestroy {
   createNote(): void {
     if (this.readOnly()) return;
     this.flushBodyDraft();
-    const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const now = localTimestamp();
     const newNote: ProjectNote = {
       id: `note-${Date.now()}`,
       title: this.i18n.t('notes.newNoteDefaultTitle'),
@@ -500,7 +508,7 @@ export class NotesViewComponent implements OnDestroy {
   }
 
   insertTimestamp(note: ProjectNote): void {
-    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const stamp = localTimestamp();
     const current = this.bodyDraft();
     const next = current ? `${current}\n\n[${stamp}] ` : `[${stamp}] `;
     this.bodyDraft.set(next);
@@ -587,7 +595,7 @@ export class NotesViewComponent implements OnDestroy {
 
   updateActiveNote(note: ProjectNote, patch: Partial<ProjectNote>): void {
     if (this.readOnly()) return;
-    const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const now = localTimestamp();
     const draft = structuredClone(this.plan());
     const list = Array.isArray(draft['notes']) ? [...(draft['notes'] as ProjectNote[])] : [];
     draft['notes'] = list.map((n) => (n.id === note.id ? { ...n, ...patch, updatedAt: now } : n));

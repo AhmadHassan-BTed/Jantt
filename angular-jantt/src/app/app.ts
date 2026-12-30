@@ -30,7 +30,9 @@ import {
 } from 'ngx-jantt';
 import { I18nService } from '../i18n/i18n.service';
 import { LANGUAGE_CHOICES } from '../i18n/locale';
+import { IsoDatePipe } from '../i18n/iso-date.pipe';
 import { TranslatePipe } from '../i18n/t.pipe';
+import { AutofocusDirective } from '../workspace/autofocus.directive';
 import {
   LocalTestPlanStore,
   type SimulatedFaultMode
@@ -77,6 +79,8 @@ export type WorkspaceView = 'gantt' | 'canvas' | 'kanban' | 'tasks' | 'analytics
     CommandPaletteComponent,
     ShareModalComponent,
     ShortcutsModalComponent,
+    AutofocusDirective,
+    IsoDatePipe,
     TranslatePipe
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -90,6 +94,12 @@ export class App implements OnInit, OnDestroy {
   readonly unsupportedPlanId = UNSUPPORTED_PLAN_ID;
   readonly workflowStatuses = WORKFLOW_STATUS_DEFS;
   readonly languageChoices = LANGUAGE_CHOICES;
+  readonly priorityFilters = [
+    { id: 'urgent', labelKey: 'priority.urgentTitle' },
+    { id: 'high', labelKey: 'priority.highTitle' },
+    { id: 'medium', labelKey: 'priority.mediumTitle' },
+    { id: 'low', labelKey: 'priority.lowTitle' }
+  ] as const;
 
   readonly themes = getAllThemes();
   readonly darkThemes = this.themes.filter((t) => t.mode === 'dark');
@@ -123,7 +133,8 @@ export class App implements OnInit, OnDestroy {
   readonly faultMode = signal<SimulatedFaultMode>('normal');
   readonly lastFailure = signal<JanttFailureEvent | null>(null);
   readonly lastSelectedTask = signal<ProjectTask | null>(null);
-  readonly interopNotice = signal<string | null>(null);
+  /** `sticky` keeps the notice on screen until the next action. */
+  readonly interopNotice = signal<{ text: string; sticky?: boolean } | null>(null);
 
   private readonly janttComp = viewChild<NgxJanttComponent>('janttComp');
 
@@ -183,6 +194,12 @@ export class App implements OnInit, OnDestroy {
     return this.filterService.evaluateTasks(p, this.criticalIds());
   });
 
+  readonly dimmedTaskIds = computed(() => [...this.filterEval().dimmedMap.keys()]);
+  readonly hiddenTaskIds = computed(() => {
+    const visible = new Set(this.filterEval().visibleTasks.map((t) => t.id));
+    return (this.activePlan()?.tasks ?? []).map((t) => t.id).filter((id) => !visible.has(id));
+  });
+
   readonly availableAssignees = computed<string[]>(() => {
     const p = this.activePlan();
     if (!p) return [];
@@ -216,13 +233,13 @@ export class App implements OnInit, OnDestroy {
       { id: 'plan-roadmap', group: t('palette.groupProject'), label: t('plans.roadmapFull'), action: () => void this.selectPlan(this.roadmapPlanId) },
       { id: 'plan-pilot', group: t('palette.groupProject'), label: t('plans.pilotFull'), action: () => void this.selectPlan(this.projektplanId) },
       { id: 'plan-montage', group: t('palette.groupProject'), label: t('plans.montageFull'), action: () => void this.selectPlan(this.montagePlanId) },
-      { id: 'act-json', group: t('palette.groupTool'), label: t('palette.cmdJson'), hint: 'Ctrl+B', action: () => this.showJsonPane.set(!this.showJsonPane()) },
+      { id: 'act-json', group: t('palette.groupTool'), label: t('palette.cmdJson'), hint: `${t('common.ctrl')}+B`, action: () => this.showJsonPane.set(!this.showJsonPane()) },
       { id: 'act-share', group: t('palette.groupTool'), label: t('palette.cmdShare'), action: () => this.showShareModal.set(true) },
       { id: 'act-keys', group: t('palette.groupTool'), label: t('palette.cmdShortcuts'), hint: '?', action: () => this.showShortcutsModal.set(true) },
       { id: 'theme-light', group: t('palette.groupTheme'), label: t('palette.cmdThemeLight'), action: () => this.setTheme('light') },
       { id: 'theme-dark', group: t('palette.groupTheme'), label: t('palette.cmdThemeDark'), action: () => this.setTheme('dark') },
-      { id: 'theme-light', group: t('palette.groupTheme'), label: t('palette.cmdThemeSwissLight'), action: () => this.setTheme('swiss-light') },
-      { id: 'theme-dark', group: t('palette.groupTheme'), label: t('palette.cmdThemeSwissDark'), action: () => this.setTheme('swiss-dark') },
+      { id: 'theme-swiss-light', group: t('palette.groupTheme'), label: t('palette.cmdThemeSwissLight'), action: () => this.setTheme('swiss-light') },
+      { id: 'theme-swiss-dark', group: t('palette.groupTheme'), label: t('palette.cmdThemeSwissDark'), action: () => this.setTheme('swiss-dark') },
       { id: 'density-compact', group: t('palette.groupDensity'), label: t('palette.cmdDensityCompact'), action: () => this.setDensity('compact') },
       { id: 'density-standard', group: t('palette.groupDensity'), label: t('palette.cmdDensityStandard'), action: () => this.setDensity('standard') },
       { id: 'density-comfortable', group: t('palette.groupDensity'), label: t('palette.cmdDensityComfortable'), action: () => this.setDensity('comfortable') },
@@ -314,7 +331,7 @@ export class App implements OnInit, OnDestroy {
       this.quickCreateStatus.set(null);
       return;
     }
-    if (isInput) return;
+    if (isInput || ev.ctrlKey || ev.metaKey || ev.altKey || document.querySelector('[aria-modal="true"]')) return;
 
     if (ev.key === '?') {
       ev.preventDefault();
@@ -332,6 +349,13 @@ export class App implements OnInit, OnDestroy {
     } else if (ev.key === '6') {
       this.setView('notes');
     }
+  }
+
+  @HostListener('document:click', ['$event.target'])
+  closePopoversOutside(target: EventTarget | null): void {
+    if (target instanceof Element && target.closest('.ws-popover-anchor')) return;
+    this.showFiltersPopover.set(false);
+    this.showExclusionsPopover.set(false);
   }
 
   startSplitterDrag(ev: PointerEvent): void {
@@ -513,7 +537,7 @@ export class App implements OnInit, OnDestroy {
     const { exportPlanContent, triggerFileDownload } = await import('../workspace/interop.service');
     const file = await exportPlanContent(plan, format as ExportFormat);
     triggerFileDownload(file.filename, file.mimeType, file.content);
-    this.interopNotice.set(this.i18n.t('banners.exportCreated', { filename: file.filename }));
+    this.interopNotice.set({ text: this.i18n.t('banners.exportCreated', { filename: file.filename }) });
   }
 
   async onImportFile(event: Event): Promise<void> {
@@ -529,19 +553,20 @@ export class App implements OnInit, OnDestroy {
       const imported = await importPlanFromFileText(file.name, text, current);
       const saved = await this.onPlanChange(imported);
       if (saved) {
-        this.interopNotice.set(
-          this.i18n.t('banners.importSuccess', {
+        this.interopNotice.set({
+          text: this.i18n.t('banners.importSuccess', {
             filename: file.name,
             count: imported.tasks.length
           })
-        );
+        });
       }
     } catch (error) {
-      this.interopNotice.set(
-        this.i18n.t('banners.importFailed', {
+      this.interopNotice.set({
+        text: this.i18n.t('banners.importFailed', {
           error: error instanceof Error ? error.message : String(error)
-        })
-      );
+        }),
+        sticky: true
+      });
     }
   }
 
@@ -640,7 +665,7 @@ export class App implements OnInit, OnDestroy {
           };
           const snapshot = fromJantt(decoded, skeleton);
           this.sharedSnapshotPlan.set(snapshot);
-          this.interopNotice.set(this.i18n.t('banners.sharedSnapshotNotice'));
+          this.interopNotice.set({ text: this.i18n.t('banners.sharedSnapshotNotice'), sticky: true });
         }
       } catch {
         // Ignore malformed share hash

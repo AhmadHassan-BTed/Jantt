@@ -90,11 +90,13 @@ describe('i18n (de / en parity & I18nService)', () => {
     expect(i18n.dateLocale()).toBe('de-AT');
     expect(i18n.intlLocale()).toBe('de-DE');
     expect(i18n.t('views.tasks')).toBe('Aufgaben');
+    expect(i18n.formatDate('2027-01-05 09:30')).toBe('05.01.2027 09:30');
 
     await i18n.setLanguageChoice('en');
     expect(i18n.locale()).toBe('en');
     expect(document.documentElement.lang).toBe('en');
     expect(i18n.dateLocale()).toBe('en-US');
+    expect(i18n.formatDate('2027-01-05')).toBe('Jan 5, 2027');
     expect(i18n.t('views.tasks')).toBe('Tasks');
 
     await i18n.setLanguageChoice('de-DE');

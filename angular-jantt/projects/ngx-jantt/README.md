@@ -42,6 +42,7 @@ export class ProjectComponent {
 | `[readOnly]`, `[saving]` | Block all edits; task details stay readable |
 | `[canEditLocks]` | Allow changing a task's lock (default `false`) |
 | `[autoCascade]` | Shift successors automatically (default `true`) |
+| `[hiddenTaskIds]`, `[dimmedTaskIds]` | Connect your own filter; the tasks stay in the plan |
 | `[rule]` | Additional host rule that can reject a change |
 | `[useBuiltInDialog]`, `(taskSelected)` | Replace the built-in task dialog with your own |
 | `[theme]`, `[density]`, `[brandColor]`, `[themeTokens]` | Theming per instance |

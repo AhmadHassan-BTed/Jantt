@@ -1,7 +1,9 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { getTodayISODate } from '@jantt/core';
 import type { ProjectPlan, ProjectTask } from 'ngx-jantt';
 import { I18nService } from '../i18n/i18n.service';
-import { getPriorityInfo, getTaskTags, normalizeWorkflowStatus } from './board-statuses';
+import type { MessageKey } from '../i18n/translate';
+import { getPriorityInfo, getStatusMessageKeys, getTaskTags, normalizeWorkflowStatus } from './board-statuses';
 
 export type DateFocusPreset = 'all' | 'today' | 'week' | 'overdue' | 'date' | 'range';
 export type NonMatchingDisplayMode = 'dim' | 'hide';
@@ -24,9 +26,11 @@ export interface EvaluatedTasksResult {
   readonly activeChips: ActiveFilterChip[];
 }
 
-function getTodayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+const FLAG_LABEL_KEYS = {
+  critical: 'toolbar.flagCritical',
+  locked: 'toolbar.flagLocked',
+  overdue: 'toolbar.flagOverdue'
+} as const;
 
 function addCalendarDays(iso: string, delta: number): string {
   const d = new Date(`${iso}T00:00:00Z`);
@@ -87,7 +91,7 @@ export class WorkspaceFilterService {
   readonly excludePriorities = signal<string[]>([]);
   readonly exclusionMode = signal<NonMatchingDisplayMode>('hide');
 
-  readonly referenceDate = signal<string>(getTodayIso());
+  readonly referenceDate = signal<string>(getTodayISODate());
 
   readonly hasAnyActive = computed(
     () =>
@@ -234,6 +238,8 @@ export class WorkspaceFilterService {
       cats.length + stats.length + prios.length + assign.length + flgs.length + (completedMod !== 'show' ? 1 : 0);
     const activeExclusionCount = exCats.length + exStats.length + exPrios.length;
 
+    const statusLabel = (s: string) => this.i18n.t(getStatusMessageKeys(s).labelKey);
+    const priorityLabel = (p: string) => this.i18n.t(`priority.${p}Title` as MessageKey);
     const activeChips: ActiveFilterChip[] = [];
     if (query) {
       activeChips.push({
@@ -270,7 +276,7 @@ export class WorkspaceFilterService {
     for (const s of stats) {
       activeChips.push({
         id: `st-${s}`,
-        label: this.i18n.t('filter.chipStatus', { value: s }),
+        label: this.i18n.t('filter.chipStatus', { value: statusLabel(s) }),
         kind: 'filter',
         remove: () => this.toggleInList(this.statuses, s)
       });
@@ -278,7 +284,7 @@ export class WorkspaceFilterService {
     for (const p of prios) {
       activeChips.push({
         id: `pr-${p}`,
-        label: this.i18n.t('filter.chipPriority', { value: p }),
+        label: this.i18n.t('filter.chipPriority', { value: priorityLabel(p) }),
         kind: 'filter',
         remove: () => this.toggleInList(this.priorities, p)
       });
@@ -294,7 +300,7 @@ export class WorkspaceFilterService {
     for (const f of flgs) {
       activeChips.push({
         id: `fl-${f}`,
-        label: this.i18n.t('filter.chipFlag', { value: f }),
+        label: this.i18n.t('filter.chipFlag', { value: this.i18n.t(FLAG_LABEL_KEYS[f]) }),
         kind: 'filter',
         remove: () => this.toggleInList(this.flags, f)
       });
@@ -310,7 +316,7 @@ export class WorkspaceFilterService {
     for (const es of exStats) {
       activeChips.push({
         id: `exst-${es}`,
-        label: this.i18n.t('filter.chipExcludeStatus', { value: es }),
+        label: this.i18n.t('filter.chipExcludeStatus', { value: statusLabel(es) }),
         kind: 'exclusion',
         remove: () => this.toggleInList(this.excludeStatuses, es)
       });
@@ -318,7 +324,7 @@ export class WorkspaceFilterService {
     for (const ep of exPrios) {
       activeChips.push({
         id: `expr-${ep}`,
-        label: this.i18n.t('filter.chipExcludePriority', { value: ep }),
+        label: this.i18n.t('filter.chipExcludePriority', { value: priorityLabel(ep) }),
         kind: 'exclusion',
         remove: () => this.toggleInList(this.excludePriorities, ep)
       });

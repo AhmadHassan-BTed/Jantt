@@ -58,6 +58,7 @@ import { TranslatePipe } from '../i18n/t.pipe';
       <textarea
         class="ws-json-textarea"
         spellcheck="false"
+        [attr.aria-label]="'nav.jsonToggle' | t"
         data-testid="ws-json-textarea"
         [readOnly]="readOnly()"
         [value]="text()"
@@ -79,7 +80,7 @@ import { TranslatePipe } from '../i18n/t.pipe';
           </span>
         }
         @if (validation().error && (!readOnly() || isDirty())) {
-          <div class="ws-alert ws-alert-error ws-small" data-testid="ws-json-error">
+          <div class="ws-banner ws-banner-error ws-small" data-testid="ws-json-error">
             {{ validation().error }}
           </div>
         }

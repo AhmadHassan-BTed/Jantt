@@ -10,6 +10,11 @@ const HOVER_CARD_TOKENS = [
   '--jantt-text-muted'
 ];
 
+/** Core hides tasks by their properties only, so hidden ones carry this custom field inside the chart. */
+const HIDDEN_FIELD = '__ngxHidden';
+
+let chartCount = 0;
+
 /**
  * Encapsulates `@jantt/core`'s `renderJantt`, `update()`, and `destroy()`
  * strictly for browser execution (invoked only after `afterNextRender`) with safe teardown,
@@ -18,6 +23,7 @@ const HOVER_CARD_TOKENS = [
 export class JanttChartBridge {
   private instance: JanttInstance | null = null;
   private sidebarSink: HTMLElement | null = null;
+  private readonly dimStyle = document.createElement('style');
   private lifecycle = new AbortController();
   private destroyed = false;
   private syncing = false;
@@ -31,6 +37,8 @@ export class JanttChartBridge {
     options: RendererBridgeOptions
   ) {
     this.currentOptions = { ...options };
+    container.dataset['ngxJanttChart'] = String(++chartCount);
+    container.after(this.dimStyle);
   }
 
   mount(initialData: JanttData): void {
@@ -48,8 +56,9 @@ export class JanttChartBridge {
     const janttOptions = this.buildJanttOptions();
     this.syncing = true;
     try {
-      this.instance = renderJantt(this.container, structuredClone(this.lastData), janttOptions);
+      this.instance = renderJantt(this.container, this.chartData(this.lastData), janttOptions);
       this.releaseChartTokens();
+      this.dimTasks();
       this.decorateKeyboardTargets();
     } finally {
       this.syncing = false;
@@ -68,8 +77,9 @@ export class JanttChartBridge {
 
     this.syncing = true;
     try {
-      this.instance.update(structuredClone(this.lastData), this.buildJanttOptions());
+      this.instance.update(this.chartData(this.lastData), this.buildJanttOptions());
       this.releaseChartTokens();
+      this.dimTasks();
       this.decorateKeyboardTargets();
     } finally {
       this.syncing = false;
@@ -80,7 +90,25 @@ export class JanttChartBridge {
     if (this.destroyed) return;
     this.destroyed = true;
     this.lifecycle.abort();
+    this.dimStyle.remove();
     this.destroyInstanceOnly();
+  }
+
+  private chartData(source: JanttData): JanttData {
+    const data = structuredClone(source);
+    const hidden = new Set(this.currentOptions.hiddenTaskIds);
+    for (const task of data.tasks) {
+      if (hidden.has(task.id)) task.fields = { ...task.fields, [HIDDEN_FIELD]: true };
+    }
+    return data;
+  }
+
+  /** A style rule instead of classes, because core rebuilds its rows and bars on every zoom. */
+  private dimTasks(): void {
+    const ids = this.currentOptions.dimmedTaskIds.map((id) => JSON.stringify(id));
+    const targets = ids.map((id) => `[data-task-id=${id}], [data-row-id=${id}]`).join(', ');
+    this.dimStyle.textContent =
+      targets && `[data-ngx-jantt-chart="${this.container.dataset['ngxJanttChart']}"] :is(${targets}) { opacity: 0.35; }`;
   }
 
   private destroyInstanceOnly(): void {
@@ -125,7 +153,8 @@ export class JanttChartBridge {
       // A core theme class would overwrite the design tokens the chart inherits from its host.
       themeClassName: usesTokens ? '' : (themeDef?.className ?? 'jantt-theme-light'),
       viewport: {
-        autoCascade: this.currentOptions.autoCascade
+        autoCascade: this.currentOptions.autoCascade,
+        exclusions: { attributes: { customFields: [{ key: HIDDEN_FIELD, values: [] }] } }
       },
       sidebarContainer: this.sidebarSink ?? undefined,
       renderDetail: (task: Task, _container: HTMLElement, api) => {
@@ -153,7 +182,13 @@ export class JanttChartBridge {
           }
           return;
         }
-        this.callbacks.onCommit(structuredClone(draft));
+        const clean = structuredClone(draft);
+        for (const task of clean.tasks) {
+          if (!task.fields?.[HIDDEN_FIELD]) continue;
+          delete task.fields[HIDDEN_FIELD];
+          if (Object.keys(task.fields).length === 0) delete task.fields;
+        }
+        this.callbacks.onCommit(clean);
       },
       onError: (error: Error) => {
         if (this.destroyed) return;
