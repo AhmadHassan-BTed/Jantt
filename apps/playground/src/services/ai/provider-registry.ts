@@ -885,6 +885,23 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  llmhub: {
+    id: "llmhub",
+    label: "LLM Hub",
+    description: "OpenAI-compatible multi-model gateway via LLM Hub",
+    defaultBaseUrl: "https://api.llmhub.com.cn/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "qwen4-max",
+        label: "Qwen4 Max",
+        contextWindow: 1000000,
+        outputLimit: 131072,
+        supportsStreaming: true,
+        recommended: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -984,6 +1001,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   trustedrouter: new OpenAiCompatibleAdapter("trustedrouter", "https://api.trustedrouter.com/v1"),
   xindu: new OpenAiCompatibleAdapter("xindu", "https://xindu.xyz/v1"),
   droprouter: new OpenAiCompatibleAdapter("droprouter", "https://droprouter.com/v1"),
+  llmhub: new OpenAiCompatibleAdapter("llmhub", "https://api.llmhub.com.cn/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };

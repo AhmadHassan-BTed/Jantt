@@ -22,6 +22,7 @@ export type ProviderId =
   | "trustedrouter"
   | "xindu"
   | "droprouter"
+  | "llmhub"
   | "ollama"
   | "openai-compatible";
 
