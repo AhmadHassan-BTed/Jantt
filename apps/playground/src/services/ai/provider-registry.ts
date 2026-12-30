@@ -885,6 +885,23 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  nodecode: {
+    id: "nodecode",
+    label: "Nodecode",
+    description: "Cyber v1, an uncensored DeepSeek V4.1 Flash, via Nodecode",
+    defaultBaseUrl: "https://api.nodecode.ai/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "nodecode-cyber-v1",
+        label: "Cyber v1",
+        contextWindow: 1048576,
+        outputLimit: 131072,
+        supportsStreaming: true,
+        recommended: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -984,6 +1001,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   trustedrouter: new OpenAiCompatibleAdapter("trustedrouter", "https://api.trustedrouter.com/v1"),
   xindu: new OpenAiCompatibleAdapter("xindu", "https://xindu.xyz/v1"),
   droprouter: new OpenAiCompatibleAdapter("droprouter", "https://droprouter.com/v1"),
+  nodecode: new OpenAiCompatibleAdapter("nodecode", "https://api.nodecode.ai/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };

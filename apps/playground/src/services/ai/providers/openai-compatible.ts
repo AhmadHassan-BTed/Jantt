@@ -151,6 +151,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           else if (this.providerId === "trustedrouter") baseUrl = "https://api.trustedrouter.com/v1";
           else if (this.providerId === "xindu") baseUrl = "https://xindu.xyz/v1";
           else if (this.providerId === "droprouter") baseUrl = "https://droprouter.com/v1";
+          else if (this.providerId === "nodecode") baseUrl = "https://api.nodecode.ai/v1";
           else if (this.providerId === "ollama") baseUrl = "http://localhost:11434/v1";
           else {
             callbacks.onError({
@@ -203,6 +204,8 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
               ? "deepseek-v3.2"
               : this.providerId === "droprouter"
               ? "deepseek-v4.1-flash"
+              : this.providerId === "nodecode"
+              ? "nodecode-cyber-v1"
               : "llama-3.3-70b-versatile"),
           messages: messages.map((m) => ({ role: m.role, content: m.content })),
           temperature: options?.temperature ?? 0.2,
