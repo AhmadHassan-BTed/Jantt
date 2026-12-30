@@ -389,6 +389,8 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
                 ? t("copilot.apiKeyPlaceholderDroprouter")
                 : selectedProvider === "voight"
                 ? "vk_..."
+                : selectedProvider === "nodecode"
+                ? "sk-nc-..."
                 : selectedProvider === "ollama"
                 ? t("copilot.apiKeyPlaceholderOllama")
                 : t("copilot.apiKeyPlaceholderGeneric")
@@ -477,6 +479,11 @@ export const CopilotSetup: React.FC<CopilotSetupProps> = ({
             )}
             {selectedProvider === "voight" && (
               <span>{t("copilot.gatewayHint")}</span>
+            )}
+            {selectedProvider === "nodecode" && (
+              <a href="https://nodecode.ai/account/keys" target="_blank" rel="noreferrer">
+                {t("copilot.getKeyNodecode")} <ExternalLink size={10} />
+              </a>
             )}
             {selectedProvider === "ollama" && (
               <span>{t("copilot.ollamaHint")}</span>

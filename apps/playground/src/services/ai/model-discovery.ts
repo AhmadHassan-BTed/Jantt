@@ -270,6 +270,9 @@ export function parseOpenAiStyleModelsPayload(providerId: ProviderId, payload: u
     } else if (providerId === "droprouter") {
       // DropRouter also lists image, video and embedding models; only chat rows carry type "chat"
       if (rec.type !== "chat") continue;
+    } else if (providerId === "nodecode") {
+      // Nodecode also lists an image model, and a classifier under kind "chat"
+      if (rec.kind !== "chat" || id === "nodecode-decide-v1") continue;
     }
 
     const preset = catalogById.get(id);
