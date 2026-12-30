@@ -2713,6 +2713,7 @@
   "copilot.providerDesc.trustedrouter": "OpenAI-compatible multi-model gateway via TrustedRouter",
   "copilot.providerDesc.xindu": "OpenAI-compatible multi-model gateway via Xindu",
   "copilot.providerDesc.droprouter": "OpenAI-compatible multi-model gateway via DropRouter",
+  "copilot.providerDesc.voight": "OpenAI-compatible multi-model gateway via Voight",
   "copilot.apiKeyPlaceholderAimlapi": "API key from AI/ML API...",
   "copilot.apiKeyPlaceholderDroprouter": "API key from DropRouter...",
   "copilot.added": "Added",

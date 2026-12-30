@@ -885,6 +885,44 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  voight: {
+    id: "voight",
+    label: "Voight",
+    description: "OpenAI-compatible multi-model gateway via Voight",
+    defaultBaseUrl: "https://gateway.voight.xyz/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "qwen/qwen4-35b-a3b",
+        label: "Qwen4 35B-A3B",
+        contextWindow: 131072,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "qwen/qwen3.8-27b",
+        label: "Qwen 3.8 27B",
+        contextWindow: 131072,
+        outputLimit: 16384,
+        supportsStreaming: true
+      },
+      {
+        id: "z-ai/glm-5.3-flash",
+        label: "GLM-5.3 Flash",
+        contextWindow: 1000000,
+        outputLimit: 32768,
+        supportsStreaming: true
+      },
+      {
+        id: "google/gemini-3.5-flash-lite",
+        label: "Gemini 3.5 Flash-Lite",
+        contextWindow: 1048576,
+        outputLimit: 32768,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -984,6 +1022,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   trustedrouter: new OpenAiCompatibleAdapter("trustedrouter", "https://api.trustedrouter.com/v1"),
   xindu: new OpenAiCompatibleAdapter("xindu", "https://xindu.xyz/v1"),
   droprouter: new OpenAiCompatibleAdapter("droprouter", "https://droprouter.com/v1"),
+  voight: new OpenAiCompatibleAdapter("voight", "https://gateway.voight.xyz/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };
