@@ -118,3 +118,18 @@ it("requires a fresh key and endpoint when switching between editable providers"
   await chooseProvider("Flatkey");
   expect(key.value).toBe("flatkey-test-key");
 });
+
+it("clears previous credentials and pins the endpoint when switching to Voight", async () => {
+  await render();
+  await type("copilot-base-url", typedUrl);
+  await type("copilot-api-key", "previous-test-key");
+  await chooseProvider("Voight");
+  expect(host.querySelector("#copilot-base-url")).toBeNull();
+  const key = host.querySelector<HTMLInputElement>("#copilot-api-key")!;
+  expect(key.value).toBe("");
+  expect(key.placeholder).toBe("vk_...");
+  await type("copilot-api-key", "vk_test-key");
+  await save();
+  expect(onAddAccount).toHaveBeenCalledWith(expect.objectContaining({ providerId: "voight", customBaseUrl: "" }));
+  expect(onSaveConfig).toHaveBeenCalledWith(expect.objectContaining({ providerId: "voight", customBaseUrl: "" }));
+});
