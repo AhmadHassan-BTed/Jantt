@@ -17,6 +17,7 @@ import { createTooltipController } from "../src/renderers/tooltip";
 import { createTaskSidebar } from "../src/sidebar";
 import type { JanttData } from "../src/types";
 
+import de from "../src/locales/de";
 import zhCN from "../src/locales/zh-CN";
 import { getLocale, listLocales, registerLocale, resolveJanttLocale } from "../src/timeline-locales";
 
@@ -43,6 +44,18 @@ describe("timeline labels", () => {
     expect(getLocale(" ZH-hans-CN ")).toBe(zhCN);
     expect(getLocale("zh-TW")).toBeUndefined();
     expect(listLocales().map(({ id }) => id)).toEqual(["en", "zh-CN"]);
+  });
+
+  it("keeps the German pack complete: same keys and placeholders as zh-CN", () => {
+    const placeholders = (value: unknown) => [...new Set(String(value).match(/\{\w+\}/g))].sort();
+    for (const area of ["labels", "toolbar", "sidebar", "viewer"] as const) {
+      const german: Record<string, unknown> = de[area];
+      const reference: Record<string, unknown> = zhCN[area];
+      expect(Object.keys(german).sort()).toEqual(Object.keys(reference).sort());
+      for (const key of Object.keys(reference)) {
+        expect(placeholders(german[key]), `${area}.${key}`).toEqual(placeholders(reference[key]));
+      }
+    }
   });
 
   it("fills placeholders without touching unknown ones", () => {
