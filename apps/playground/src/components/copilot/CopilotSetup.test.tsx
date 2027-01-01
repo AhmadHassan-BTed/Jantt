@@ -133,3 +133,18 @@ it("clears previous credentials and pins the endpoint when switching to Voight",
   expect(onAddAccount).toHaveBeenCalledWith(expect.objectContaining({ providerId: "voight", customBaseUrl: "" }));
   expect(onSaveConfig).toHaveBeenCalledWith(expect.objectContaining({ providerId: "voight", customBaseUrl: "" }));
 });
+
+it("clears previous credentials and pins the endpoint when switching to Wafer", async () => {
+  await render();
+  await type("copilot-base-url", typedUrl);
+  await type("copilot-api-key", "previous-test-key");
+  await chooseProvider("Wafer");
+  expect(host.querySelector("#copilot-base-url")).toBeNull();
+  const key = host.querySelector<HTMLInputElement>("#copilot-api-key")!;
+  expect(key.value).toBe("");
+  expect(key.placeholder).toContain("Wafer");
+  await type("copilot-api-key", "wafer-test-key");
+  await save();
+  expect(onAddAccount).toHaveBeenCalledWith(expect.objectContaining({ providerId: "wafer", customBaseUrl: "" }));
+  expect(onSaveConfig).toHaveBeenCalledWith(expect.objectContaining({ providerId: "wafer", customBaseUrl: "" }));
+});

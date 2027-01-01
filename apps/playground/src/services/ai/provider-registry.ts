@@ -923,6 +923,37 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  wafer: {
+    id: "wafer",
+    label: "Wafer",
+    description: "OpenAI-compatible multi-model API via Wafer",
+    defaultBaseUrl: "https://pass.wafer.ai/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "DeepSeek-V4.1-Flash",
+        label: "DeepSeek V4.1 Flash",
+        contextWindow: 1048576,
+        outputLimit: 65536,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "GLM-5.3-Flash",
+        label: "GLM-5.3 Flash",
+        contextWindow: 1048576,
+        outputLimit: 196608,
+        supportsStreaming: true
+      },
+      {
+        id: "DeepSeek-V4-Pro",
+        label: "DeepSeek V4 Pro",
+        contextWindow: 1048576,
+        outputLimit: 65536,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -1023,6 +1054,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   xindu: new OpenAiCompatibleAdapter("xindu", "https://xindu.xyz/v1"),
   droprouter: new OpenAiCompatibleAdapter("droprouter", "https://droprouter.com/v1"),
   voight: new OpenAiCompatibleAdapter("voight", "https://gateway.voight.xyz/v1"),
+  wafer: new OpenAiCompatibleAdapter("wafer", "https://pass.wafer.ai/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };
