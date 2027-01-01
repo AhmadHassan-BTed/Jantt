@@ -119,6 +119,23 @@ it("requires a fresh key and endpoint when switching between editable providers"
   expect(key.value).toBe("flatkey-test-key");
 });
 
+it("requires an LLM Hub key and discards the previous custom endpoint", async () => {
+  await render();
+  await type("copilot-base-url", typedUrl);
+  await type("copilot-api-key", "previous-test-key");
+  await chooseProvider("LLM Hub");
+  expect(host.querySelector("#copilot-base-url")).toBeNull();
+  expect(host.querySelector<HTMLInputElement>("#copilot-api-key")!.value).toBe("");
+  await save();
+  expect(onAddAccount).not.toHaveBeenCalled();
+  await type("copilot-api-key", "llmhub-test-key");
+  await save();
+  expect(onAddAccount).toHaveBeenCalledWith(expect.objectContaining({
+    providerId: "llmhub", apiKey: "llmhub-test-key", customBaseUrl: ""
+  }));
+  expect(onSaveConfig).toHaveBeenCalledWith(expect.objectContaining({ providerId: "llmhub", customBaseUrl: "" }));
+});
+
 it("clears previous credentials and pins the endpoint when switching to Voight", async () => {
   await render();
   await type("copilot-base-url", typedUrl);

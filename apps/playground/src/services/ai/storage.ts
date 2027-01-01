@@ -36,6 +36,7 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "xindu",
   "droprouter",
   "voight",
+  "llmhub",
   "ollama",
   "openai-compatible"
 ];
