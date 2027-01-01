@@ -35,6 +35,7 @@ export const VALID_PROVIDERS: readonly ProviderId[] = [
   "trustedrouter",
   "xindu",
   "droprouter",
+  "voight",
   "llmhub",
   "ollama",
   "openai-compatible"
