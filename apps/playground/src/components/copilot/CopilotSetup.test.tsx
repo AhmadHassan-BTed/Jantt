@@ -133,3 +133,18 @@ it("clears previous credentials and pins the endpoint when switching to Voight",
   expect(onAddAccount).toHaveBeenCalledWith(expect.objectContaining({ providerId: "voight", customBaseUrl: "" }));
   expect(onSaveConfig).toHaveBeenCalledWith(expect.objectContaining({ providerId: "voight", customBaseUrl: "" }));
 });
+
+it("clears previous credentials and pins the endpoint when switching to QuickSilver Pro", async () => {
+  await render();
+  await type("copilot-base-url", typedUrl);
+  await type("copilot-api-key", "previous-test-key");
+  await chooseProvider("QuickSilver Pro");
+  expect(host.querySelector("#copilot-base-url")).toBeNull();
+  const key = host.querySelector<HTMLInputElement>("#copilot-api-key")!;
+  expect(key.value).toBe("");
+  expect(key.placeholder).toBe("API key from QuickSilver Pro...");
+  await type("copilot-api-key", "quicksilverpro-test-key");
+  await save();
+  expect(onAddAccount).toHaveBeenCalledWith(expect.objectContaining({ providerId: "quicksilverpro", customBaseUrl: "" }));
+  expect(onSaveConfig).toHaveBeenCalledWith(expect.objectContaining({ providerId: "quicksilverpro", customBaseUrl: "" }));
+});

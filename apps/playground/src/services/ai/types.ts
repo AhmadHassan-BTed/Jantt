@@ -23,6 +23,7 @@ export type ProviderId =
   | "xindu"
   | "droprouter"
   | "voight"
+  | "quicksilverpro"
   | "ollama"
   | "openai-compatible";
 
