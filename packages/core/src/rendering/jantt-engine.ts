@@ -123,6 +123,10 @@ export class JanttRendererEngine {
   private isSettingsOpen = false;
   private legendDismissedStrategy: AutoColorStrategy | null = null;
   private hasControlledAutoColor = false;
+  /** The host set Auto-Cascade itself, so a plan's `meta.autoCascade` no longer decides. */
+  private hasControlledAutoCascade = false;
+  /** `meta.autoCascade` of the last plan passed in (hosts may change a plan object in place). */
+  private planAutoCascade = true;
 
   private tooltip: ReturnType<typeof createTooltipController>;
   private controller!: InteractionController;
@@ -208,7 +212,10 @@ export class JanttRendererEngine {
     this.currentOptions = { ...options };
     this.lastInputData = initialData;
     this.lastInputSnapshot = JSON.stringify(initialData);
-    this.currentData = { ...initialData, tasks: this.resolveTasks(initialData) };
+    const hostAutoCascade = options.viewport?.autoCascade ?? options.autoCascade;
+    this.hasControlledAutoCascade = hostAutoCascade !== undefined;
+    this.planAutoCascade = initialData.meta?.autoCascade ?? true;
+    this.currentData = { ...initialData, tasks: this.resolveTasks(initialData, hostAutoCascade ?? this.planAutoCascade) };
     this.lastResolvedSnapshot = JSON.stringify(this.currentData);
 
     const initialScale: TimeScale = this.currentOptions.viewport?.scale || this.currentData.meta?.scale || "day";
@@ -332,10 +339,13 @@ export class JanttRendererEngine {
     this.notifyError(new Error(fresh.length === 1 ? fresh[0] : `${fresh.length} schedule warnings:\n${fresh.join("\n")}`));
   }
 
-  /** Cascades a plan's tasks with its gap and working calendars (the canonical load-time resolve). */
-  private resolveTasks(data: JanttData): Task[] {
+  /**
+   * Cascades a plan's tasks with its gap and working calendars (the canonical load-time resolve).
+   * Strict mode (`autoCascade` false) keeps the dates as written and only reports the warnings.
+   */
+  private resolveTasks(data: JanttData, autoCascade: boolean): Task[] {
     const diagnostics: string[] = [];
-    const tasks = resolveSchedule(data.tasks || [], { ...TaskScheduleCoordinator.scheduleOptions(data), diagnostics });
+    const tasks = resolveSchedule(data.tasks || [], { ...TaskScheduleCoordinator.scheduleOptions(data, autoCascade), diagnostics });
     this.reportDiagnostics("load", diagnostics);
     return tasks;
   }
@@ -361,6 +371,22 @@ export class JanttRendererEngine {
     return this.controller
       ? this.controller.isAutoCascade()
       : (this.currentOptions.viewport?.autoCascade ?? this.currentOptions.autoCascade ?? (this.currentData.meta?.autoCascade ?? true));
+  }
+
+  /**
+   * Auto-Cascade flag for a plan passed to `update()`: the host's option wins; otherwise a plan whose
+   * own setting differs from the current plan's brings it along, and any other plan keeps the live flag.
+   */
+  private autoCascadeForUpdate(newData: JanttData, newOpts?: Partial<JanttOptions>): boolean {
+    const previousPlanFlag = this.planAutoCascade;
+    this.planAutoCascade = newData.meta?.autoCascade ?? true;
+    const requested = newOpts?.viewport?.autoCascade ?? newOpts?.autoCascade;
+    if (requested !== undefined) {
+      this.hasControlledAutoCascade = true;
+      return requested;
+    }
+    const followPlan = this.planAutoCascade !== previousPlanFlag && !this.hasControlledAutoCascade;
+    return followPlan ? this.planAutoCascade : this.isAutoCascade();
   }
 
   private broadcastViewport() {
@@ -1555,8 +1581,10 @@ export class JanttRendererEngine {
         const inputSnapshot = JSON.stringify(newData);
         const resolvedSnapshot = newData === this.currentData ? inputSnapshot : JSON.stringify(this.currentData);
         const unchangedInput = newData === this.lastInputData && inputSnapshot === this.lastInputSnapshot;
-        if (resolvedSnapshot !== this.lastResolvedSnapshot || (newData !== this.currentData && !unchangedInput)) {
-          this.currentData = { ...newData, tasks: this.resolveTasks(newData) };
+        const autoCascade = this.autoCascadeForUpdate(newData, newOpts);
+        const cascadeTurnedOn = autoCascade && !this.isAutoCascade();
+        if (cascadeTurnedOn || resolvedSnapshot !== this.lastResolvedSnapshot || (newData !== this.currentData && !unchangedInput)) {
+          this.currentData = { ...newData, tasks: this.resolveTasks(newData, autoCascade) };
           this.lastInputData = newData;
           this.lastInputSnapshot = inputSnapshot;
           this.lastResolvedSnapshot = JSON.stringify(this.currentData);
@@ -1602,11 +1630,6 @@ export class JanttRendererEngine {
           } else if (!this.hasControlledAutoColor) {
             this.state.autoColor = normalizeAutoColorConfig(this.currentData.meta?.autoColor);
           }
-          if (newOpts.viewport?.autoCascade !== undefined) {
-            this.controller.setAutoCascade(newOpts.viewport.autoCascade);
-          } else if (newOpts.autoCascade !== undefined) {
-            this.controller.setAutoCascade(newOpts.autoCascade);
-          }
           if (newOpts.showDateFilterBadge !== undefined) {
             this.currentOptions.showDateFilterBadge = newOpts.showDateFilterBadge;
           }
@@ -1642,6 +1665,7 @@ export class JanttRendererEngine {
         } else if (!this.hasControlledAutoColor) {
           this.state.autoColor = normalizeAutoColorConfig(this.currentData.meta?.autoColor);
         }
+        this.controller.setAutoCascade(autoCascade);
         this.render();
       },
       destroy: () => this.teardown(),
