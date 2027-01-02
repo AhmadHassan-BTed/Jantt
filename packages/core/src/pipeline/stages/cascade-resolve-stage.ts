@@ -44,7 +44,8 @@ function cloneTask(t: Task): Task {
  * Links inside a dependency cycle cannot be satisfied and are ignored (with a diagnostic) instead
  * of pushing the cycle further into the future on every run. Duplicate ids: only the first
  * occurrence is scheduled; later copies are returned unchanged. Milestones have zero duration.
- * `context.autoCascade === false` returns unchanged copies (Strict mode).
+ * `context.autoCascade === false` returns unchanged copies (Strict mode); the diagnostics are still
+ * reported, measured against the dates as written.
  */
 export class CascadeResolveStage implements IPipelineStage<Task[], Task[]> {
   public readonly name = "CascadeResolveStage";
@@ -54,9 +55,7 @@ export class CascadeResolveStage implements IPipelineStage<Task[], Task[]> {
       return [];
     }
     const copyAll = () => tasks.map((t) => (t && typeof t === "object" ? cloneTask(t) : t));
-    if (context.autoCascade === false) {
-      return copyAll();
-    }
+    const strict = context.autoCascade === false;
 
     const graph = buildDependencyGraph(tasks);
     if (graph.nodes.size === 0) {
@@ -151,6 +150,7 @@ export class CascadeResolveStage implements IPipelineStage<Task[], Task[]> {
           );
           continue;
         }
+        if (strict) continue;
         t.start = fromEpochMinutes(minStartM, true);
         t.end = t.milestone ? t.start : fromEpochMinutes(minStartM + durationMin, true);
         startMin.set(id, minStartM);
@@ -196,6 +196,7 @@ export class CascadeResolveStage implements IPipelineStage<Task[], Task[]> {
         );
         continue;
       }
+      if (strict) continue;
 
       const startTimeSuffix = getTimePart(t.start);
       const endTimeSuffix = getTimePart(t.end);

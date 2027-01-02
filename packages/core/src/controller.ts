@@ -209,12 +209,11 @@ export class InteractionController {
     if (dayWidth) this.dayWidth = dayWidth;
     if (container) this.container = container;
     if (newOptions) {
+      // Every render passes the same options: only a new value may override the toolbar switch
+      const previous = this.options.viewport?.autoCascade ?? this.options.autoCascade;
+      const next = newOptions.viewport?.autoCascade ?? newOptions.autoCascade;
+      if (next !== undefined && next !== previous) this.autoCascade = next;
       this.options = newOptions;
-      if (newOptions.viewport?.autoCascade !== undefined) {
-        this.autoCascade = newOptions.viewport.autoCascade;
-      } else if (newOptions.autoCascade !== undefined) {
-        this.autoCascade = newOptions.autoCascade;
-      }
     }
     this.defaultGapDays = newData.meta?.defaultGapDays ?? DEFAULT_GAP_DAYS;
   }

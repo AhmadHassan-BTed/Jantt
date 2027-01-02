@@ -72,7 +72,7 @@ A valid Jantt JSON document is a single root object containing metadata, categor
 | `end` | `string` | auto-computed | Latest date shown on timeline (`YYYY-MM-DD`) |
 | `defaultGapDays` | `number` | `2` | Days between a predecessor's end and the start of a finish-to-start successor when neither the link nor the task sets its own lag/`gapDays`. Tasks without dependencies are never moved. |
 | `targetDate` | `string` | — | Contractual deadline (`YYYY-MM-DD`) for float (negative when breached) and PERT on-time probability |
-| `autoCascade` | `boolean` | `true` | When `false` (Strict mode), edits never move dependent tasks; violations are reported as validation warnings |
+| `autoCascade` | `boolean` | `true` | When `true`, opening or editing a plan moves dependent tasks to the earliest dates their links allow. When `false` (Strict mode), neither ever moves them; violations are reported as validation warnings |
 | `calendar` | `string` \| `object` | — | Project working calendar: a preset (`"standard"`, `"continuous"`, `"compressed_4x10"`), an id from `calendars`, or an inline calendar |
 | `useWorkingDays` | `boolean` | `true` when `calendar` is set | Skip weekends and holidays when cascading dates |
 | `scale` | `string` | `"day"` | Default timeline zoom level: `"day"`, `"week"`, `"month"`, `"quarter"`, `"year"` |
