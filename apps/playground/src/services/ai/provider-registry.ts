@@ -923,6 +923,44 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDefinition> = {
       }
     ]
   },
+  quicksilverpro: {
+    id: "quicksilverpro",
+    label: "QuickSilver Pro",
+    description: "OpenAI-compatible multi-model gateway via QuickSilver Pro",
+    defaultBaseUrl: "https://api.quicksilverpro.io/v1",
+    supportsCustomBaseUrl: false,
+    models: [
+      {
+        id: "deepseek-v4.1-flash-1214",
+        label: "DeepSeek V4.1 Flash 1214",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true,
+        recommended: true
+      },
+      {
+        id: "glm-5.4",
+        label: "GLM-5.4",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "qwen4-max",
+        label: "Qwen4 Max",
+        contextWindow: 1000000,
+        outputLimit: 8192,
+        supportsStreaming: true
+      },
+      {
+        id: "kimi-k3.1-pro",
+        label: "Kimi K3.1 Pro",
+        contextWindow: 1048576,
+        outputLimit: 8192,
+        supportsStreaming: true
+      }
+    ]
+  },
   ollama: {
     id: "ollama",
     label: "Local Ollama",
@@ -1023,6 +1061,7 @@ const adapters: Record<ProviderId, ProviderAdapter> = {
   xindu: new OpenAiCompatibleAdapter("xindu", "https://xindu.xyz/v1"),
   droprouter: new OpenAiCompatibleAdapter("droprouter", "https://droprouter.com/v1"),
   voight: new OpenAiCompatibleAdapter("voight", "https://gateway.voight.xyz/v1"),
+  quicksilverpro: new OpenAiCompatibleAdapter("quicksilverpro", "https://api.quicksilverpro.io/v1"),
   ollama: new OpenAiCompatibleAdapter("ollama", "http://localhost:11434/v1"),
   "openai-compatible": new OpenAiCompatibleAdapter("openai-compatible")
 };

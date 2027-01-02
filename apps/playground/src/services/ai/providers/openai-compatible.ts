@@ -152,6 +152,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           else if (this.providerId === "xindu") baseUrl = "https://xindu.xyz/v1";
           else if (this.providerId === "droprouter") baseUrl = "https://droprouter.com/v1";
           else if (this.providerId === "voight") baseUrl = "https://gateway.voight.xyz/v1";
+          else if (this.providerId === "quicksilverpro") baseUrl = "https://api.quicksilverpro.io/v1";
           else if (this.providerId === "ollama") baseUrl = "http://localhost:11434/v1";
           else {
             callbacks.onError({
@@ -206,6 +207,8 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
               ? "deepseek-v4.1-flash"
               : this.providerId === "voight"
               ? "qwen/qwen4-35b-a3b"
+              : this.providerId === "quicksilverpro"
+              ? "deepseek-v4.1-flash-1214"
               : "llama-3.3-70b-versatile"),
           messages: messages.map((m) => ({ role: m.role, content: m.content })),
           temperature: options?.temperature ?? 0.2,

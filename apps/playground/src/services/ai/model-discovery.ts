@@ -270,6 +270,9 @@ export function parseOpenAiStyleModelsPayload(providerId: ProviderId, payload: u
     } else if (providerId === "droprouter") {
       // DropRouter also lists image, video and embedding models; only chat rows carry type "chat"
       if (rec.type !== "chat") continue;
+    } else if (providerId === "quicksilverpro") {
+      // QuickSilver Pro also lists image, speech and decision models; keep the ones that serve chat completions
+      if (!Array.isArray(rec.supported_apis) || !rec.supported_apis.includes("chat.completions")) continue;
     }
 
     const preset = catalogById.get(id);
